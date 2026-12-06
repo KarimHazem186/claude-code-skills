@@ -82,6 +82,7 @@ Work in this order; each step constrains the next.
 5. **Access control model.** Default: **RBAC** for coarse roles (admin / member / viewer) + **ABAC-style ownership/tenant checks** in the data layer (e.g. Postgres RLS: `user_id = auth.uid()`, `org_id in (my orgs)`). That covers almost every app. Move to **PBAC** (central policy engine such as OPA/Cedar) only with many services sharing complex rules, or compliance that demands centrally audited policies. Roles come from a source users can't edit.
 6. **Reliability built in, not bolted on:**
    - **Idempotency** for anything with money, credits, sends or webhooks (unique event/request id + `on conflict do nothing`, or an idempotency key).
+   - **Reversals are part of the design:** for each action that changes stock, money, credits or limits (order, booking, redeem), define its cancel/refund/expire path and make it undo every side effect, once, in the same transaction (or a compensating step if it spans services).
    - **Timeouts** on every external call; **retries with exponential backoff + jitter** and a cap (no retry storms); a **circuit breaker or fail-fast** for a dependency that is down.
    - **Back pressure:** queues with limits, rate limits on expensive endpoints.
    - **Failure modes:** for each external dependency, what happens when it's slow or down?
@@ -187,6 +188,7 @@ This skill may be active together with `speed-engineer`, `system-designer` and `
 - [ ] There's a back-of-the-envelope estimate, and it was used to rule things out
 - [ ] Every component is justified by a requirement or a measurement; nothing added "just in case"
 - [ ] Money/stock/permissions use strong consistency; idempotency where retries or duplicates are possible
+- [ ] Every action that changes stock/money/credits has a cancel or refund path that restores them exactly once
 - [ ] External calls have timeouts and bounded retries with backoff; slow work is in the background
 - [ ] Access control model is named and fits the size (RBAC + ownership checks by default)
 - [ ] Trade-offs are explicit, and there's a scale path with measurable triggers

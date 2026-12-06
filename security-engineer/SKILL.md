@@ -93,7 +93,7 @@ Adapt code to the project's actual stack and version; check the installed versio
 - `insert`/`update` policies need `with check` so a user can't write a row as someone else or move a row into another org.
 - **Privileged columns are not user-writable.** If users may update their own row and it also holds `role`, `is_admin`, `plan`, `credits`, `balance`, `org_id` or `user_id`, restrict the columns: column-level grants (`revoke update … ; grant update (name, avatar_url) …`), a trigger, or move those columns to a table users can't write. An "update own row" policy alone lets a user make themselves admin.
 - **Roles come from a source the user can't edit:** a roles/memberships table or `app_metadata`. Never `user_metadata` — users can change it themselves.
-- **Server code that bypasses RLS** (service-role/secret key, direct DB connection, ORM) must do the check itself: load the session, then filter by owner **in the query** (`where id = $1 and user_id = $2`). Fetching by ID alone is an IDOR.
+- **Server code that bypasses RLS, or a database with no RLS at all (MongoDB/Mongoose, Firebase Admin, most ORMs),** must do the check itself: load the session, then filter by owner **in the query** (`where id = $1 and user_id = $2`). Fetching by ID alone is an IDOR.
 - Multi-tenant: every query and policy is scoped by org, and the org comes from the user's membership, not from the request body.
 - Database functions: `security definer` functions bypass RLS — keep them out of exposed schemas or check `auth.uid()` inside and `set search_path = ''`. Views should use `security_invoker = true`.
 - Storage buckets: private by default; policies scoped to the user's folder (`(storage.foldername(name))[1] = (select auth.uid())::text`). Public buckets only for content that is truly public.
@@ -154,6 +154,7 @@ create policy "delete own notes" on public.notes for delete to authenticated usi
 - **No mass assignment:** never pass the request body straight into `insert`/`update`. Pick the allowed fields explicitly; set `user_id`, `org_id`, `role`, prices and totals on the server.
 - **Prices and totals come from the database**, never from the client.
 - Queries use the client library / parameters. No string-built SQL, and no user input interpolated into PostgREST filter strings (`.or(...)`) without validating it first.
+- **MongoDB / NoSQL:** a JSON body can send an object where you expect a string (`{"email": {"$gt": ""}}` matches the first user, often the admin, in a login, reset or lookup query; `{"token": {"$ne": null}}` passes any token check done inside the filter). Validate every value that goes into a filter as the exact type (zod `z.string()`), never pass `req.body` or query params straight into `find`/`findOne`/`updateOne`, and in Mongoose turn on `sanitizeFilter` (or reject keys starting with `$` or containing `.`). No `$where` or `$function` with user input.
 - Output: rely on the framework's escaping. Avoid `dangerouslySetInnerHTML` / `v-html`; if rich HTML is required, sanitize it (ask before adding a sanitizer dependency).
 - Uploads: check type and size on the server or in bucket settings, generate the storage path yourself (`<user_id>/<uuid>.<ext>`, never the user's filename), don't serve user uploads from your app's origin as HTML/SVG.
 - Server-side fetches of user-supplied URLs (link previews, image import, webhooks you call): allow `https` only and block private/internal addresses (SSRF).
@@ -182,10 +183,13 @@ create policy "delete own notes" on public.notes for delete to authenticated usi
 - **Webhooks verify the provider's signature** on the raw body before doing anything, and are idempotent (the same event twice must not pay/credit twice — store the event ID).
 - Payment state changes (mark paid, grant plan/credits) happen **only** from the verified webhook or a server-side check with the provider — never from a client redirect or a client-called "success" endpoint.
 - Rate-limit what's expensive or abusable: login/signup/reset, endpoints that send email/SMS or call paid APIs, public forms. Use the provider's built-in limits first; ask before adding a rate-limit service.
+  - **On serverless (Vercel, Netlify, Cloudflare, Lambda) an in-memory counter (`Map`, `lru-cache`) does not work:** each instance has its own copy and it resets on cold start, so an attacker just spreads requests. Keep counters in a shared store (Redis/Upstash/Vercel KV, or a TTL collection/table in the existing database), or use the platform's firewall rules.
+  - **Don't key by IP alone** (proxies give unlimited IPs): also key by the target account/email for login and reset, and add a bot check (Cloudflare Turnstile, hCaptcha) on signup, password reset and public forms once abuse is plausible. Ask before adding the service.
+- **Cancel, refund and delete undo every side effect of the action they reverse** (stock, credits, coupon uses, seats), in the same transaction and only once (a `restored` flag or a state check). Otherwise order-then-cancel in a loop drains stock or mints credits.
 - Cron/internal endpoints require a secret header checked on the server.
 - (Sensitive level) log security events — logins, role changes, admin actions, failed permission checks — without secrets or full personal data.
 
-**Verify:** can someone forge the webhook with curl? Can one user trigger 1,000 emails or LLM calls? Does replaying an event double-credit?
+**Verify:** can someone forge the webhook with curl? Can one user trigger 1,000 emails or LLM calls? Does the rate limit still hold across serverless instances and new IPs? Does replaying an event double-credit? Does order → cancel leave stock and credits exactly as before?
 
 ---
 
@@ -245,8 +249,9 @@ This skill may be active together with `speed-engineer`, `system-designer` and `
 - [ ] Every route, server action, RPC and webhook checks the user (or signature) itself, then ownership
 - [ ] Server code using a service-role key or ORM filters by owner in the query (no fetch-by-ID alone)
 - [ ] No secret in client code, public-prefixed env vars, git or logs; found secrets were flagged for rotation
-- [ ] Input validated on the server; fields picked explicitly; prices, IDs and roles set server-side
+- [ ] Input validated on the server; fields picked explicitly; prices, IDs and roles set server-side; NoSQL filters get only validated scalar values
 - [ ] Uploads checked for type/size, stored under a server-chosen path in a private bucket unless truly public
 - [ ] Webhooks verify signatures and are idempotent; payment state changes only from the server
+- [ ] Rate limits use a shared store (not in-memory on serverless) and don't rely on IP alone; cancel/refund restores stock and credits exactly once
 - [ ] No new dependency without asking; nothing weakened to make it work
 - [ ] Existing holes I noticed are fixed or clearly flagged
