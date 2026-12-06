@@ -34,7 +34,7 @@ Before deciding anything, look. Spend a few tool calls, not many.
 
 - **Stack:** read `package.json` (and lockfile if needed). Note framework + **exact version** (Next.js / React / Vite / Remix / Nuxt / Express…), ORM or client (supabase-js, Prisma, Drizzle, raw `pg`), data-fetching library (TanStack Query, SWR, none), image handling (`next/image`, Supabase Storage, Cloudinary, plain `<img>`), hosting hints (`vercel.json`, `netlify.toml`, Dockerfile).
 - **Database shape:** find the schema (`supabase/migrations/`, `prisma/schema.prisma`, Drizzle schema, SQL files). Count tables; note which ones will grow without limit (posts, messages, orders, logs, events, notifications…).
-- **Existing profile:** check `CLAUDE.md` / `AGENTS.md` for a `## Performance profile` section. If it exists, **use it and skip Step 2** unless the user says things changed.
+- **Existing profile:** check `CLAUDE.md` / `AGENTS.md` for a `## Performance profile` section (older profiles say just `Tier:`; that is the speed tier). If it exists, **use it and skip Step 2** unless the user says things changed.
 - **Size signals:** number of tables and routes, presence of auth/multi-tenant, payments, uploads, realtime, admin dashboards, existing indexes, any analytics or row counts you can see. If a database MCP/CLI is available and the user allows it, row counts of the biggest tables are the strongest signal.
 
 Write down (for yourself) a one-paragraph map: stack, versions, growing tables, current state of each of the 5 areas.
@@ -77,7 +77,7 @@ If the user skips or says "I don't know": pick the tier from the size signals, *
 
 ```markdown
 ## Performance profile
-- Tier: S | M | L  (decided YYYY-MM-DD)
+- Speed tier: S | M | L  (decided YYYY-MM-DD)
 - Expected users (6 months): …
 - Biggest growing tables: … (~rows/year)
 - Freshness needs: …
@@ -183,8 +183,14 @@ let q = supabase
   .order('id', { ascending: false })
   .limit(20)
 if (cursor) {
+  // The cursor comes from the browser: validate it before it goes into the filter string,
+  // or a crafted value can add its own filters. Keep the timestamp string as-is
+  // (re-formatting with toISOString() drops microseconds and skips rows).
+  const ISO_TS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/
+  const id = Number(cursor.id)
+  if (!ISO_TS.test(cursor.created_at) || !Number.isSafeInteger(id)) throw new Error('Invalid cursor')
   // values are quoted because timestamps contain ':' and '+'
-  q = q.or(`created_at.lt."${cursor.created_at}",and(created_at.eq."${cursor.created_at}",id.lt.${cursor.id})`)
+  q = q.or(`created_at.lt."${cursor.created_at}",and(created_at.eq."${cursor.created_at}",id.lt.${id})`)
 }
 ```
 
@@ -292,6 +298,7 @@ Make sure an index matches the order (`(created_at desc, id desc)`, or with the 
 This skill may be active together with `speed-engineer`, `system-designer` and `security-engineer` (if installed). When more than one applies to the same request:
 
 - **One round of questions, not three.** Combine what each skill needs into a single round (max 4 questions), and save the answers in one place in `CLAUDE.md` (`## Performance profile`, `## Security profile` and `## Architecture` sections side by side). Don't ask what another section already answers.
+- **Each skill has its own size scale; never mix them.** `speed-engineer` S/M/L is sized by rows and users, `system-designer` S/M/L by traffic and team, `security-engineer` uses Basic/Sensitive/Regulated. The same letter can mean different sizes, so always write the name with it (`Speed tier: M`, `Architecture tier: S`) and size each area by its own scale.
 - **On conflicts, security wins, then correctness, then speed, then simplicity.** Example: a cache that would put per-user data in a shared cache is out, whatever it saves. A design choice that is simpler but loses money or data is out.
 - **Stay in your lane, reuse the rest.** This skill owns query speed, indexes, pagination, images, caching and loading UX. Leave access-control decisions to `security-engineer` and architecture choices (new services, queues, databases) to `system-designer`; if they aren't installed, apply the basics yourself and keep it short.
 - **One summary.** In the final reply, give one short list of what was applied, not a separate report per skill.

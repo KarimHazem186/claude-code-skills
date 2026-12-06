@@ -1,7 +1,7 @@
 -- find-missing-indexes.mysql.sql
--- Part of the speed-engineer skill. READ-ONLY: it only reads sys / information_schema.
+-- Part of the speed-engineer skill. READ-ONLY: it only reads sys / performance_schema / information_schema.
 -- For MySQL 5.7+ / 8.x (needs performance_schema on, which is the default) and the sys schema.
--- MariaDB: sections 1-4 need performance_schema enabled and a sys schema; section 5 works everywhere.
+-- MariaDB: sections 1 and 4 need a sys schema; sections 2-3 need performance_schema enabled; section 5 works everywhere.
 --
 -- Note: InnoDB already creates an index for every foreign key, so on MySQL the usual gaps are
 -- composite indexes for "filter + sort" and indexes on columns used without a foreign key.
@@ -31,34 +31,45 @@ limit 20;
 -- 2) Queries that ran without a (good) index, most frequent first
 --    Run EXPLAIN on each one to see which index it needs.
 -- ---------------------------------------------------------------------------
-select left(query, 200)          as query_shape,
-       exec_count,
-       no_index_used_count,
-       no_good_index_used_count,
-       no_index_used_pct,
-       rows_examined_avg,
-       rows_sent_avg
-from sys.statements_with_full_table_scans
-where db = database()
-order by no_index_used_count desc
+--    Reads performance_schema directly so the query text isn't cut off in the middle,
+--    and skips this script's own queries.
+select left(digest_text, 300)                                    as query_shape,
+       count_star                                                as exec_count,
+       sum_no_index_used                                         as no_index_used_count,
+       sum_no_good_index_used                                    as no_good_index_used_count,
+       round(100 * sum_no_index_used / count_star)               as no_index_used_pct,
+       round(sum_rows_examined / count_star)                     as rows_examined_avg,
+       round(sum_rows_sent / count_star)                         as rows_sent_avg
+from performance_schema.events_statements_summary_by_digest
+where schema_name = database()
+  and (sum_no_index_used > 0 or sum_no_good_index_used > 0)
+  and digest_text not like '%`sys` .%'
+  and digest_text not like '%performance_schema%'
+  and digest_text not like '%information_schema%'
+order by sum_no_index_used desc
 limit 20;
 
 -- ---------------------------------------------------------------------------
 -- 3) Queries that sort in memory/on disk (often fixed by an index matching ORDER BY)
 -- ---------------------------------------------------------------------------
-select left(query, 200)          as query_shape,
-       exec_count,
-       sort_merge_passes,
-       sorts_using_scans,
-       rows_sorted
-from sys.statements_with_sorting
-where db = database()
-order by exec_count desc
+select left(digest_text, 300)   as query_shape,
+       count_star               as exec_count,
+       sum_sort_merge_passes    as sort_merge_passes,
+       sum_sort_scan            as sorts_using_scans,
+       sum_sort_rows            as rows_sorted
+from performance_schema.events_statements_summary_by_digest
+where schema_name = database()
+  and sum_sort_rows > 0
+  and digest_text not like '%`sys` .%'
+  and digest_text not like '%performance_schema%'
+  and digest_text not like '%information_schema%'
+order by sum_sort_rows desc
 limit 20;
 
 -- ---------------------------------------------------------------------------
 -- 4) Indexes never used since restart, and indexes made redundant by another one.
 --    They slow down writes. Don't drop them blindly: check over a full business cycle.
+--    Never drop an index that backs a foreign key (InnoDB needs it for the FK checks).
 -- ---------------------------------------------------------------------------
 select object_name as table_name, index_name, 'unused since restart' as note
 from sys.schema_unused_indexes

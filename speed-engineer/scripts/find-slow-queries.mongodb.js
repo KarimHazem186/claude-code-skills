@@ -64,15 +64,22 @@ try {
   // not allowed on some managed tiers
 }
 
+// The field names a query filters on, e.g. ['status'] or ['authorId'], so queries that differ only
+// in their values are counted together.
+const filterFields = {
+  $map: { input: { $objectToArray: { $ifNull: ['$command.filter', {}] } }, as: 'f', in: '$$f.k' },
+};
+
 if (profiling.was > 0) {
   print('\n== 2) Queries that scanned whole collections (COLLSCAN), most frequent first ==');
   printjson(
     db.system.profile
       .aggregate([
-        { $match: { planSummary: /COLLSCAN/ } },
+        { $match: { planSummary: /COLLSCAN/, ns: { $not: /\.system\./ } } },
         {
           $group: {
-            _id: { ns: '$ns', op: '$op', filter: '$command.filter', sort: '$command.sort' },
+            // group by the query's shape (which fields it filters on), not its exact values
+            _id: { ns: '$ns', op: '$op', filterFields: filterFields, sort: '$command.sort' },
             count: { $sum: 1 },
             avgMillis: { $avg: '$millis' },
             avgDocsExamined: { $avg: '$docsExamined' },
@@ -89,8 +96,14 @@ if (profiling.was > 0) {
   printjson(
     db.system.profile
       .aggregate([
-        { $match: { hasSortStage: true } },
-        { $group: { _id: { ns: '$ns', sort: '$command.sort' }, count: { $sum: 1 }, avgMillis: { $avg: '$millis' } } },
+        { $match: { hasSortStage: true, ns: { $not: /\.system\./ } } },
+        {
+          $group: {
+            _id: { ns: '$ns', filterFields: filterFields, sort: '$command.sort' },
+            count: { $sum: 1 },
+            avgMillis: { $avg: '$millis' },
+          },
+        },
         { $sort: { count: -1 } },
         { $limit: LIMIT },
       ])

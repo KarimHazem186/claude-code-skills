@@ -126,7 +126,7 @@ Decisions that live only in chat get lost and silently undone by the next sessio
 
 - **New system or large feature:** offer to save a design doc at `docs/design/<name>.md` using [assets/design-doc-template.md](assets/design-doc-template.md).
 - **Each hard-to-reverse decision** (database, tenancy, service split, consistency model, auth model, major vendor): offer an ADR at `docs/adr/NNNN-<title>.md` using [assets/adr-template.md](assets/adr-template.md).
-- If the project has a `CLAUDE.md`, offer to add a short `## Architecture` section pointing to these files, so future sessions follow them.
+- If the project has a `CLAUDE.md`, offer to add a short `## Architecture` section pointing to these files, so future sessions follow them. Write the tier there as `Architecture tier: S | M | L`, never a bare `Tier:` (another skill uses that letter for a different scale).
 
 In Review mode, ask before writing anything. In Design/Decide mode, write the docs when the user agreed to the design (or asked for the docs).
 
@@ -165,6 +165,7 @@ Keep it proportional: a tier-S design fits on one screen. Don't pad it with comp
 This skill may be active together with `speed-engineer`, `system-designer` and `security-engineer` (if installed). When more than one applies to the same request:
 
 - **One round of questions, not three.** Combine what each skill needs into a single round (max 4 questions), and save the answers in one place in `CLAUDE.md` (`## Performance profile`, `## Security profile` and `## Architecture` sections side by side). Don't ask what another section already answers.
+- **Each skill has its own size scale; never mix them.** `speed-engineer` S/M/L is sized by rows and users, `system-designer` S/M/L by traffic and team, `security-engineer` uses Basic/Sensitive/Regulated. The same letter can mean different sizes, so always write the name with it (`Speed tier: M`, `Architecture tier: S`) and size each area by its own scale.
 - **On conflicts, security wins, then correctness, then speed, then simplicity.** Example: a cache that would put per-user data in a shared cache is out, whatever it saves. A design choice that is simpler but loses money or data is out.
 - **Stay in your lane, reuse the rest.** This skill owns the shape of the system: components, data model, consistency, boundaries and the scale path. Leave line-level query tuning to `speed-engineer` and policy/auth details to `security-engineer`; if they aren't installed, apply the basics yourself and keep it short.
 - **One summary.** In the final reply, give one short list of what was applied, not a separate report per skill.
