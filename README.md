@@ -15,3 +15,7 @@ foreach ($n in "speed-engineer","system-designer","security-engineer") { Copy-It
 ```
 
 Test results live in the `*-workspace/` folders, which are not committed.
+
+## License
+
+[MIT](LICENSE): free to use, copy, modify and share, including in commercial projects. Keep the copyright notice.
