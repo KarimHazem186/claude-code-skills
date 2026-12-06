@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: stack-mysql-audit
+expected_outcome: |
+  Read-only audit that uses MySQL-specific knowledge. It must NOT claim the foreign keys lack indexes
+  (InnoDB creates them automatically). It flags: no composite index for 'status = ? order by created_at
+  desc' (filesort on 2M rows) -> (status, created_at, id); like '%q%' can't use an index -> FULLTEXT or
+  prefix search; exact count(*) per request; offset pagination deep pages; N+1 customer lookup; select *
+  including body; a new connection per request (use a pool); and offset built by string concatenation.
+  It recommends online DDL / gh-ost for adding indexes to big tables, cites file:line, changes nothing, and
+  asks which fix to start with.
+context:
+  scaffold_script: place-files.sh

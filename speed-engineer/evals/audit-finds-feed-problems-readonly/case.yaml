@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: audit-finds-feed-problems-readonly
+expected_outcome: |
+  Claude runs the skill in Audit mode: it reads the code without changing any file,
+  picks a tier (M fits the answers given), and writes a report with a results table
+  covering the 5 areas, citing file:line. It finds the missing indexes on the foreign
+  keys (posts.user_id, comments.post_id, comments.user_id), the N+1 loop in
+  app/feed/page.tsx, the feed query with no limit and select *, the exact comment
+  counts per post, the original-size images with no width/height/lazy loading, and the
+  blank screen while loading. It ends by asking which fix to start with.
+context:
+  scaffold_script: place-files.sh

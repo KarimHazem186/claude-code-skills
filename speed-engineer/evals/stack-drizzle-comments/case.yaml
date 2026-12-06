@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: stack-drizzle-comments
+expected_outcome: |
+  Claude uses Drizzle specifics: indexes declared in the table's extra-config callback (composite on
+  (post_id, created_at, id)) plus author_id, generated with drizzle-kit; the endpoint uses the relational
+  query API with 'with' (or a join) selecting only author name/avatar (no per-comment query), a limit with a
+  server max, ordering by created_at asc + id asc, and keyset 'load more'. It also notices the existing
+  posts.author_id FK has no index.
+context:
+  scaffold_script: place-files.sh

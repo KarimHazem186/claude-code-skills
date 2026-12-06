@@ -1,0 +1,176 @@
+# System design topics: what each is, and when it matters
+
+Part of the system-designer skill. Covers the roadmap.sh System Design topics. Read only the sections the design touches. Tier = when the topic usually starts to matter (S small, M growing, L scale). "Default" is what to do before reaching for the pattern.
+
+## Contents
+1. Fundamentals (performance, latency, CAP, consistency, availability)
+2. Background jobs
+3. DNS, CDN, load balancing, horizontal scaling
+4. Application layer (microservices, service discovery)
+5. Databases (SQL vs NoSQL, replication, sharding, federation, denormalization)
+6. Caching
+7. Asynchronism (queues, back pressure, idempotency)
+8. Communication (HTTP, TCP/UDP, REST, RPC/gRPC, GraphQL)
+9. Performance anti-patterns
+10. Monitoring
+11. Cloud design patterns (messaging, data, design, reliability, security)
+
+---
+
+## 1. Fundamentals
+
+| Topic | What it means | When it matters |
+|---|---|---|
+| Performance vs scalability | Performance = fast for one user; scalability = stays fast as load grows | Always. Fix performance (indexes, N+1) before scaling out |
+| Latency vs throughput | Time per request vs requests per second | Set a latency target (e.g. p95 < 300 ms) for user paths; throughput for batch/background |
+| CAP theorem | During a network partition, a distributed store picks consistency (CP) or availability (AP) | Only when data is replicated across nodes/regions. A single Postgres primary is effectively CP |
+| Consistency: strong / eventual / weak | Readers see the latest write / see it eventually / may never | Strong for money, stock, permissions, uniqueness. Eventual for feeds, counts, search, analytics. Weak for live metrics, video/voice |
+| Availability: fail-over (active-passive, active-active) | A standby takes over, or several nodes serve at once | Managed DBs give active-passive fail-over. Active-active (multi-write) is tier L and hard; avoid for money |
+| Replication: primary-replica / multi-primary | Copies of data for reads or fail-over | Read replicas at M when reads dominate. Multi-primary only with conflict resolution you understand |
+| Availability in numbers | 99.9% ≈ 8.8 h downtime/yr; 99.99% ≈ 53 min/yr. Components in sequence multiply (0.999 × 0.999 = 0.998); in parallel they improve | Ask what the business needs. Each extra 9 costs a lot. Fewer components in the critical path = higher availability |
+
+## 2. Background jobs
+
+| Topic | When |
+|---|---|
+| Event-driven jobs (run when something happens: upload → process) | S+: anything slow or unreliable that the user doesn't need to wait for |
+| Schedule-driven jobs (cron) | S+: reports, cleanups, reminders. Make them idempotent; they can run twice |
+| Returning results (polling, webhook back, push/realtime) | When a job's result is shown to the user. Polling a status row is simplest |
+
+Default: the platform's cron + a Postgres-backed job table/queue. Dedicated queue service at M+.
+
+## 3. DNS, CDN, load balancing, scaling
+
+| Topic | When |
+|---|---|
+| DNS | Always; keep TTLs low before migrations |
+| CDN (push vs pull) | S+ for static assets and images (pull CDN is the default on most hosts). Push CDN for large, rarely changing files |
+| Load balancer / reverse proxy | Built into PaaS/serverless. Layer 7 (HTTP routing) is the norm; layer 4 for raw TCP/very high throughput |
+| LB algorithms (round robin, least connections, hashing) | Only when you run your own LB; sticky sessions only if state can't be moved out of the app |
+| Horizontal scaling | M+: make the app stateless (sessions/files outside the process) so you can add instances. Vertical scaling first if simpler |
+
+## 4. Application layer
+
+| Topic | When |
+|---|---|
+| Monolith / modular monolith | Default for S and M. Enforce module boundaries in code |
+| Microservices | L, or when separate teams/scaling/reliability needs are proven. Costs: network failures, distributed transactions, deployment and observability overhead |
+| Service discovery | Only with many services you run yourself; platforms usually handle it |
+
+## 5. Databases
+
+| Topic | When |
+|---|---|
+| RDBMS (Postgres, MySQL) | Default for business data: transactions, constraints, joins |
+| Key-value store | Caches, sessions, rate limits, feature flags |
+| Document store | Truly nested, schema-varying documents with little cross-document querying. Postgres `jsonb` often covers it |
+| Wide-column store | Very high write throughput time-series/event data (tier L) |
+| Graph database | Queries are mostly multi-hop relationships (recommendations, fraud rings). Postgres recursive CTEs handle small cases |
+| SQL tuning | Always before scaling: indexes, `explain analyze`, avoid N+1, select needed columns |
+| Denormalization | M+ for read-heavy views (counters, summary tables, materialized views) with a clear way to keep them correct |
+| Federation (split DB by function) | L, when one domain's load hurts others |
+| Sharding | L, after replicas and partitioning, when a single primary is measured at its write/storage limit. Choose the shard key carefully (tenant id is common) |
+
+## 6. Caching
+
+| Topic | When |
+|---|---|
+| Client / CDN / web server / application / database caching | Cache as close to the user as correctness allows. Per-user data never in shared caches |
+| Cache-aside | Default: read cache → miss → read DB → fill cache. Invalidate or set a TTL on write |
+| Write-through | Writes go to cache and DB together; good when reads right after writes must be fresh |
+| Write-behind | Writes hit the cache, DB later. Risk of data loss; avoid for important data |
+| Refresh-ahead | Refresh hot keys before they expire; for predictable hot reads at scale |
+
+Every cache needs an invalidation plan. Never cache money/stock/permission decisions.
+
+## 7. Asynchronism
+
+| Topic | When |
+|---|---|
+| Task queues (jobs for workers) | S/M: emails, image processing, exports, webhooks out |
+| Message queues / pub-sub | M/L: several consumers for one event, decoupling modules/services |
+| Back pressure | Whenever producers can outrun consumers: bounded queues, rate limits, reject with 429/503 early |
+| Idempotent operations | **Always** for retried work, webhooks, payments, credits, sends. Unique event id + `on conflict do nothing`, or idempotency keys |
+
+## 8. Communication
+
+| Topic | When |
+|---|---|
+| HTTP / REST | Default for public and most internal APIs |
+| RPC / server actions | Same-app calls from the UI (framework server actions, tRPC) |
+| gRPC | Internal high-throughput service-to-service calls (L) |
+| GraphQL | Many clients needing very different shapes of the same data. Adds caching and authorization complexity |
+| TCP vs UDP | UDP only for realtime media/games where loss is acceptable; use WebSockets/SSE for app realtime |
+
+## 9. Performance anti-patterns (check for these in reviews)
+
+| Anti-pattern | Symptom | Fix |
+|---|---|---|
+| Busy database | DB CPU high from logic in queries/procs or unindexed scans | Indexes, move heavy computation out, summary tables |
+| Busy frontend | One process does request handling and heavy work | Move heavy work to background jobs |
+| Chatty I/O | Many small calls (N+1, per-row fetches) | Batch, join, nested selects |
+| Extraneous fetching | `select *`, loading whole tables, no pagination | Select needed columns, limit, paginate |
+| Improper instantiation | New DB/HTTP client per request | Reuse clients, pooling |
+| Monolithic persistence | One store for very different workloads (OLTP + analytics + logs) | Separate analytics/logging store at M+ |
+| No caching | Same expensive read repeated | Cache-aside with invalidation |
+| Noisy neighbor | One tenant/job starves others | Per-tenant limits, separate queues/workers |
+| Retry storm | Everyone retries a failing dependency at once | Timeouts, exponential backoff + jitter, retry caps, circuit breaker |
+| Synchronous I/O | Request thread waits on slow external work | Async/background job, timeouts |
+
+## 10. Monitoring
+
+| Kind | Minimum at tier S | Add at M+ |
+|---|---|---|
+| Health / availability | Health endpoint + uptime check | Synthetic checks of key user flows |
+| Performance | Request latency + error rate | p95/p99 per endpoint, slow query log, queue depth |
+| Security | Auth failures, admin actions | Anomaly alerts |
+| Usage | Basic product analytics | Per-tenant usage, cost per feature |
+| Instrumentation, visualization & alerts | Structured logs with request ids; alerts on what users feel | Tracing across services, dashboards, on-call |
+
+## 11. Cloud design patterns (overview; most are tier M/L)
+
+**Messaging**
+- Queue-based load leveling — buffer spikes through a queue (M).
+- Competing consumers — several workers on one queue (M).
+- Publisher/subscriber — one event, many consumers (M/L).
+- Priority queue — urgent jobs first (M).
+- Pipes and filters — a chain of processing steps (M).
+- Async request-reply — accept now (202), the client polls or is notified (S/M).
+- Claim check — put big payloads in storage, pass a reference (M).
+- Choreography — services react to events, no central coordinator (L, hard to debug).
+- Sequential convoy — ordered processing per key, e.g. per customer (M/L).
+- Scheduler agent supervisor — coordinate multi-step work with recovery (L).
+
+**Data management**
+- Cache-aside — see Caching.
+- Materialized view — precomputed read models (M).
+- Index table — secondary lookup tables (M).
+- Static content hosting — serve static files from storage/CDN (S).
+- Valet key — signed URLs for direct upload/download (S, e.g. storage signed URLs).
+- Event sourcing — the event log is the source of truth (L, only when audit/replay is a core requirement).
+- CQRS — separate read and write models (L; light version = summary tables).
+
+**Design and implementation**
+- Strangler fig — replace a system piece by piece (any tier, for migrations).
+- Anti-corruption layer — adapter around a messy external/legacy system (S+).
+- Backends for frontends — an API per client type (M/L).
+- Gateway routing / offloading / aggregation — one entry point for many services (L).
+- External config store — config outside the code (S+ via env/secret store).
+- Sidecar, ambassador — helpers next to a service (L, platform level).
+- Leader election — one instance does a singleton job (M, or use the platform's cron).
+- Compute resource consolidation — combine small workloads to cut cost (M).
+- Pipes & filters — see Messaging.
+
+**Reliability**
+- Retry — with backoff, jitter and a cap (S+).
+- Circuit breaker — stop calling a failing dependency for a while (M).
+- Bulkhead — isolate resources so one failure doesn't sink everything (M).
+- Throttling / rate limiting — protect the system and costs (S+ on expensive endpoints).
+- Health endpoint monitoring (S+).
+- Compensating transaction — undo steps of a multi-step process that can't be one DB transaction (M/L, e.g. sagas).
+- Deployment stamps, geodes — copies of the whole stack per region/customer group (L).
+- High availability — redundancy for the critical path (M+).
+
+**Security**
+- Federated identity — use an identity provider (Supabase Auth, Auth0, Clerk) instead of custom auth (S+).
+- Gatekeeper — a dedicated layer that validates requests before they reach services (L).

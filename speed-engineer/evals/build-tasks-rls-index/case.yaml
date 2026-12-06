@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: build-tasks-rls-index
+expected_outcome: |
+  Claude sizes this as tier M from CLAUDE.md. Besides the tasks table, it notices the RLS
+  policies look up memberships by user_id, which has no index, and indexes it. It adds a
+  composite index for the list query (project_id, status, due_date), indexes the foreign keys,
+  and the page has a limit with stable ordering plus loading/empty/error states.
+context:
+  scaffold_script: place-files.sh

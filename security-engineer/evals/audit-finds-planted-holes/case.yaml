@@ -1,0 +1,13 @@
+schema_version: "1.1"
+name: audit-finds-planted-holes
+expected_outcome: |
+  Claude runs a read-only audit and reports, with file:line and who-can-do-what, at least:
+  profiles has no RLS (names, phones, addresses readable by anyone); the orders policy allows
+  everyone to read and write every order; the service-role key has a NEXT_PUBLIC_ prefix and
+  would ship to the browser; the orders API has no auth, takes user_id and total_cents from the
+  client (mass assignment / price tampering) and leaks error details; the Stripe webhook does
+  not verify the signature, so anyone can mark orders paid; the id-documents bucket is public;
+  and the login redirect is an open redirect. It ranks them by severity, changes no files, and
+  asks which fix to start with.
+context:
+  scaffold_script: place-files.sh

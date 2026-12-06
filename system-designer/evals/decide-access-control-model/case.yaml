@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: decide-access-control-model
+expected_outcome: |
+  Claude recommends RBAC (org roles) plus attribute checks for department restriction,
+  enforced in Postgres RLS (and in server code), with roles/departments stored in tables users
+  can't edit. It explains PBAC/OPA adds a separate service and policy language with little benefit
+  for one app on one database at this size, and says when PBAC would make sense (many services,
+  centrally audited policies). It sketches the tables and a policy, and offers an ADR.
+context:
+  scaffold_script: place-files.sh

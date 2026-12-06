@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: decide-arabic-mongo-vs-postgres
+expected_outcome: |
+  Claude answers in Egyptian Arabic, recommends Postgres (relational data, transactions for
+  orders/payments/stock, constraints, joins, already in the Supabase stack), explains when MongoDB
+  would fit, addresses the 'faster/easier' claim with the actual load (~5k orders/month is tiny),
+  mentions jsonb for flexible product attributes, and offers an ADR.
+context:
+  scaffold_script: place-files.sh

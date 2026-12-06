@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: stack-prisma-orders-api
+expected_outcome: |
+  Claude uses the Prisma-specific rules: Prisma does not index relation fields on Postgres, so it adds
+  @@index([userId, createdAt(sort: Desc)]) (plus orderId/productId on OrderItem) in schema.prisma; loads
+  orders + items + product names in one findMany with select/include (no query per order); uses take with
+  a server max, orderBy createdAt desc + id desc, cursor pagination; selects only needed fields; and flags
+  (and fixes or asks to fix) getDb() creating a new PrismaClient on every call.
+context:
+  scaffold_script: place-files.sh

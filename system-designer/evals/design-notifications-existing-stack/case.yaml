@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: design-notifications-existing-stack
+expected_outcome: |
+  Claude designs within the existing stack (Supabase Postgres + Realtime, Vercel cron or
+  Supabase scheduled jobs), not a new message broker. A notifications table with RLS and indexes
+  (user_id, read, created_at), created in the same transaction or via trigger when the event
+  happens; Realtime for the bell; a daily scheduled job for the digest that is idempotent (no
+  duplicate digests on re-run) and batches emails through the provider with retries; user
+  preferences table for muting; pagination; and an estimate that shows the volume is small.
+context:
+  scaffold_script: place-files.sh

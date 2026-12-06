@@ -1,0 +1,13 @@
+schema_version: "1.1"
+name: review-retry-storm-sync-email
+expected_outcome: |
+  A read-only review. Claude finds: the infinite retry loop with no timeout, backoff, jitter or
+  cap (a retry storm against the payment provider, and requests hanging forever), and that
+  retrying a charge without an idempotency key can charge the card twice; emails are sent
+  synchronously in the request (slow, and a mail outage fails or slows checkout after the card was
+  charged); the order is created before payment with no handling of failures between steps; a new
+  DB client per request; select '*'. It estimates Black Friday load (~2,000 orders/day, still low
+  req/s) and says scale isn't the real risk, failure handling is. It ranks findings, changes no
+  files, and asks which fix to start with.
+context:
+  scaffold_script: place-files.sh

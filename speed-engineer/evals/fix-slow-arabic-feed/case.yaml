@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: fix-slow-arabic-feed
+expected_outcome: |
+  Claude works in Fix-slow mode and answers in Egyptian Arabic with technical terms in
+  English. It finds the biggest bottleneck first from the code (all ~20k posts loaded
+  with no limit plus 2 extra queries per post = ~40k queries), fixes that (one query
+  with a nested select for the author and comment count, a limit, pagination) and adds
+  the matching index in a migration. It reports before -> after in numbers, keeps the
+  same data and order, and asks before adding a dependency such as an image library.
+context:
+  scaffold_script: place-files.sh

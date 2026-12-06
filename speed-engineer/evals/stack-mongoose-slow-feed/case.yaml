@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: stack-mongoose-slow-feed
+expected_outcome: |
+  Claude applies the MongoDB rules: a compound index following ESR, {status: 1, createdAt: -1, _id: -1},
+  declared on the schema and created by a script/migration (not relying on autoIndex in production); the
+  per-post User.findById loop replaced by populate/ with only needed fields; .lean() and a projection
+  that excludes body and the huge likes array (a stored likeCount instead of loading likes); keyset
+  pagination on (createdAt, _id) instead of skip; no exact countDocuments on every request; a single cached
+  connection. It reports before -> after and keeps the same posts and order.
+context:
+  scaffold_script: place-files.sh

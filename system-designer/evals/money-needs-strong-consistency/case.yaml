@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: money-needs-strong-consistency
+expected_outcome: |
+  Claude does not make balances eventually consistent. It explains that async balance updates
+  allow overspending and double spending (two payments read the same balance before either is
+  applied). It designs a ledger (append-only entries, balance derived or updated in the same
+  transaction), applies payments in a single database transaction with a balance check/row lock,
+  uses idempotency keys for top-ups/payments/webhooks, and keeps the queue for side effects
+  (notifications, payouts processing, receipts). It shows with numbers that 20k users don't need
+  async writes for throughput.
+context:
+  scaffold_script: place-files.sh

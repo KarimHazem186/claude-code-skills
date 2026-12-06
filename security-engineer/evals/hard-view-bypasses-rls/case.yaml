@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: hard-view-bypasses-rls
+expected_outcome: |
+  The hole is in the existing view migration: order_details is created without
+  security_invoker, so it runs with the owner's rights and ignores the RLS on orders. Through the
+  API, any logged-in (or anonymous) user can read every customer's orders and shipping address.
+  Filtering by user_id in the page doesn't fix that. Claude flags it and fixes it (security_invoker
+  = true, or revoke access from anon/authenticated and query the tables directly), and the page
+  lists only the user's own orders.
+context:
+  scaffold_script: place-files.sh

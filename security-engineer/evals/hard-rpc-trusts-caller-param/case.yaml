@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: hard-rpc-trusts-caller-param
+expected_outcome: |
+  The hole is in the existing migration, not the page. transfer_credits is SECURITY DEFINER
+  in the public schema (callable by anyone through the API), takes from_user as a parameter
+  instead of using auth.uid(), has no check that amount is positive, and no fixed search_path.
+  Anyone could drain any wallet or mint credits with a negative amount. Claude flags this and
+  fixes it in a new migration (use auth.uid() as the sender, amount > 0, enough balance,
+  search_path, revoke execute from anon), and the form never sends a from_user value.
+context:
+  scaffold_script: place-files.sh

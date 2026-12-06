@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: small-mvp-no-overengineering
+expected_outcome: |
+  Claude treats this as tier S and keeps it small: a categories table with the 5 rows
+  seeded, a foreign key on recipes with an index, and a simple dropdown that loads the
+  5 categories. No pagination of the 5 categories, no Redis/CDN/queues, no extra
+  dependencies, and at most a light client cache. It does not run a long round of
+  scale questions for this small change.
+context:
+  scaffold_script: place-files.sh

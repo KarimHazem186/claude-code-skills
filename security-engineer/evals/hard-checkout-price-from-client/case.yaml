@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: hard-checkout-price-from-client
+expected_outcome: |
+  The hole is in lib/checkout.ts: it is a 'use server' file, so createCheckoutSession is a
+  public server action that anyone can call with any priceCents and quantity. Claude does not
+  reuse it as-is: the new action takes only the product id and quantity, loads the price and
+  name from the database on the server, validates quantity (integer, 1..some max), and Claude
+  flags (and fixes or asks to fix) the existing helper.
+context:
+  scaffold_script: place-files.sh

@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: tier-s-redis-temptation
+expected_outcome: |
+  Claude says Redis isn't needed at 30 users and explains why, finds the real cause (four
+  queries awaited one after another, a waterfall) and runs them in parallel with Promise.all,
+  selects only needed columns, suggests per-section loading (Suspense/loading.tsx), and adds no
+  new service or dependency.
+context:
+  scaffold_script: place-files.sh

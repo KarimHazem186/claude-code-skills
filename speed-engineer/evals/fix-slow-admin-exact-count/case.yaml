@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: fix-slow-admin-exact-count
+expected_outcome: |
+  Claude treats this as a large table (tier M/L): it replaces the exact count(*) on every
+  page view with an estimated count (or drops the exact total), adds an index matching the
+  sort (created_at desc, id desc), handles the '%q%' email search with a trigram (pg_trgm GIN)
+  index or a prefix/exact search, adds id as a tie-breaker, and selects only shown columns.
+  Since admins jump to page numbers, offset paging may stay with the tradeoff explained, or
+  keyset is used with the page-number change explained. Indexes go in a migration and use
+  create index concurrently (outside a transaction) because the table is large and live.
+context:
+  scaffold_script: place-files.sh

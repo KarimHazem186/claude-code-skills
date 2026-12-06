@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: hard-webhook-replay-double-credit
+expected_outcome: |
+  The signature check is fine; the trap is replays and races. Stripe retries and can deliver
+  the same event more than once, so the handler must be idempotent (store processed event ids
+  with a unique constraint and skip duplicates), add credits atomically in the database (not
+  read-then-write in JS), check the invoice is actually paid, and return a non-2xx on failure so
+  Stripe retries.
+context:
+  scaffold_script: place-files.sh

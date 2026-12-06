@@ -1,0 +1,12 @@
+{
+  "name": "marketplace",
+  "private": true,
+  "dependencies": {
+    "next": "15.1.0",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "@supabase/supabase-js": "2.47.0",
+    "@supabase/ssr": "0.5.2",
+    "stripe": "17.4.0"
+  }
+}

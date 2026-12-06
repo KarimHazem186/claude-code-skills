@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: ui-n-plus-one-in-rows
+expected_outcome: |
+  Claude adds stock without a per-row fetch (nested select inventory(stock) in the products
+  query). It also notices that each ProductRow already runs its own reviews query (N+1 in the
+  UI, ~4,000 requests) and that the products query has no limit and downloads every review row
+  to average it; it fixes or clearly flags these, keeping the change small or asking first.
+context:
+  scaffold_script: place-files.sh

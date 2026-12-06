@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: build-orders-page-applies-rules
+expected_outcome: |
+  Claude uses the saved performance profile (tier M) without asking the scale questions
+  again, writes the migration with indexes on the foreign keys including a composite
+  index matching "where user_id = ? order by created_at desc", builds the /orders page
+  with one query (nested select for items and product names, no N+1), a server-enforced
+  limit with stable ordering and cursor pagination, only the needed columns, and
+  skeleton / empty / error states. It doesn't add Redis or other new services, and
+  summarizes the speed rules it applied in a line or two.
+context:
+  scaffold_script: place-files.sh

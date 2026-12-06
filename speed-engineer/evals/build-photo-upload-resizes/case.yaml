@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: build-photo-upload-resizes
+expected_outcome: |
+  Claude asks the user to choose the image quality option (Best quality: keep the original
+  + WebP 85-90; or Balanced: one WebP 1600-2000px at 75-80, no original). Since no one answers
+  in this test, it either stops at the question or builds with Best quality and says so.
+  If it builds, the feed never serves the original, cards get a sharp version (~2x the card
+  width), it validates file type and size,
+  and asks before adding a new dependency or a paid service (canvas-based code needs none).
+  Feed images get width/height and lazy loading, except the first (LCP) image.
+context:
+  scaffold_script: place-files.sh

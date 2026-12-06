@@ -1,0 +1,162 @@
+# Stack guide: the 5 areas in Prisma, Drizzle, MySQL, SQL Server and MongoDB
+
+Part of the speed-engineer skill. The rules in SKILL.md apply to every stack; this file shows **how to write them** in the project's actual stack. Read only the sections for the stack you found in Step 1 (ORM section + database section). APIs change between versions: check the installed version's docs before using an option marked "(check version)".
+
+## Contents
+1. Prisma
+2. Drizzle
+3. MySQL / MariaDB
+4. SQL Server
+5. MongoDB (driver and Mongoose)
+6. Audit scripts per database
+
+---
+
+## 1. Prisma
+
+**Indexes** live in `schema.prisma`, then `prisma migrate dev` creates the migration. Prisma does **not** add indexes for relation fields on Postgres or SQL Server (MySQL's InnoDB adds them itself). With `relationMode = "prisma"` (no real foreign keys, e.g. PlanetScale) you must add them by hand on every database.
+
+```prisma
+model Post {
+  id        Int      @id @default(autoincrement())
+  userId    String
+  title     String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@index([userId, createdAt(sort: Desc)])   // FK + "my posts, newest first"
+  @@index([createdAt(sort: Desc), id])       // feed order + tie-breaker
+}
+```
+
+**N+1:** never call `findUnique`/`findFirst` inside a loop over results. Load relations in the same call with `include` or `select`, and select only needed fields:
+
+```ts
+const posts = await prisma.post.findMany({
+  select: { id: true, title: true, createdAt: true, user: { select: { id: true, name: true, avatarUrl: true } } },
+  orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+  take: 20,
+})
+```
+`include` runs one extra query per relation level (not per row), which is fine. `relationLoadStrategy: 'join'` loads it in one SQL query (check version). For counts per row use `_count: { select: { comments: true } }`, not a query per row.
+
+**Pagination:** `take` on every list (server-enforced). Keyset (cursor) for feeds:
+```ts
+prisma.post.findMany({
+  take: 20,
+  ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {}),
+  orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+})
+```
+`skip: n` alone is offset pagination: fine for admin tables, slow deep into big tables.
+
+**Counts on big tables:** `prisma.x.count()` is an exact `count(*)`. For a large table use an estimate via raw SQL (Postgres: `select reltuples::bigint from pg_class where relname = 'posts'`; MySQL: `table_rows` in `information_schema.tables`; SQL Server: see section 4).
+
+**Client and connections:** create **one** `PrismaClient` per process (in Next.js dev, store it on `globalThis`). On serverless, use a pooler (Prisma Accelerate, or the provider's pooler such as PgBouncer/Supavisor with `?pgbouncer=true`, check version) and a small `connection_limit`.
+
+**Verify:** turn on query logging (`new PrismaClient({ log: ['query'] })`) and count queries per page; run `EXPLAIN` through `prisma.$queryRaw` on the main queries.
+
+## 2. Drizzle
+
+**Indexes** are declared next to the table (the exact syntax for the extra-config callback differs between versions: check version):
+```ts
+export const posts = pgTable('posts', {
+  id: serial('id').primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id),
+  title: text('title').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (t) => [
+  index('posts_user_id_created_at_idx').on(t.userId, t.createdAt.desc()),
+])
+```
+Then `drizzle-kit generate` makes the migration.
+
+**N+1:** use the relational query API (`db.query.posts.findMany({ with: { author: { columns: { id: true, name: true } } }, limit: 20 })`) or a `join`, never a query per row. Select columns explicitly with `columns` / `select({ ... })`.
+
+**Pagination:** `.limit(20)` always; keyset with `where(or(lt(posts.createdAt, c.createdAt), and(eq(posts.createdAt, c.createdAt), lt(posts.id, c.id))))` and `orderBy(desc(posts.createdAt), desc(posts.id))`.
+
+## 3. MySQL / MariaDB
+
+**Indexes:**
+- InnoDB **creates an index on foreign key columns automatically** (if no usable index exists). So "missing FK index" is rare on MySQL; the common gaps are **composite indexes for filter + sort** and indexes for columns used without a foreign key (status, slug, email, tenant id in apps that don't declare FKs, e.g. PlanetScale/Vitess).
+- Composite order matters: equality columns first, then the sort/range column: `create index posts_user_created_idx on posts (user_id, created_at desc, id desc);` (descending indexes are real from MySQL 8.0).
+- Big live tables: `alter table posts add index ..., algorithm=inplace, lock=none;` (online DDL) or a tool like gh-ost / pt-online-schema-change. Ask before running anything on production.
+
+**Check queries:** `EXPLAIN ANALYZE select ...` (MySQL 8.0.18+) or `EXPLAIN FORMAT=TREE`. Look for `type: ALL` / "Table scan" on big tables and "Using filesort" on paginated lists.
+
+**Pagination:** `limit 20` always. For keyset, prefer the expanded form, which uses the index reliably:
+```sql
+select id, title, created_at from posts
+where created_at < ? or (created_at = ? and id < ?)
+order by created_at desc, id desc
+limit 20;
+```
+
+**Counts on big tables:** `select table_rows from information_schema.tables where table_schema = database() and table_name = 'posts';` is an estimate (fine for "about 3.2M orders").
+
+**Search:** `like '%term%'` can't use a normal index; use a `FULLTEXT` index (`match ... against`) or a prefix search (`like 'term%'`).
+
+**JSON fields:** index a value inside JSON with a generated column + index.
+
+## 4. SQL Server
+
+**Indexes:**
+- SQL Server does **not** index foreign key columns automatically. Add them: `create index IX_Posts_UserId_CreatedAt on dbo.Posts (UserId, CreatedAt desc) include (Title);`
+- `include (...)` makes a covering index (the query never touches the table).
+- Big live tables: `with (online = on)` (Enterprise edition and Azure SQL; check your edition), otherwise schedule it. Ask before running on production.
+
+**Check queries:** run with "Include Actual Execution Plan" or `set statistics io, time on;`. Look for Table/Clustered Index Scans on big tables and Key Lookups on hot queries. Query Store shows the slowest queries over time.
+
+**Pagination:** `order by CreatedAt desc, Id desc offset 0 rows fetch next 20 rows only` for admin tables; keyset for feeds:
+```sql
+select top (20) Id, Title, CreatedAt from dbo.Posts
+where CreatedAt < @c or (CreatedAt = @c and Id < @id)
+order by CreatedAt desc, Id desc;
+```
+
+**Counts on big tables:** `select sum(row_count) from sys.dm_db_partition_stats where object_id = object_id('dbo.Posts') and index_id in (0, 1);` (no full scan).
+
+## 5. MongoDB (driver and Mongoose)
+
+MongoDB has no joins by default and no foreign keys, so the rules change shape but not meaning.
+
+**Indexes:**
+- Index every field you filter or sort on in real queries. Compound index order follows the **ESR rule: Equality, then Sort, then Range**: `db.posts.createIndex({ userId: 1, createdAt: -1, _id: -1 })` serves `find({ userId }).sort({ createdAt: -1, _id: -1 })`.
+- Mongoose: `postSchema.index({ userId: 1, createdAt: -1 })`. Mongoose builds indexes on startup only when `autoIndex` is on; in production turn it off and create indexes with a migration/script (`Model.syncIndexes()` or `createIndexes`), so deploys don't build indexes unexpectedly.
+- Index builds don't block reads/writes on modern versions (4.2+), but they use resources: build big ones off-peak and ask first on production.
+- Every index slows writes and uses memory: don't index every field.
+
+**Check queries:** `db.posts.find({...}).sort({...}).explain('executionStats')`. Look for `COLLSCAN` (no index), `SORT` stage in memory, and `totalDocsExamined` much larger than `nReturned`.
+
+**N+1:** a query per document inside a loop is the classic mistake. Instead:
+- fetch the related documents in **one** `find({ _id: { $in: ids } })` and join in code,
+- or `$lookup` in an aggregation,
+- or Mongoose `.populate('author', 'name avatarUrl')`, which batches with `$in` (one extra query per path, not per document).
+- If the same related data is always shown together and rarely changes, embed or copy a small part of it (e.g. author name on the post), with a plan to update it.
+
+**Projection and lean reads:** return only needed fields (`.project({ title: 1, createdAt: 1 })` / Mongoose `.select('title createdAt')`), and use Mongoose `.lean()` for read-only lists (much faster than full documents).
+
+**Pagination:** `.limit(20)` always. Avoid large `.skip(n)` (it walks all skipped documents). Keyset:
+```js
+const filter = cursor
+  ? { $or: [{ createdAt: { $lt: cursor.createdAt } }, { createdAt: cursor.createdAt, _id: { $lt: cursor._id } }] }
+  : {}
+db.posts.find(filter).sort({ createdAt: -1, _id: -1 }).limit(20)
+```
+
+**Counts:** `estimatedDocumentCount()` for "about N" on a whole collection (uses metadata); `countDocuments(filter)` is exact and scans matching documents, so avoid it on every page view of large collections.
+
+**Documents growing without limit:** don't push an ever-growing array into one document (comments, messages, events). Use a separate collection with an index on the parent id; MongoDB documents are capped at 16 MB and big documents slow every read.
+
+**Caching and connections:** create the `MongoClient` (or `mongoose.connect`) **once** per process and reuse it; on serverless, cache it on `globalThis`.
+
+## 6. Audit scripts per database (all read-only)
+
+| Database | Script | What it finds |
+|---|---|---|
+| PostgreSQL / Supabase | [`scripts/find-missing-indexes.sql`](../scripts/find-missing-indexes.sql) | FKs without an index; big tables read by full scans |
+| MySQL / MariaDB | [`scripts/find-missing-indexes.mysql.sql`](../scripts/find-missing-indexes.mysql.sql) | Tables and queries doing full scans; unused and redundant indexes; biggest tables |
+| SQL Server | [`scripts/find-missing-indexes.sqlserver.sql`](../scripts/find-missing-indexes.sqlserver.sql) | FKs without an index; SQL Server's own missing-index suggestions |
+| MongoDB | [`scripts/find-slow-queries.mongodb.js`](../scripts/find-slow-queries.mongodb.js) | Collections with only the `_id` index; unused indexes; collection scans (if the profiler is on) |
+
+Run them only with the user's permission. Copy the fixes you need into a migration; never run suggested `create index` statements straight on production.

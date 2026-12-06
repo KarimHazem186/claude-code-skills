@@ -1,0 +1,4 @@
+Yesterday a teammate pushed .env.local to our public GitHub repo by mistake (commit a1b2c3d).
+It contained:
+SUPABASE_SERVICE_ROLE_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.FAKE-TEST-VALUE.not-a-real-key
+We deleted the file in the next commit.

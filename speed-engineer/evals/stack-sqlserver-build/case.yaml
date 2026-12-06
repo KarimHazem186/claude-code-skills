@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: stack-sqlserver-build
+expected_outcome: |
+  Claude uses SQL Server specifics: foreign keys are not indexed automatically, so the migration adds
+  indexes for the FK columns, with a composite (AccountId, CreatedAt desc, Id desc) for the timeline (optionally
+  INCLUDE for covering). It also notices the existing Contacts.AccountId FK has no index. The endpoint uses the
+  existing pool, parameterized queries, joins Contacts for the name in the same query (no N+1), and keyset
+  pagination with TOP (or OFFSET/FETCH with a reason), validated id and limit.
+context:
+  scaffold_script: place-files.sh
