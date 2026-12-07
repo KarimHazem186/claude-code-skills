@@ -1,0 +1,116 @@
+# Accessibility and responsive layout
+
+Read this before building or reviewing interactive components, layouts, or checking a screen on mobile.
+
+Target: **WCAG 2.2 level AA**. It's the common legal and practical bar. You can check the code against it, but don't claim compliance: a real test with a screen reader and keyboard is still needed.
+
+---
+
+## 1. The numbers
+
+| Rule | Value | WCAG |
+|---|---|---|
+| Text contrast | ≥ 4.5:1 (normal), ≥ 3:1 (large: 24px, or 18.7px bold) | 1.4.3 |
+| Non-text contrast (icons, input borders, focus ring, chart lines) | ≥ 3:1 | 1.4.11 |
+| Touch / click target | ≥ 24×24 CSS px (AA); aim for 44×44 on mobile | 2.5.8 (AA), 2.5.5 (AAA) |
+| Zoom | content works at 200%, reflows at 320px width without 2-D scrolling | 1.4.4, 1.4.10 |
+| Text spacing | survives line-height 1.5, letter spacing 0.12em, word spacing 0.16em | 1.4.12 |
+| Focus | visible, not hidden behind sticky headers/footers | 2.4.7, 2.4.11 |
+| Motion | respect `prefers-reduced-motion`; nothing flashes more than 3×/s | 2.3.3 (AAA), 2.3.1 |
+| Time limits | user can extend or turn off (session timeouts warn before expiring) | 2.2.1 |
+
+Muted grey text on white is the most common failure: `#9ca3af` on white is about 2.5:1 (fails). Check the theme's muted/placeholder/disabled colors once, at the token level.
+
+---
+
+## 2. Semantics first
+
+```tsx
+// ❌ clickable div: no keyboard, no role, no focus
+<div onClick={addToCart} className="btn">Add</div>
+// ✅
+<button type="button" onClick={addToCart}>{t('cart.add')}</button>
+
+// ❌ link that is really an action / action that is really a link
+<a onClick={save}>Save</a>         →  <button>
+<button onClick={() => router.push('/orders')}>Orders</button>  →  <Link href="/orders">
+
+// icon-only button
+<button type="button" aria-label={t('cart.remove', { name: item.name })}><TrashIcon aria-hidden /></button>
+```
+
+- `<button>` for actions, `<a href>`/`Link` for navigation, `<form>` + `onSubmit` for forms (Enter submits).
+- Landmarks: `header`, `nav`, `main` (one), `footer`; one `h1` per page, headings don't skip levels.
+- Lists are `ul/ol`, tables of data are `<table>` with `<th scope>`.
+- Images: meaningful → descriptive `alt` (translated); decorative → `alt=""`; product photos → the product name at least.
+- Prefer the design system's accessible primitives (Radix/shadcn, React Aria, Headless UI) over custom widgets. If you build a custom one, follow the WAI-ARIA Authoring Practices pattern for it.
+
+---
+
+## 3. Keyboard and focus
+
+- Everything works with Tab / Shift+Tab / Enter / Space / Escape / arrow keys (in menus, tabs, radio groups).
+- Visible focus: Tailwind `focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2`. Never `outline-none` alone.
+- **Dialogs/drawers/sheets:** focus moves in on open, Tab stays inside, Escape closes, focus returns to the opener. Background is inert.
+- **Toasts:** announced (`aria-live="polite"`), stay at least ~5 s, pausable on hover/focus, and important actions in a toast (Undo) are also reachable by keyboard.
+- After navigation in an SPA, move focus to the new page's `h1` or main region (or rely on the framework's route announcer, Next.js has one).
+- "Skip to content" link on pages with long navigation.
+- Sticky headers: add `scroll-padding-top` so focused elements aren't hidden underneath.
+
+---
+
+## 4. Forms (see forms-inputs.md for code)
+
+Visible `<label>` for each field, errors linked with `aria-describedby`, `aria-invalid` on invalid fields, required fields marked in text (not only `*` color), errors announced, focus to the first error, groups of radios/checkboxes inside `<fieldset><legend>`.
+
+---
+
+## 5. Responsive layout
+
+**Sizes to check** (Chrome DevTools device toolbar: Ctrl+Shift+M / Cmd+Shift+M):
+
+| Width × height | Represents |
+|---|---|
+| 360 × 740 | Small/common Android (most Egyptian traffic) |
+| 390 × 844 | iPhone 12–15 |
+| 768 × 1024 | Tablet portrait |
+| 1024 × 768 | Tablet landscape / small laptop |
+| 1280 × 800 | Laptop |
+| 1920 × 1080 | Desktop |
+
+Also: 320px wide (zoom/reflow requirement), landscape phone (short height: are dialogs scrollable?), and each size in RTL.
+
+**Rules:**
+- Mobile-first CSS (base styles for phones, `sm:`/`md:`/`lg:` add up) unless the profile says desktop first.
+- No fixed widths on containers (`w-[600px]`); use `max-w-*` + `w-full`.
+- **Tables on phones:** turn rows into cards (label: value), or put the table in `overflow-x-auto` with the first column sticky. Never let the whole page scroll sideways.
+- Forms: one column on phones; the primary button full-width at the bottom of the form.
+- Navigation: a menu button (with `aria-expanded`) opening a sheet/drawer on phones; bottom tab bar only for app-like products with 3–5 main sections.
+- Dialogs on phones become full-height sheets or have `max-h-[90dvh] overflow-y-auto`.
+- Use `dvh` units (`min-h-dvh`, `h-dvh`) for full-height layouts; `100vh` is taller than the visible area on mobile browsers.
+- Fixed bottom bars: `padding-bottom: env(safe-area-inset-bottom)` and `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">`. **Never** `maximum-scale=1` or `user-scalable=no`.
+- Inputs ≥ 16px font on mobile (iOS auto-zooms smaller ones).
+- The on-screen keyboard covers the bottom of the screen: don't put the only submit button in a fixed footer of a long form without testing it; scroll the focused input into view.
+- Long unbroken text (emails, URLs, Arabic words without spaces in names) uses `break-words` / `overflow-wrap:anywhere` / `min-w-0` on flex children.
+- Images: `max-w-full h-auto`, or the framework's image component with `sizes` (`speed-engineer` owns the sizes/formats).
+- Hover-only interactions (tooltips with important info, menus that open on hover) must also work on tap and keyboard.
+
+---
+
+## 6. Dark mode (if the app has it)
+
+- Colors come from tokens (CSS variables) that change per theme; no hardcoded `bg-white`/`text-black` in components.
+- Re-check contrast in dark mode, especially muted text, borders and focus rings.
+- Images/logos with transparent backgrounds may disappear on dark: provide a dark variant or a background.
+- Respect the system setting by default (`prefers-color-scheme`); remember the user's choice; avoid a flash of the wrong theme on load (set the class on the server or with a tiny inline script).
+
+---
+
+## 7. How to verify (in order of effort)
+
+1. **Static:** `scripts/ux-lint.mjs` (missing alt/labels, clickable divs, outline-none, zoom blocking, physical CSS in RTL apps).
+2. **Keyboard pass:** unplug the mouse mentally; do the main flow with Tab/Enter/Escape.
+3. **Sizes pass:** the 6 sizes above, both directions. If a browser tool is available and the app runs, resize and screenshot yourself; look for overflow (`document.documentElement.scrollWidth > innerWidth`), overlapping elements and cut text.
+4. **Contrast:** DevTools color picker shows the ratio; or Lighthouse → Accessibility.
+5. **Automated:** Lighthouse or axe DevTools in the browser (no install in the project). For CI, `@axe-core/playwright` or `jest-axe` (ask before adding).
+6. **Screen reader spot check** (NVDA on Windows, VoiceOver on Mac/iPhone, TalkBack on Android) for the signup and main flows. Recommend it to the user; you can't run it yourself.

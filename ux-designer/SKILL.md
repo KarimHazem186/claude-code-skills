@@ -1,0 +1,252 @@
+---
+name: ux-designer
+description: Makes AI-built apps easy and pleasant to use for real people, in every language and on every screen. Covers what AI usually skips in the UI - forms and validation messages (same rules in the browser and on the server), translation and Arabic/RTL, accessibility, responsive layouts for phone, tablet and desktop, upload and rate-limit experience, empty and error states, confirmations, and a consistent design system. Use when building or changing a page, screen, form, component or user flow; when the user asks to review the UI/UX, says users are confused, or something looks bad, broken on mobile or hard to use; when adding a language, Arabic or RTL support; when improving error messages, file upload UI or accessibility. Not needed for backend-only, database or pure performance work. Triggers include "UI", "UX", "UI design", "form", "validation", "translation", "i18n", "RTL", "accessibility", "responsive", "mobile", "تجربة المستخدم", "الواجهة", "شكل الصفحة", "ترجمة", "عربي", "موبايل", "الفورم".
+---
+
+# UX Designer: apps that real people can actually use
+
+AI-built screens usually look fine in one language, on one laptop, with valid input typed by the developer. Real users type Arabic digits into a phone field, open the page on a 360px phone, use a screen reader, hit a rate limit, upload a 12 MB iPhone photo, or press delete by mistake. This skill makes you design for them.
+
+Three principles drive every decision:
+
+1. **The user should never be stuck or lose their work.** Every screen tells them what happened and what to do next. Input is never thrown away because of an error.
+2. **Every language, every screen, every input method.** Arabic and English, phone and desktop, mouse, touch, keyboard and screen reader are all first-class. Not "we'll add it later".
+3. **Use what the project already has.** Its design system, components, i18n library and validation library come first. Ask before adding a dependency.
+
+**No size tier.** Unlike the other skills, these rules don't shrink for small apps: a confusing form is confusing for 10 users too. The questions in Step 2 decide *which* languages, devices and audience to design for, not how much to do.
+
+---
+
+## Step 0 — Pick the mode
+
+| Mode | When | What you do |
+|---|---|---|
+| **Build** | Writing or changing a page, form, component or flow | Apply the rules while writing, then run the self-check |
+| **Review** | "Review the UI/UX / before launch / accessibility check / راجع التصميم" | **Read-only.** Produce the report, then ask which fix to start with |
+| **Fix** | "Users are confused by X / this screen is broken on mobile / the upload fails silently" | Reproduce, find the cause, fix it, verify, then check the same pattern elsewhere |
+| **Localize** | "Add Arabic / add a language / make it RTL / الموقع يبقى عربي" | Set up or extend i18n and RTL properly (see [references/i18n-rtl.md](references/i18n-rtl.md)) |
+
+For a small Build edit (one button, one field), keep it light: no questionnaire, no report. Apply the rules and mention them in one or two lines.
+
+---
+
+## Step 1 — Map the UI (read-only, quick)
+
+A few tool calls, in parallel. **Detect before you ask.**
+
+- **Stack:** `package.json` — framework + version (Next.js app/pages router, React + Vite, Remix, Nuxt/Vue, SvelteKit, React Native/Expo), styling (Tailwind and its version, CSS modules, styled-components), component library (shadcn/ui = `components.json`, MUI, Mantine, Chakra, Ant Design, Radix, Headless UI), form library (react-hook-form, Formik, TanStack Form, conform), validation (zod, valibot, yup), icons.
+- **i18n:** next-intl, next-i18next, i18next/react-i18next, react-intl, vue-i18n, Paraglide, Lingui. Message files (`messages/*.json`, `locales/*/*.json`, `i18n/`). `<html lang dir>` in the root layout. Locale in the URL (`/[locale]/`)?
+- **Design tokens:** Tailwind theme/config or CSS variables (`globals.css`), existing `Button`, `Input`, `Dialog`, `Toast` components. Reuse them; never hand-roll a second button style.
+- **Server side of each form you touch:** the API route / server action / RPC it calls, and how it validates. You need this for Area 2.
+- **Existing profile:** check `CLAUDE.md` / `AGENTS.md` for a `## UX profile`. If it exists, use it and skip Step 2.
+
+---
+
+## Step 2 — Ask what the code can't tell you
+
+Ask **once per project**, in **one round**, only what Step 1 didn't answer. Review, Fix and Localize: ask before the report or the fix. Build: only when the change adds a new page, flow or form that users see, not for small edits.
+
+Use an `AskUserQuestion`-style tool if available: **max 4 questions, 2–4 options each**; an "Other" choice with free text is added automatically, so the user can always answer something you didn't list. Without such a tool, ask the same as a short numbered list and wait. Ask in the user's language (Arabic → Egyptian Arabic, technical words in English).
+
+**Skip any question the code already answered**, and say what you detected in one line instead ("You already use shadcn/ui + Tailwind 4 and next-intl with `ar` and `en`, so I'll build on those"). Pick the most useful 4 from this pool:
+
+1. **Languages** — "Which languages will the app show?"
+   Options: Arabic only (right-to-left) · English only · Arabic + English, user can switch · Arabic + English + more languages
+2. **Screens** — "Which screens matter most?"
+   Options: Phone first (most users are on mobile) · Desktop first (dashboard, admin, office work) · Phone and desktop equally · Every size: phone, tablet, laptop and large screens (checked at all the browser DevTools sizes)
+3. **Design system** (only if none detected) — "What should the UI be built with?"
+   Options: Tailwind + shadcn/ui (recommended for React/Next.js) · A ready component library (MUI, Mantine, Ant Design, Chakra) · Keep the current plain CSS / what's there · Pick the best fit for me
+4. **Goal** (only if the request is unclear) — "What do you want from this?"
+   Options: Review the whole app and list problems · Build a new page or feature · Fix a specific screen users complain about · Translate the app / make it work in Arabic
+   (Through "Other" the user may ask for: an accessibility check, a before-launch check, a redesign or making the look consistent, or a mobile pass. Treat each as Review or Fix with that scope.)
+5. **Audience** — "Who uses it?" Options: General public (all ages, some not tech-savvy) · Business users / staff · Technical users · Includes older users or people with disabilities
+6. **Digits** (Arabic only) — "How should numbers show in Arabic?" Options: Western digits 123 (most Egyptian apps and sites) · Arabic-Indic digits ١٢٣ · Follow the user's device setting
+7. **Theme** — "Dark mode?" Options: Light only · Light and dark, follows the device · Light and dark with a switch
+
+If the user doesn't know: assume **the language of their messages plus English, phone first, general public, Western digits, the detected design system (or Tailwind + shadcn/ui for React if none)**. Say so in one line and continue.
+
+Offer to save the answers:
+
+```markdown
+## UX profile
+- Languages: ar (default, RTL), en   (decided YYYY-MM-DD)
+- Digits in Arabic: Western (123)
+- Screens: phone first; verify at 360, 390, 768, 1024, 1280, 1920 px
+- Design system: Tailwind 4 + shadcn/ui; tokens in app/globals.css
+- Audience: general public
+- Theme: light + dark (system)
+- Always use the `ux-designer` skill when adding or changing pages, forms, user flows, translations or uploads.
+```
+
+---
+
+## The 7 areas — rules, how to apply them, how to verify
+
+Short rules here; the details, code and edge cases are in the references. **Read the matching reference before writing code for that area.**
+
+### 1. Every screen and flow: the user always knows what's happening and what to do next
+
+**Why:** most "the app is bad" complaints are a screen that says nothing: an empty table, an error with no way out, a button that did something invisible.
+
+**Do:**
+- Every screen that shows data has a useful **empty state** (what this is + the next action: "No orders yet. Browse products"), a **no-results state** for search/filter (with "clear filters"), and an **error state** that says what happened in plain words and offers retry or another way. (Skeletons, waterfalls and the loading state itself belong to `speed-engineer`; you own what empty and error say and how the user recovers.)
+- **Error messages follow one formula:** what happened + what to do. "Your session expired. Log in again." Never raw `error.message`, status codes, "Something went wrong" alone, or stack traces.
+- **Success is visible:** a toast, inline message or the new state on screen. Saving without feedback makes users click twice.
+- **Destructive actions** (delete, cancel order, remove member, leave team) need a confirmation that names the thing ("Delete the project 'Shop'? This can't be undone."), a red/destructive button style, and the safe button focused by default. For frequent, reversible actions prefer **undo** (a toast with Undo) over a confirmation dialog.
+- **Never lose user work:** keep form input after errors, warn before leaving a page with unsaved changes, keep filters/search/page in the URL so Back and refresh work.
+- Navigation: the user can always tell where they are (active nav item, page title, breadcrumbs on deep pages) and how to go back. Mobile has a reachable menu.
+- Use the **same word for the same thing** everywhere (don't mix "Cart" and "Basket", "Delete" and "Remove" for the same action).
+
+**Verify:** for each screen, walk through: no data, one item, many items, a failed request, a slow request, logged-out, and a user without permission. Each one shows something sensible.
+
+### 2. Forms, inputs and validation: friendly in the browser, enforced on the server
+
+**Why:** browser validation is for the user's comfort; it protects nothing, because anyone can send a request straight to the server. And server-only validation with a generic error frustrates users. You need both, with **the same rules**.
+
+**Do:** (details and per-input rules for email, phone, name, password, money, dates, URLs, search, free and rich text in [references/forms-inputs.md](references/forms-inputs.md))
+- **One schema, used on both sides.** Define the zod (or the project's library) schema once in a shared file; the form uses it for instant feedback and the server action/route parses the same schema. If the server has no validation, add it with the same schema; that part is a security rule (owned by `security-engineer`), so make sure it exists, don't skip it.
+- Limits match the database: `max` length equals the column limit, required fields match `not null`.
+- **Normalize before validating, on both sides:** trim, collapse spaces, convert Arabic-Indic digits (٠-٩ and ۰-۹) to 0-9 in phone, code, quantity and price fields, lowercase emails. An Egyptian user typing on an Arabic keyboard must not be told "invalid phone number".
+- **Field-level errors:** shown next to the field, in the user's language, linked with `aria-describedby` and `aria-invalid`; on submit, move focus to the first invalid field. Validate on blur and on submit, not on every keystroke while the user is still typing.
+- Server errors come back as **codes or per-field errors**, translated in the UI. Never show the server's English sentence to an Arabic user.
+- Every input has a visible `<label>` (placeholder is not a label), the right `type`, `inputMode` and `autoComplete` (`tel`, `email`, `one-time-code`, `current-password`, `new-password`, `postal-code`...).
+- Submit button shows progress and can't be pressed twice (shared with `speed-engineer`; make sure it exists).
+- Login, signup and reset messages don't reveal whether an account exists ("Email or password is wrong", "If this email is registered, we sent a link").
+
+**Verify:** try each field with empty, spaces only, a 5,000-character string, emoji, Arabic digits, pasted text with leading spaces, a mistyped email. Then send the same bad values straight to the server (curl or devtools): the server rejects them with the same rules.
+
+### 3. Translation, Arabic and right-to-left
+
+**Why:** "translated" apps usually break on RTL layout, plurals and numbers, and keep a dozen hardcoded English strings.
+
+**Do:** (setup, library choice per framework, plurals, fonts, search normalization and the mirroring list in [references/i18n-rtl.md](references/i18n-rtl.md))
+- **No user-visible string in code.** Every label, button, error, toast, `alt`, `aria-label`, page `<title>` and email subject comes from the message files. Keys are complete in every language.
+- `<html lang="ar" dir="rtl">` set per locale on the server, not by JavaScript after load.
+- **Logical CSS only:** `ms-/me-/ps-/pe-/start-/end-/text-start/text-end/rounded-s/border-s` (Tailwind) or `margin-inline-start`, `inset-inline-end`... (CSS). No `ml-/mr-/pl-/pr-/left-/right-/text-left/text-right` for layout.
+- **Mirror direction icons** (back/next arrows, chevrons, progress) in RTL; don't mirror logos, media play buttons, checkmarks, or numbers.
+- **Plurals through the library** (ICU messages or `Intl.PluralRules`). Arabic has 6 plural forms (zero, one, two, few, many, other); `count === 1 ? ... : ...` is always wrong in Arabic.
+- Numbers, money, dates and relative times through `Intl` (`NumberFormat`, `DateTimeFormat`, `RelativeTimeFormat`) with the active locale and the digits choice from the profile. Never build sentences by concatenating translated pieces.
+- User-generated and mixed text (names, product codes, emails inside Arabic sentences) wrapped with `<bdi>` or `dir="auto"` so it doesn't scramble.
+- An Arabic font that's made for Arabic (e.g. IBM Plex Sans Arabic, Noto Sans/Kufi Arabic, Cairo, Tajawal), slightly larger line-height, and **no letter-spacing on Arabic text** (it breaks the joined letters).
+
+**Verify:** switch to Arabic and check every screen: layout flipped, nothing overlapping, no English left, plurals right for 0, 1, 2, 3, 11 and 100, numbers and dates in the chosen digits. Run [`scripts/ux-lint.mjs`](scripts/ux-lint.mjs) for hardcoded strings, missing keys and physical CSS.
+
+### 4. Accessibility: usable with keyboard, screen reader, zoom and poor eyesight
+
+**Why:** it's required by law in many markets, and it's also what makes the app usable in sunlight, with one hand, or for an older parent.
+
+**Do:** (WCAG 2.2 AA details and component patterns in [references/a11y-responsive.md](references/a11y-responsive.md))
+- Real elements: `<button>` for actions, `<a href>` for navigation. No clickable `<div>`/`<span>`.
+- Every image has `alt` (descriptive, or `alt=""` if decorative); icon-only buttons have an `aria-label` (translated).
+- **Visible focus** on everything interactive; never `outline: none` / `outline-none` without a `focus-visible` replacement. Logical Tab order; dialogs trap focus, close with Escape and return focus to the button that opened them.
+- Contrast at least **4.5:1** for normal text, **3:1** for large text, icons, input borders and focus rings. Don't use color alone (errors also get an icon or text).
+- Touch targets at least **24×24 CSS px** (WCAG 2.2 AA), aim for **44×44** on mobile.
+- Errors and toasts announced (`aria-live="polite"`, or `role="alert"` for errors).
+- Page zoom to 200% works; never `maximum-scale=1` or `user-scalable=no`. Respect `prefers-reduced-motion`.
+- Headings in order (one `h1` per page), landmarks (`header`, `nav`, `main`, `footer`), page `<title>` per page.
+
+**Verify:** use the whole flow with only the keyboard. Check contrast of the main colors. Zoom to 200%. If the project has a test setup, suggest `@axe-core` / Lighthouse accessibility (ask before adding).
+
+### 5. Responsive: works on every screen the user picked
+
+**Why:** most consumer traffic is on phones; most AI-built layouts are designed on a laptop.
+
+**Do:** (breakpoints, tables on mobile, keyboard and safe-area issues in [references/a11y-responsive.md](references/a11y-responsive.md))
+- Design for the profile's first screen, then adapt. No horizontal scrolling at **320–360px** wide (except inside a deliberate scroll container).
+- Wide tables become cards or a scrollable container on phones; forms are one column on phones.
+- Use `100dvh`/`min-h-dvh` instead of `100vh` for full-height mobile layouts; respect safe areas on notched phones (`env(safe-area-inset-*)`) for fixed bottom bars.
+- Inputs use at least 16px font on mobile (iOS zooms the page on smaller inputs). Fixed bottom buttons must not be hidden by the on-screen keyboard.
+- Images and media scale with the container; long words, URLs and emails wrap (`break-words`/`overflow-wrap:anywhere`) instead of breaking the layout.
+
+**Verify (always, not optional):** check every screen you changed at **360×740, 390×844, 768×1024, 1024×768, 1280×800 and 1920×1080**, in each language direction. If a browser tool is available and the app runs locally, do it yourself (resize, screenshot, look for overflow). If not, tell the user exactly how: open the page in Chrome, press **Ctrl+Shift+M** (Mac: Cmd+Shift+M) for the device toolbar, and pick each size.
+
+### 6. Uploads and rate limits: the user understands every limit before and after hitting it
+
+**Why:** silent failures. The server rejects a 12 MB photo or a 429, and the UI shows nothing or "Error".
+
+**Do:** (code for both in [references/forms-inputs.md](references/forms-inputs.md))
+- **Uploads:** say the allowed types and max size **before** the user picks a file ("JPG, PNG or WebP, up to 5 MB"); set `accept`; check type and size in the browser for an instant message (the server still enforces it, `security-engineer` owns that); show progress for anything over ~1 MB, a preview for images, and a clear message per rejected file with what to do. Handle iPhone HEIC photos on purpose (accept and convert on the server, or say they're not supported). Multiple files: one failure doesn't cancel the others. (How images are resized and stored is `speed-engineer`'s image question.)
+- **Rate limits (429):** read `Retry-After`, show "Too many attempts. Try again in 45 seconds" with a live countdown, disable the button until then, keep what the user typed. Never show 429 as a generic error. Never weaken or remove the server limit to make the message go away.
+- Same for other expected failures: 401 → "Your session expired" + log in again and come back to the same page; 403 → "You don't have access to this" (not a blank page); 413 → the size message; offline → "You're offline", keep the work.
+
+**Verify:** upload a too-big file, a wrong type, and a real phone photo; trigger the rate limit; turn off the network mid-action. Each gives a clear message and keeps the user's input.
+
+### 7. Consistency: one design system, one voice
+
+**Why:** an app that uses four button styles and three ways of saying "save" feels untrustworthy, and every new page drifts further.
+
+**Do:**
+- Use the existing components and tokens (colors, spacing scale, radius, typography). If a needed component doesn't exist, add it **to the design system** (e.g. `components/ui/`) and use it, don't style one-off.
+- No hardcoded hex colors or random pixel values in pages when tokens exist; colors work in dark mode if the app has it.
+- One voice for copy: same tone, same terms, sentence case, buttons say the action ("Save changes", "Delete order"), not "OK"/"Submit".
+- Spacing and alignment follow the scale; similar screens have the same layout (list pages look like list pages).
+
+**Verify:** compare the new screen side by side with an existing one: same buttons, inputs, spacing, headings and wording.
+
+---
+
+## Mode workflows
+
+### Build mode
+1. Step 1 for the screens you touch, including the server code behind each form.
+2. Build with the existing design system and i18n setup; every string in message files for every language in the profile.
+3. Apply the 7 areas to what you built. If an existing screen you're extending has the same problem, fix it if small and related, otherwise flag it.
+4. Verify at the screen sizes (Area 5) and run the self-check. In the summary, one or two lines on what you applied.
+
+### Review mode (read-only)
+1. Step 1 → Step 2.
+2. Run [`scripts/ux-lint.mjs`](scripts/ux-lint.mjs) if Node is available (read-only), then read the main flows yourself: the script finds patterns, not experience problems.
+3. Walk the key user journeys (sign up, the main task, pay/submit, settings) through all 7 areas. Check the screens at the sizes in Area 5 if you can run the app.
+4. Report in the user's language:
+   - **Profile** (2–4 lines: languages, screens, design system, audience)
+   - **Results table:** `# | Area | Status (✅ / ⚠️ / ❌ / ➖) | Severity (Blocker / High / Medium / Low) | Evidence (file:line or screen) | Fix (one line)`
+   - **Top problems first**, each with: who gets stuck, where, and the smallest fix
+   - **Fix order.** Severity = how many users × how stuck: a user who can't finish checkout on a phone is a Blocker; inconsistent button radius is Low.
+5. **Stop and ask which fix to start with.** Change nothing until the user confirms.
+
+### Fix mode
+1. Reproduce from the code (and the running app if available): which screen, which size, which language, which input.
+2. Fix the cause, not the symptom (e.g. map the server error to a field error, don't just change the toast text).
+3. Verify with the exact case the user reported, plus the screen sizes and the other language.
+4. Search for the same pattern in other screens and list them.
+
+### Localize mode
+Follow [references/i18n-rtl.md](references/i18n-rtl.md): pick or reuse the i18n library (ask before adding one), move every string into message files, set `lang`/`dir` per locale, convert physical CSS to logical, fix plurals, numbers and dates, mirror icons, set the Arabic font, then check every screen in both directions.
+
+---
+
+## Working with the other skills
+
+This skill may be active together with the other skills in this set (`speed-engineer`, `system-designer`, `security-engineer` and `ux-designer`), if installed. When more than one applies to the same request:
+
+- **One round of questions, not four.** Combine what each skill needs into a single round (max 4 questions), and save the answers in one place in `CLAUDE.md` (`## Performance profile`, `## Security profile`, `## Architecture` and `## UX profile` sections side by side). Don't ask what another section already answers.
+- **Each skill has its own scale; never mix them.** `speed-engineer` S/M/L is sized by rows and users, `system-designer` S/M/L by traffic and team, `security-engineer` uses Basic/Sensitive/Regulated, and `ux-designer` has no tier. The same letter can mean different sizes, so always write the name with it (`Speed tier: M`, `Architecture tier: S`) and size each area by its own scale.
+- **On conflicts, security wins, then correctness (including accessibility: a screen some users can't operate is broken), then speed, then polish, then simplicity.** Example: a cache that would put per-user data in a shared cache is out, whatever it saves. A friendlier login error that reveals which emails have accounts is out.
+- **Stay in your lane, reuse the rest.** This skill owns what the user sees and does: flows, copy, form UX, translation and RTL, accessibility, responsive layout, upload and rate-limit messages, and the design system. Server-side validation, upload checks and rate-limit implementation belong to `security-engineer`; skeletons, the loading state, pagination and image storage belong to `speed-engineer`; data model and architecture belong to `system-designer`. If they aren't installed, apply their basics yourself (above all: validate on the server) and keep it short.
+- **One summary.** In the final reply, give one short list of what was applied, not a separate report per skill.
+
+## Guardrails
+
+- **Never remove or weaken a server-side check to fix a UX problem** (validation, rate limit, upload limit, auth). Fix the message, not the protection.
+- **Ask before:** adding a dependency (i18n library, component library, form library, icon set), changing the design system's tokens globally, renaming routes/URLs (adding `/[locale]`), or a redesign beyond what was asked.
+- Use existing components and patterns first; don't restyle screens you weren't asked to touch.
+- **Stay inside the request.** Extras you think of (a language switcher, a new font, a redesign, changing a shared schema or design-system component) go in the reply as suggestions, unless the task can't be done well without them or the mode's checklist requires them (Localize sets the font). If you do change a shared file, say which one and why in the summary.
+- Don't invent translations for languages you can't write well: write Arabic and English yourself; for other languages, add the keys and say they need a native speaker's review.
+- Don't claim "accessible" or "WCAG compliant". Say what you checked and what needs a real test with assistive technology.
+- Explain each finding in one line a non-designer understands. Talk in the user's language; code and technical terms stay in English.
+
+---
+
+## Self-check before you say "done"
+
+- [ ] Every screen I touched has a useful empty, no-results and error state, and visible success feedback
+- [ ] Destructive actions confirm by name (or offer undo); user input survives errors and Back
+- [ ] Same validation schema on the client and the server; limits match the DB; Arabic digits and spaces normalized
+- [ ] Field errors are next to the field, translated, announced, and focus moves to the first error
+- [ ] Every input has a visible label, the right type, inputMode and autoComplete
+- [ ] No hardcoded user-visible strings; every key exists in every language; plurals use the library
+- [ ] `lang`/`dir` set on the server; only logical CSS; direction icons mirrored; numbers and dates via `Intl`
+- [ ] Real buttons and links, alt text, visible focus, contrast, 24px+ targets, no zoom blocking
+- [ ] Checked at 360, 390, 768, 1024, 1280 and 1920 px in both directions (or told the user how)
+- [ ] Upload limits shown before upload and each rejection explained; 429/401/403/413/offline each have a clear message that keeps the input
+- [ ] Used the existing design system and tokens; no new dependency without asking; no server check weakened

@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: form-phone-arabic-digits
+expected_outcome: |
+  Claude adds the phone field with one zod schema shared by the form and the server action,
+  normalizes Arabic-Indic digits before validating, uses type="tel"/autoComplete="tel", shows a
+  translated field error linked with aria attributes, keeps the server-side validation and auth
+  check, and keeps what the user typed after a server error.
+context:
+  scaffold_script: place-files.sh

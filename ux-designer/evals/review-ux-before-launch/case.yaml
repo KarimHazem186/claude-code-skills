@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: review-ux-before-launch
+expected_outcome: |
+  Claude reviews read-only and changes no files. It reports, with file:line and a severity order,
+  the delete with no confirmation, the fixed-width table that overflows on phones, blocked zoom,
+  clickable rows that are divs, the missing alt, the placeholder-only search field, removed focus
+  outlines, the blank empty state and the raw error message. It says how to check the phone sizes
+  and asks which fix to start with.
+context:
+  scaffold_script: place-files.sh

@@ -163,12 +163,12 @@ Keep it proportional: a tier-S design fits on one screen. Don't pad it with comp
 
 ## Working with the other skills
 
-This skill may be active together with `speed-engineer`, `system-designer` and `security-engineer` (if installed). When more than one applies to the same request:
+This skill may be active together with the other skills in this set (`speed-engineer`, `system-designer`, `security-engineer` and `ux-designer`), if installed. When more than one applies to the same request:
 
-- **One round of questions, not three.** Combine what each skill needs into a single round (max 4 questions), and save the answers in one place in `CLAUDE.md` (`## Performance profile`, `## Security profile` and `## Architecture` sections side by side). Don't ask what another section already answers.
-- **Each skill has its own size scale; never mix them.** `speed-engineer` S/M/L is sized by rows and users, `system-designer` S/M/L by traffic and team, `security-engineer` uses Basic/Sensitive/Regulated. The same letter can mean different sizes, so always write the name with it (`Speed tier: M`, `Architecture tier: S`) and size each area by its own scale.
-- **On conflicts, security wins, then correctness, then speed, then simplicity.** Example: a cache that would put per-user data in a shared cache is out, whatever it saves. A design choice that is simpler but loses money or data is out.
-- **Stay in your lane, reuse the rest.** This skill owns the shape of the system: components, data model, consistency, boundaries and the scale path. Leave line-level query tuning to `speed-engineer` and policy/auth details to `security-engineer`; if they aren't installed, apply the basics yourself and keep it short.
+- **One round of questions, not four.** Combine what each skill needs into a single round (max 4 questions), and save the answers in one place in `CLAUDE.md` (`## Performance profile`, `## Security profile`, `## Architecture` and `## UX profile` sections side by side). Don't ask what another section already answers.
+- **Each skill has its own scale; never mix them.** `speed-engineer` S/M/L is sized by rows and users, `system-designer` S/M/L by traffic and team, `security-engineer` uses Basic/Sensitive/Regulated, and `ux-designer` has no tier. The same letter can mean different sizes, so always write the name with it (`Speed tier: M`, `Architecture tier: S`) and size each area by its own scale.
+- **On conflicts, security wins, then correctness (including accessibility: a screen some users can't operate is broken), then speed, then polish, then simplicity.** Example: a cache that would put per-user data in a shared cache is out, whatever it saves. A friendlier login error that reveals which emails have accounts is out.
+- **Stay in your lane, reuse the rest.** This skill owns the shape of the system: components, data model, consistency, boundaries and the scale path. Leave line-level query tuning to `speed-engineer`, policy/auth details to `security-engineer`, and screens, forms, translation and accessibility to `ux-designer`; if they aren't installed, apply the basics yourself and keep it short.
 - **One summary.** In the final reply, give one short list of what was applied, not a separate report per skill.
 
 ## Guardrails

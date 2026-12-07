@@ -1,0 +1,9 @@
+{
+  "profile": {
+    "title": "Your profile",
+    "fullName": "Full name",
+    "save": "Save changes",
+    "saved": "Saved",
+    "errors": { "generic": "Could not save. Try again." }
+  }
+}

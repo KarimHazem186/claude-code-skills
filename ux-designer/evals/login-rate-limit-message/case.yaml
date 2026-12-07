@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: login-rate-limit-message
+expected_outcome: |
+  Claude makes the login form handle 429 separately: it reads Retry-After, shows a translated
+  "try again in N seconds" with a countdown and a disabled button, keeps the typed email, keeps
+  the 401 message vague about whether the account exists, gives network/5xx failures their own
+  message, and leaves the server rate limit as it is.
+context:
+  scaffold_script: place-files.sh

@@ -1,0 +1,3 @@
+{
+  "login": { "title": "Log in", "email": "Email", "password": "Password", "submit": "Log in", "error": "Something went wrong" }
+}

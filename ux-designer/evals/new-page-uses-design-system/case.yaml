@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: new-page-uses-design-system
+expected_outcome: |
+  Claude detects shadcn/ui and next-intl with ar and en and builds on them without asking about
+  the design system or languages. It uses the existing Button, Input, Label and Textarea, adds
+  strings to both languages, reuses the createProject schema for client feedback, uses logical
+  classes, and leaves the server action auth and validation as they are.
+context:
+  scaffold_script: place-files.sh

@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: upload-silent-failure-iphone
+expected_outcome: |
+  Claude finds that rejected uploads are only logged to the console, then shows the allowed types
+  and the 2 MB limit before picking, sets accept, pre-checks size and type in the browser with a
+  clear message, shows the upload error and a pending state, deals with iPhone HEIC and large
+  phone photos, and does not silently loosen the bucket limits.
+context:
+  scaffold_script: place-files.sh

@@ -1,0 +1,6 @@
+{
+  "name": "orders-app",
+  "private": true,
+  "dependencies": { "next": "15.1.0", "react": "19.0.0", "react-dom": "19.0.0", "@supabase/ssr": "0.5.2" },
+  "devDependencies": { "tailwindcss": "3.4.17", "typescript": "5.7.2" }
+}
