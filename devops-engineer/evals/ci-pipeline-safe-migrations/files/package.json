@@ -1,0 +1,7 @@
+{
+  "name": "booking",
+  "private": true,
+  "scripts": { "build": "next build", "start": "next start", "test": "vitest run", "lint": "next lint", "db:push": "prisma db push" },
+  "dependencies": { "next": "15.1.0", "react": "19.0.0", "react-dom": "19.0.0", "@prisma/client": "6.1.0" },
+  "devDependencies": { "prisma": "6.1.0", "vitest": "2.1.8", "typescript": "5.7.2" }
+}

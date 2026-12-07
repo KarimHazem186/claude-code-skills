@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: ci-pipeline-safe-migrations
+expected_outcome: |
+  Claude adds CI on pull requests (install with npm ci, type-check, test, build), flags and
+  replaces the destructive `prisma db push --accept-data-loss` deploy step with `prisma migrate
+  deploy`, pins the action pinned to master, sets minimal permissions, keeps secrets in GitHub
+  secrets, and explains rollback and expand-then-contract migrations.
+context:
+  scaffold_script: place-files.sh

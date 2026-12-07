@@ -1,0 +1,8 @@
+{
+  "name": "orders-api",
+  "private": true,
+  "engines": { "node": "22" },
+  "scripts": { "build": "tsc -p .", "start": "node dist/index.js", "dev": "tsx watch src/index.ts", "migrate:dev": "prisma migrate dev" },
+  "dependencies": { "express": "4.21.2", "@prisma/client": "6.1.0", "zod": "3.24.1" },
+  "devDependencies": { "prisma": "6.1.0", "typescript": "5.7.2", "tsx": "4.19.2", "@types/express": "5.0.0" }
+}

@@ -62,6 +62,7 @@ Use an `AskUserQuestion`-style tool if available: **max 4 questions, 2–4 optio
 5. **Audience** — "Who uses it?" Options: General public (all ages, some not tech-savvy) · Business users / staff · Technical users · Includes older users or people with disabilities
 6. **Digits** (Arabic only) — "How should numbers show in Arabic?" Options: Western digits 123 (most Egyptian apps and sites) · Arabic-Indic digits ١٢٣ · Follow the user's device setting
 7. **Theme** — "Dark mode?" Options: Light only · Light and dark, follows the device · Light and dark with a switch
+8. **Long text fields** (only when a field holds long text people may want to format: product or job descriptions, articles, notes, emails, bios) — "How should people write in the {field} field?" Options: Plain text box (simplest, safest) · Simple formatting: bold, lists, links · Full editor: headings, images, tables · Markdown (for technical users). Ask per field, not for the whole app: most fields stay plain `<textarea>`.
 
 If the user doesn't know: assume **the language of their messages plus English, phone first, general public, Western digits, the detected design system (or Tailwind + shadcn/ui for React if none)**. Say so in one line and continue.
 
@@ -111,6 +112,7 @@ Short rules here; the details, code and edge cases are in the references. **Read
 - Server errors come back as **codes or per-field errors**, translated in the UI. Never show the server's English sentence to an Arabic user.
 - Every input has a visible `<label>` (placeholder is not a label), the right `type`, `inputMode` and `autoComplete` (`tel`, `email`, `one-time-code`, `current-password`, `new-password`, `postal-code`...).
 - Submit button shows progress and can't be pressed twice (shared with `speed-engineer`; make sure it exists).
+- **Rich text only where it earns its place.** A plain `<textarea>` is the default. Use a rich text editor only for fields where formatting helps the reader (descriptions, articles, notes), chosen with question 8; follow [references/forms-inputs.md](references/forms-inputs.md) section 3b (editor choice, RTL, storage, sanitizing on the server, limits). Never build one on raw `contenteditable`.
 - Login, signup and reset messages don't reveal whether an account exists ("Email or password is wrong", "If this email is registered, we sent a link").
 
 **Verify:** try each field with empty, spaces only, a 5,000-character string, emoji, Arabic digits, pasted text with leading spaces, a mistyped email. Then send the same bad values straight to the server (curl or devtools): the server rejects them with the same rules.
@@ -217,12 +219,12 @@ Follow [references/i18n-rtl.md](references/i18n-rtl.md): pick or reuse the i18n 
 
 ## Working with the other skills
 
-This skill may be active together with the other skills in this set (`speed-engineer`, `system-designer`, `security-engineer` and `ux-designer`), if installed. When more than one applies to the same request:
+This skill may be active together with the other skills in this set (`speed-engineer`, `system-designer`, `security-engineer`, `ux-designer` and `devops-engineer`), if installed. When more than one applies to the same request:
 
-- **One round of questions, not four.** Combine what each skill needs into a single round (max 4 questions), and save the answers in one place in `CLAUDE.md` (`## Performance profile`, `## Security profile`, `## Architecture` and `## UX profile` sections side by side). Don't ask what another section already answers.
-- **Each skill has its own scale; never mix them.** `speed-engineer` S/M/L is sized by rows and users, `system-designer` S/M/L by traffic and team, `security-engineer` uses Basic/Sensitive/Regulated, and `ux-designer` has no tier. The same letter can mean different sizes, so always write the name with it (`Speed tier: M`, `Architecture tier: S`) and size each area by its own scale.
-- **On conflicts, security wins, then correctness (including accessibility: a screen some users can't operate is broken), then speed, then polish, then simplicity.** Example: a cache that would put per-user data in a shared cache is out, whatever it saves. A friendlier login error that reveals which emails have accounts is out.
-- **Stay in your lane, reuse the rest.** This skill owns what the user sees and does: flows, copy, form UX, translation and RTL, accessibility, responsive layout, upload and rate-limit messages, and the design system. Server-side validation, upload checks and rate-limit implementation belong to `security-engineer`; skeletons, the loading state, pagination and image storage belong to `speed-engineer`; data model and architecture belong to `system-designer`. If they aren't installed, apply their basics yourself (above all: validate on the server) and keep it short.
+- **One round of questions, not five.** Combine what each skill needs into a single round (max 4 questions), and save the answers in one place in `CLAUDE.md` (`## Performance profile`, `## Security profile`, `## Architecture`, `## UX profile` and `## Ops profile` sections side by side). Don't ask what another section already answers.
+- **Each skill has its own scale; never mix them.** `speed-engineer` S/M/L is sized by rows and users, `system-designer` S/M/L by traffic and team, `security-engineer` uses Basic/Sensitive/Regulated, `ux-designer` has no tier, and `devops-engineer` uses Ops level Starter/Production/Scale. The same letter can mean different sizes, so always write the name with it (`Speed tier: M`, `Architecture tier: S`, `Ops level: Starter`) and size each area by its own scale.
+- **On conflicts, security wins, then correctness (including accessibility and never losing data), then speed, then polish, then simplicity.** Example: a cache that would put per-user data in a shared cache is out, whatever it saves. A cheaper setup without backups of a live database is out.
+- **Stay in your lane, reuse the rest.** This skill owns what the user sees and does: flows, copy, form UX, translation and RTL, accessibility, responsive layout, upload and rate-limit messages, and the design system. Server-side validation, upload checks and rate-limit implementation belong to `security-engineer`; skeletons, the loading state, pagination and image storage belong to `speed-engineer`; data model and architecture belong to `system-designer`; hosting and deploys belong to `devops-engineer`. If they aren't installed, apply their basics yourself (above all: validate on the server) and keep it short.
 - **One summary.** In the final reply, give one short list of what was applied, not a separate report per skill.
 
 ## Guardrails

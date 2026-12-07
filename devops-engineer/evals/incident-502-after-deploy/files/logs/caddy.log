@@ -1,0 +1,2 @@
+{"level":"error","ts":1741734360.1,"logger":"http.log.error","msg":"dial tcp 172.18.0.2:3000: connect: connection refused","request":{"host":"shop.example.com","uri":"/"},"status":502}
+{"level":"error","ts":1741734421.7,"logger":"http.log.error","msg":"dial tcp 172.18.0.2:3000: connect: connection refused","request":{"host":"shop.example.com","uri":"/checkout"},"status":502}

@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: plan-hosting-small-budget
+expected_outcome: |
+  Claude compares 2-3 realistic hosting options with rough monthly cost and effort, notices that
+  the socket.io chat server and the cron job do not fit serverless functions and that uploads are
+  written to local disk, recommends one simple option with managed database and backups, does not
+  push Kubernetes or a big-cloud setup, says prices must be checked, and asks or states its
+  assumptions.
+context:
+  scaffold_script: place-files.sh

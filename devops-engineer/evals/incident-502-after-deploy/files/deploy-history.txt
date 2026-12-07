@@ -1,0 +1,2 @@
+2025-03-10 21:40  APP_TAG=9c1e2f4  "Add loyalty points page"         deployed by CI
+2025-03-11 23:05  APP_TAG=4b7d1a0  "Switch to port 8080 for new host" deployed by CI   <- current

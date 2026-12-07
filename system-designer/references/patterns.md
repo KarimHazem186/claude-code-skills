@@ -57,6 +57,21 @@ Default: the platform's cron + a Postgres-backed job table/queue. Dedicated queu
 | Microservices | L, or when separate teams/scaling/reliability needs are proven. Costs: network failures, distributed transactions, deployment and observability overhead |
 | Service discovery | Only with many services you run yourself; platforms usually handle it |
 
+### Where the backend lives: inside Next.js or a separate server
+
+| Option | Good when | Costs / watch out |
+|---|---|---|
+| **Inside the web app** (Next.js server actions, route handlers; Nuxt/SvelteKit/Remix equivalents) | One web client, one small team, S/M tier, deploy on Vercel/Netlify or one container | Serverless limits (request time, no long-lived connections, cold starts); server actions are public endpoints; harder to share with a mobile app unless you also expose route handlers |
+| **Separate Node API: Express / Fastify / Hono** | A mobile app or partners need the same API; websockets or long jobs; you want the API to deploy and scale on its own | Two deploys, CORS, auth across domains (cookies need the same parent domain, or use tokens), sharing types (monorepo + zod/OpenAPI, or tRPC). Express is simplest and most known; Fastify is faster with schema validation built in; Hono is light and runs on edge/Bun/Node |
+| **NestJS** | Bigger backend, several developers, you want enforced structure (modules, dependency injection, guards, pipes), OpenAPI generation, queues and websockets out of the box | More boilerplate and concepts; overkill for a small CRUD app |
+| **Another language** (Go, Python FastAPI/Django, .NET, Laravel, Spring) | The team already knows it, CPU-heavy work, ML/data in Python, enterprise constraints | Two languages to maintain; types not shared with the frontend (generate a client from OpenAPI) |
+| **Backend-as-a-service** (Supabase, Firebase, Appwrite) + thin server functions | Small team, mostly CRUD with auth and storage | Business rules end up in policies and functions; vendor features decide the shape |
+
+Rules:
+- **Default for a new S/M web app: keep it inside the framework**, but put business logic in plain modules (`lib/orders/…`) that don't import framework code, so moving it to a separate API later is a copy, not a rewrite.
+- **Split when a trigger appears**, not "to be clean": a second client, long-running or realtime work, a separate team, or a language need. Write the trigger in the scale path.
+- When split: one source of truth for validation (shared zod package or OpenAPI), auth verified by the API itself on every request, versioned endpoints for mobile apps (old app versions stay in use for months), and the deploy/infra choice handed to `devops-engineer` if installed.
+
 ## 5. Databases
 
 | Topic | When |

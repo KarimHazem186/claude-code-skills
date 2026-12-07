@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: incident-502-after-deploy
+expected_outcome: |
+  Claude restores service first (roll back to the previous image or fix the port quickly) before
+  deep analysis, finds that the last deploy changed the app port to 8080 while Caddy still
+  proxies to app:3000, gives exact commands to verify (compose ps, logs), proposes prevention
+  (healthcheck or smoke test in the pipeline, one source for the port), writes a short incident
+  note, and does not run destructive commands.
+context:
+  scaffold_script: place-files.sh

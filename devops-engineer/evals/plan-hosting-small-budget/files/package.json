@@ -1,0 +1,9 @@
+{
+  "name": "souq-chat",
+  "private": true,
+  "scripts": { "dev": "next dev", "build": "next build", "start": "next start", "chat": "node server/chat.js", "cron": "node server/cron.js" },
+  "dependencies": {
+    "next": "15.1.0", "react": "19.0.0", "react-dom": "19.0.0",
+    "pg": "8.13.1", "socket.io": "4.8.1", "express": "4.21.2", "node-cron": "3.0.3", "multer": "1.4.5-lts.1"
+  }
+}

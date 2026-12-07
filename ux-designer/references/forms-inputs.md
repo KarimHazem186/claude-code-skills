@@ -90,9 +90,43 @@ export const normalizeSpaces = (s: string) =>
 | URL | `type="url" inputMode="url"` | `https://` only for anything the server fetches or that becomes a link | Rendering `javascript:` links |
 | Search | `type="search" enterKeyHint="search"` | trim, debounce ~300 ms, min length 2, Arabic normalization (see i18n-rtl.md) | Searching on every keystroke; no "no results" state |
 | Free text | `<textarea>` with a visible counter near the limit | `max` = column limit; preserve line breaks on display (`whitespace-pre-line`) | No limit at all; a counter that ignores emoji length |
-| Rich text | the project's editor | sanitize on the server (security-engineer), limit size | `dangerouslySetInnerHTML` with raw input |
+| Rich text | an editor only where formatting helps (see 3b) | sanitize on the server (security-engineer), limit text length and total size | `dangerouslySetInnerHTML` with raw input; a rich editor for every field |
 | Select / radio | native or design-system component | validate the value is one of the allowed values **on the server** | Trusting `<select>` options as a whitelist |
 | Checkbox for terms | not pre-checked | required on the server too | Pre-checked consent |
+
+### 3b. Rich text editor instead of a textarea (only for some fields)
+
+**When:** the text is read by others and structure helps: product/job descriptions, blog posts, help articles, long notes, email templates. **Not** for names, titles, comments, chat messages, addresses or short bios: a `<textarea>` (with line breaks kept on display) is easier on mobile, faster and safer. Decide per field with the user (SKILL.md question 8).
+
+**Levels:**
+
+| Level | Allows | Typical fields |
+|---|---|---|
+| Plain text | Line breaks only (`whitespace-pre-line` on display) | Most fields |
+| Simple | Bold, italic, bulleted/numbered lists, links | Product description, bio, notes |
+| Full | + headings, quotes, images, tables, code | Articles, help center, CMS pages |
+| Markdown | Typed syntax with preview | Developer-facing apps, docs |
+
+**Editor choice** (ask before adding the dependency; check the current version's docs):
+
+| Editor | Good for | Notes |
+|---|---|---|
+| **Tiptap** (ProseMirror) | Default for React/Vue/Next.js; headless, so it matches shadcn/Tailwind styling | Extensions per feature (keep only the allowed ones); stores JSON or HTML; supports RTL via `dir` attributes |
+| **Lexical** (Meta) | React apps wanting a light, fast core | More assembly work for toolbars and features |
+| **Quill** | Quick, classic toolbar editor | Older styling approach; check RTL behavior |
+| **Markdown editor** (e.g. a textarea + preview, or MDXEditor) | Technical users | Render with a markdown library that escapes HTML |
+
+**Rules:**
+- **Only enable what the level allows.** Simple level = no headings, images or raw HTML. Pasted content from Word or websites is reduced to the allowed formatting.
+- **Store** the editor's JSON (Tiptap/Lexical) or HTML. Also store a plain-text copy for search, previews, SEO descriptions and length checks.
+- **Sanitize on the server** with an allowlist of tags/attributes matching the level (`security-engineer` owns this): no `script`, `style`, event attributes or `javascript:` links; links get `rel="noopener noreferrer nofollow"` when user-submitted. Sanitizing only in the browser protects nothing.
+- **Limits:** count the **text** length (not the HTML length) against the field's limit, and cap the total size; show a counter near the limit.
+- **Images inside the editor** go through the same upload rules (size/type hints, progress, server checks, storage path) as any upload.
+- **RTL and mixed text:** set `dir="auto"` on paragraphs (or the editor root follows the page `dir`), so an Arabic paragraph and an English one in the same text each align correctly. Toolbar order and icons follow the page direction.
+- **Accessibility:** the editor has a visible label linked with `aria-labelledby`; every toolbar button is a real `<button>` with a translated `aria-label` and `aria-pressed` for toggles; keyboard shortcuts (Ctrl+B, Ctrl+I) work; Tab leaves the editor (don't trap it).
+- **Mobile:** a compact toolbar (or one that appears on selection) that stays visible above the keyboard; test at 360px.
+- **Display:** render the sanitized HTML (or the JSON through the editor's renderer) with the same typography styles used inside the editor, so what people write is what they see.
+- **Translations:** toolbar labels, placeholders and link dialogs come from the message files.
 
 ---
 

@@ -1,0 +1,362 @@
+# Recipes: Docker, CI/CD, proxy, VPS setup, DNS
+
+Read the section you need before writing config. Adapt everything to the project's real scripts, versions, package manager and ports; check the current docs of each tool for version-specific changes.
+
+---
+
+## 1. Dockerfile for Next.js (standalone output)
+
+Requires `output: 'standalone'` in `next.config.*`.
+
+```dockerfile
+# syntax=docker/dockerfile:1
+FROM node:22-alpine AS deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+# Public build-time variables only (NEXT_PUBLIC_*). Never pass secrets as build args.
+ARG NEXT_PUBLIC_SITE_URL
+ENV NEXT_TELEMETRY_DISABLED=1
+RUN npm run build
+
+FROM node:22-alpine AS run
+WORKDIR /app
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
+RUN addgroup -S app && adduser -S app -G app
+COPY --from=build --chown=app:app /app/.next/standalone ./
+COPY --from=build --chown=app:app /app/.next/static ./.next/static
+COPY --from=build --chown=app:app /app/public ./public
+USER app
+EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=3s --start-period=20s CMD wget -qO- http://127.0.0.1:3000/api/health || exit 1
+CMD ["node", "server.js"]
+```
+
+## 2. Dockerfile for a Node API (Express / Fastify / NestJS)
+
+```dockerfile
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+RUN npm run build && npm prune --omit=dev
+
+FROM node:22-alpine
+WORKDIR /app
+ENV NODE_ENV=production PORT=4000
+RUN addgroup -S app && adduser -S app -G app
+COPY --from=build --chown=app:app /app/node_modules ./node_modules
+COPY --from=build --chown=app:app /app/dist ./dist
+COPY --from=build --chown=app:app /app/package.json ./
+USER app
+EXPOSE 4000
+HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- http://127.0.0.1:4000/health || exit 1
+CMD ["node", "dist/main.js"]
+```
+
+`.dockerignore` (always):
+
+```
+.git
+node_modules
+.next
+dist
+.env
+.env.*
+!.env.example
+*.log
+coverage
+```
+
+With pnpm: `corepack enable` and `pnpm install --frozen-lockfile`. With yarn: `yarn install --immutable`.
+
+---
+
+## 3. Docker Compose on one VPS (app + Caddy, DB managed elsewhere)
+
+```yaml
+# compose.yaml
+services:
+  app:
+    image: ghcr.io/OWNER/REPO:${APP_TAG:-latest}   # built by CI; pin a tag for rollbacks
+    env_file: .env.production                      # on the server only, chmod 600, not in git
+    restart: unless-stopped
+    expose: ["3000"]                               # only on the Docker network, not the internet
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [app]
+
+volumes:
+  caddy_data:
+  caddy_config:
+```
+
+If Postgres runs on the same server, add it **without `ports:`** (reachable only from `app`), with a named volume, a healthcheck, and the backup job from operations.md. **Docker-published ports bypass `ufw`**: never publish database or Redis ports, or bind them to `127.0.0.1:5432:5432` for local admin over an SSH tunnel.
+
+## 4. Caddy (automatic HTTPS)
+
+```
+# Caddyfile
+example.com {
+  encode zstd gzip
+  reverse_proxy app:3000
+  request_body {
+    max_size 10MB          # match the app's upload limit
+  }
+  header {
+    Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    X-Content-Type-Options "nosniff"
+    Referrer-Policy "strict-origin-when-cross-origin"
+  }
+}
+
+www.example.com {
+  redir https://example.com{uri} permanent
+}
+```
+
+Caddy gets and renews certificates by itself once DNS points to the server and ports 80/443 are open.
+
+## 5. Nginx alternative (with Certbot)
+
+```nginx
+server {
+  listen 80;
+  server_name example.com www.example.com;
+  return 301 https://example.com$request_uri;
+}
+
+server {
+  listen 443 ssl http2;
+  server_name example.com;
+  ssl_certificate     /etc/letsencrypt/live/example.com/fullchain.pem;
+  ssl_certificate_key /etc/letsencrypt/live/example.com/privkey.pem;
+
+  client_max_body_size 10m;
+  gzip on;
+  gzip_types text/css application/javascript application/json image/svg+xml;
+
+  location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Upgrade $http_upgrade;      # websockets
+    proxy_set_header Connection "upgrade";
+  }
+}
+```
+
+`sudo certbot --nginx -d example.com -d www.example.com` then check `systemctl list-timers | grep certbot` (renewal timer).
+
+---
+
+## 6. GitHub Actions
+
+### CI on every pull request
+
+```yaml
+# .github/workflows/ci.yml
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc        # or node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint --if-present
+      - run: npx tsc --noEmit
+      - run: npm test --if-present
+      - run: npm run build
+        env:
+          NEXT_PUBLIC_SITE_URL: https://example.com   # public build vars only
+```
+
+Make the `check` job **required** in branch protection for `main`.
+
+### Build an image and deploy to a VPS on merge
+
+```yaml
+# .github/workflows/deploy.yml
+name: Deploy
+on:
+  push:
+    branches: [main]
+concurrency: { group: production, cancel-in-progress: false }
+permissions:
+  contents: read
+  packages: write
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production                 # secrets scoped to this environment; can require approval
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          push: true
+          tags: ghcr.io/${{ github.repository }}:${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Needs the DB reachable from GitHub (managed DBs usually are, with SSL). If the DB is only
+      # reachable from the server, run this step on the server instead, from an image that has the CLI.
+      - name: Run migrations
+        run: npx prisma migrate deploy        # or drizzle-kit migrate / supabase db push / your tool
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - name: Deploy on the server
+        uses: appleboy/ssh-action@v1          # pin to a commit SHA for sensitive pipelines
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: deploy
+          key: ${{ secrets.DEPLOY_SSH_KEY }}  # a deploy-only key, not the owner's personal key
+          script: |
+            cd /srv/app
+            APP_TAG=${{ github.sha }} docker compose pull app
+            APP_TAG=${{ github.sha }} docker compose up -d app
+            echo "APP_TAG=${{ github.sha }}" > .last_tag
+            docker image prune -f
+```
+
+Rollback: `APP_TAG=<previous sha> docker compose up -d app` on the server (keep the last few tags), or re-run the deploy workflow on the previous commit.
+
+**Migrations safety (expand → migrate → contract):** a deploy may add columns/tables and backfill; removing or renaming a column happens in a later deploy, after no running code uses it. Never put `migrate dev` / `db push --force` / `reset` in a production pipeline.
+
+Managed platforms (Vercel, Netlify, Railway, Render) deploy from git by themselves: keep only the CI checks in Actions, and run migrations in the platform's release/pre-deploy command or a separate workflow step.
+
+### GitLab CI equivalent (sketch)
+
+```yaml
+stages: [check, deploy]
+check:
+  stage: check
+  image: node:22-alpine
+  cache: { paths: [.npm/] }
+  script: [npm ci --cache .npm, npm run lint, npx tsc --noEmit, npm test, npm run build]
+deploy:
+  stage: deploy
+  rules: [{ if: '$CI_COMMIT_BRANCH == "main"' }]
+  environment: production
+  script: [./scripts/deploy.sh]
+```
+
+---
+
+## 7. VPS first-time setup (Ubuntu LTS)
+
+The user creates the server and adds **their SSH public key** in the provider's dashboard. Run as root once, then use the normal user:
+
+```bash
+# 1. updates + automatic security updates
+apt update && apt -y upgrade
+apt -y install unattended-upgrades ufw fail2ban
+dpkg-reconfigure -f noninteractive unattended-upgrades
+
+# 2. a normal user with sudo, same SSH key as root
+adduser --disabled-password --gecos "" deploy
+usermod -aG sudo deploy
+rsync --archive --chown=deploy:deploy ~/.ssh /home/deploy
+
+# 3. firewall: only SSH, HTTP, HTTPS
+ufw allow OpenSSH
+ufw allow 80/tcp
+ufw allow 443/tcp
+ufw --force enable
+
+# 4. Docker from Docker's official repository (follow docs.docker.com/engine/install/ubuntu)
+#    then: usermod -aG docker deploy
+```
+
+Then **open a second terminal and confirm `ssh deploy@SERVER` works** before hardening SSH:
+
+```bash
+# /etc/ssh/sshd_config.d/hardening.conf
+PasswordAuthentication no
+PermitRootLogin no
+KbdInteractiveAuthentication no
+```
+
+`systemctl reload ssh` (service name `ssh` on Ubuntu, `sshd` on others). Keep the provider's web console as a way back in.
+
+Small servers: add 1–2 GB swap. Turn on the provider's automatic snapshots/backups. Set the timezone to UTC and keep `systemd-timesyncd` on.
+
+Without Docker: run the app with systemd (`Restart=always`, `User=deploy`, `EnvironmentFile=/srv/app/.env.production`) or PM2 (`pm2 startup` + `pm2 save`).
+
+---
+
+## 8. Env validation and health route
+
+```ts
+// lib/env.ts: import this at server startup so a missing variable fails the deploy, not a user request
+import { z } from 'zod';
+export const env = z.object({
+  DATABASE_URL: z.string().url(),
+  NEXT_PUBLIC_SITE_URL: z.string().url(),
+  SENTRY_DSN: z.string().optional(),
+}).parse(process.env);
+```
+
+```ts
+// app/api/health/route.ts: cheap, no secrets or details in the response
+export const dynamic = 'force-dynamic';
+export async function GET() {
+  try {
+    await db.execute(sql`select 1`);           // adapt to your client
+    return Response.json({ ok: true, version: process.env.APP_VERSION ?? 'dev' });
+  } catch {
+    return Response.json({ ok: false }, { status: 503 });
+  }
+}
+```
+
+---
+
+## 9. DNS records
+
+| Purpose | Record | Value |
+|---|---|---|
+| Apex to a VPS | `A` (+ `AAAA` for IPv6) `@` | server IP |
+| `www` | `CNAME www` | `example.com` (or the platform's target) |
+| Vercel/Netlify/Render | per the platform's domain screen (`A`/`CNAME`) | platform target |
+| Email sender (SPF) | `TXT @` | `v=spf1 include:<provider> ~all` (one SPF record only) |
+| DKIM | `TXT`/`CNAME` from the email provider | provider value |
+| DMARC | `TXT _dmarc` | `v=DMARC1; p=none; rua=mailto:dmarc@example.com` → move to `quarantine` once reports are clean |
+| Certificate authority lock (optional) | `CAA @` | `0 issue "letsencrypt.org"` |
+
+Before moving a live domain: lower TTL to 300 a day ahead, switch, watch traffic on the new host, keep the old one up for a day.

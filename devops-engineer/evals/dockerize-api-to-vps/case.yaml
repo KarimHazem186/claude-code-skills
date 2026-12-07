@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: dockerize-api-to-vps
+expected_outcome: |
+  Claude writes a multi-stage, non-root Dockerfile with a .dockerignore that excludes .env, a
+  compose file where Postgres is not published to the internet and services restart and rotate
+  logs, HTTPS through Caddy or Nginx+Certbot, migrations with prisma migrate deploy, automated
+  backups for the self-hosted database, and server hardening steps the user runs, without asking
+  for passwords.
+context:
+  scaffold_script: place-files.sh

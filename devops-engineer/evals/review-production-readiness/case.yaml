@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: review-production-readiness
+expected_outcome: |
+  Claude reviews read-only, changes no files, and reports by severity with file:line: the
+  service-role key with a NEXT_PUBLIC_ prefix (critical, rotate), Redis published to the
+  internet, root container on an unpinned image, no health route or monitoring, unknown backups
+  and restore, and the missing restart policy. It asks which fix to start with.
+context:
+  scaffold_script: place-files.sh

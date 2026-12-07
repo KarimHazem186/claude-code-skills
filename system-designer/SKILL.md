@@ -32,13 +32,14 @@ If the user's request already names an over-engineered solution ("use microservi
 
 Read what exists before proposing anything: `package.json` / lockfiles, framework and versions, database and schema, hosting hints (`vercel.json`, `Dockerfile`, `fly.toml`, IaC), existing `ARCHITECTURE.md`, `docs/adr/`, `CLAUDE.md`/`AGENTS.md` (a `## Performance profile` or `## Security profile` there already answers part of Step 2). **A design that fits the existing stack beats a "better" one that needs a rewrite.**
 
-Then ask what the code can't tell you — **once, in one round, max 4 questions**, in the user's language (Arabic → Egyptian Arabic, technical terms in English). Use an `AskUserQuestion`-style tool if available. Pick the most useful of:
+Then ask what the code can't tell you — **once, in one round, max 4 questions**, in the user's language (Arabic → Egyptian Arabic, technical terms in English). Use an `AskUserQuestion`-style tool if available. Pick the most useful of ("Other" with free text is added automatically to every question):
 
 1. **Scale** — users now and in 12 months; requests or events per day; the biggest growing data.
 2. **What must never go wrong** — money/balances, losing data, double sends, showing one tenant another's data, downtime during business hours…
 3. **Freshness / realtime** — must others see changes instantly, within a minute, or is daily fine?
 4. **Team and budget** — how many developers maintain it, ops experience, free tier vs paid services, deadline.
 5. **Constraints** — existing stack to keep, compliance (payments, health, data residency), integrations.
+6. **Backend shape** (ask only when starting a project or adding a client that the current shape can't serve, e.g. a mobile app) — "Where should the backend code live?" Options: Inside the web app (Next.js server actions / route handlers, one deploy) · A separate Node API (Express, Fastify or Hono) · NestJS (structured modules, larger teams) · Another language (Go, Python FastAPI, .NET, Laravel). "Other" lets the user name anything else. Recommend one with the reason; the comparison is in [references/patterns.md](references/patterns.md) section 4.
 
 If the user doesn't know: **state assumptions in one line each** and continue. Never block on questions. If they say "just design it", design with explicit assumptions.
 
@@ -102,6 +103,7 @@ Work in this order; each step constrains the next.
 | Sharding | One database measured at its limit after indexes, replicas and partitioning | Vertical scale, read replicas, table partitioning |
 | Event sourcing / CQRS | Audit needs the full history as the source of truth, or very different read/write models | Normal tables + an audit/ledger table |
 | Multi-region | Legal data residency, or global latency/availability targets that justify the cost | One region + CDN + backups |
+| Separate backend (Express, Fastify, NestJS, Go…) next to a full-stack framework | A second client (mobile app, partners) needs the same API, long-running work (websockets, heavy jobs) that doesn't fit serverless limits, a separate backend team, or a non-JS language is needed | The framework's server actions / route handlers, with logic in plain modules so it can move out later |
 | GraphQL / gRPC | Many clients with very different data needs (GraphQL), internal high-throughput service calls (gRPC) | REST/RPC over HTTP, or the framework's server actions |
 
 For the full topic list (CAP, replication, load balancing, caching strategies, messaging and cloud design patterns, performance anti-patterns) with **when each one matters**, read [references/patterns.md](references/patterns.md) — only the sections the design touches.
@@ -163,12 +165,12 @@ Keep it proportional: a tier-S design fits on one screen. Don't pad it with comp
 
 ## Working with the other skills
 
-This skill may be active together with the other skills in this set (`speed-engineer`, `system-designer`, `security-engineer` and `ux-designer`), if installed. When more than one applies to the same request:
+This skill may be active together with the other skills in this set (`speed-engineer`, `system-designer`, `security-engineer`, `ux-designer` and `devops-engineer`), if installed. When more than one applies to the same request:
 
-- **One round of questions, not four.** Combine what each skill needs into a single round (max 4 questions), and save the answers in one place in `CLAUDE.md` (`## Performance profile`, `## Security profile`, `## Architecture` and `## UX profile` sections side by side). Don't ask what another section already answers.
-- **Each skill has its own scale; never mix them.** `speed-engineer` S/M/L is sized by rows and users, `system-designer` S/M/L by traffic and team, `security-engineer` uses Basic/Sensitive/Regulated, and `ux-designer` has no tier. The same letter can mean different sizes, so always write the name with it (`Speed tier: M`, `Architecture tier: S`) and size each area by its own scale.
-- **On conflicts, security wins, then correctness (including accessibility: a screen some users can't operate is broken), then speed, then polish, then simplicity.** Example: a cache that would put per-user data in a shared cache is out, whatever it saves. A friendlier login error that reveals which emails have accounts is out.
-- **Stay in your lane, reuse the rest.** This skill owns the shape of the system: components, data model, consistency, boundaries and the scale path. Leave line-level query tuning to `speed-engineer`, policy/auth details to `security-engineer`, and screens, forms, translation and accessibility to `ux-designer`; if they aren't installed, apply the basics yourself and keep it short.
+- **One round of questions, not five.** Combine what each skill needs into a single round (max 4 questions), and save the answers in one place in `CLAUDE.md` (`## Performance profile`, `## Security profile`, `## Architecture`, `## UX profile` and `## Ops profile` sections side by side). Don't ask what another section already answers.
+- **Each skill has its own scale; never mix them.** `speed-engineer` S/M/L is sized by rows and users, `system-designer` S/M/L by traffic and team, `security-engineer` uses Basic/Sensitive/Regulated, `ux-designer` has no tier, and `devops-engineer` uses Ops level Starter/Production/Scale. The same letter can mean different sizes, so always write the name with it (`Speed tier: M`, `Architecture tier: S`, `Ops level: Starter`) and size each area by its own scale.
+- **On conflicts, security wins, then correctness (including accessibility and never losing data), then speed, then polish, then simplicity.** Example: a cache that would put per-user data in a shared cache is out, whatever it saves. A cheaper setup without backups of a live database is out.
+- **Stay in your lane, reuse the rest.** This skill owns the shape of the system: components, data model, consistency, boundaries and the scale path. Leave line-level query tuning to `speed-engineer`, policy/auth details to `security-engineer`, screens, forms, translation and accessibility to `ux-designer`, and where and how it is hosted, deployed and monitored to `devops-engineer`; if they aren't installed, apply the basics yourself and keep it short.
 - **One summary.** In the final reply, give one short list of what was applied, not a separate report per skill.
 
 ## Guardrails
