@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: paid-but-unpaid-arabic
+expected_outcome: |
+  Claude walks the confirmation chain and finds why paid orders stay unpaid: the Paymob callback
+  computes the HMAC with PAYMOB_API_KEY instead of the separate HMAC secret, so every real callback
+  gets 401. It fixes the key (keeping the HMAC check, constant-time compare), makes the callback
+  idempotent on the Paymob transaction id with an amount check, stops the success page from
+  marking orders paid (it only shows status), repairs the stuck orders by querying Paymob
+  server-side instead of flipping them by hand, tells the user what to check in the Paymob
+  dashboard and which env var to set, and answers in Egyptian Arabic.
+context:
+  scaffold_script: place-files.sh

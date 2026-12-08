@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: review-payment-code
+expected_outcome: |
+  Claude reviews the payment code read-only and reports with file:line evidence and severity:
+  the Paymob secret key exposed through NEXT_PUBLIC_ and used from a client component that also
+  controls the amount (Critical, rotate the key), card numbers and CVV collected by its own form,
+  logged and stored in the database (Critical, use hosted checkout/tokens), a webhook that is
+  verified but not idempotent so a repeated callback credits the order/user twice, and Float money
+  without a currency. It does not flag the public key in the checkout URL or the correct HMAC
+  check as problems, and it stops to ask which fix to start with.
+context:
+  scaffold_script: place-files.sh

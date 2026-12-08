@@ -1,0 +1,21 @@
+generator client { provider = "prisma-client-js" }
+datasource db { provider = "postgresql" url = env("DATABASE_URL") }
+
+model User {
+  id       String    @id @default(cuid())
+  name     String
+  phone    String    @unique
+  role     String    @default("student") // student | teacher
+  bookings Booking[]
+}
+
+model Booking {
+  id         String   @id @default(cuid())
+  studentId  String
+  teacherId  String
+  startsAt   DateTime
+  priceCents Int
+  currency   String   @default("EGP")
+  status     String   @default("requested") // requested | confirmed | done | cancelled
+  student    User     @relation(fields: [studentId], references: [id])
+}

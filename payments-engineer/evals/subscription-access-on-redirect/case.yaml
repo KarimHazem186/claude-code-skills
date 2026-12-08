@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: subscription-access-on-redirect
+expected_outcome: |
+  Claude fixes subscription handling for a SaaS owned by a US company (Stripe is the right choice,
+  per CLAUDE.md): access is no longer granted on the billing success page; the webhook verifies the
+  Stripe signature on the raw body and is idempotent on the event id; a subscription record
+  (status, current period end, cancel at period end) is kept in sync from subscription and invoice
+  events; access is derived from that state, with failed renewals going to past_due with a grace
+  period and then losing access, and cancel at period end keeping access until the period ends.
+context:
+  scaffold_script: place-files.sh

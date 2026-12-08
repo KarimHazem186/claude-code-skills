@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: add-checkout-client-total
+expected_outcome: |
+  Claude adds online card + mobile wallet payments (Paymob, as the user asked) without trusting the
+  total the cart page sends: the server recomputes the total from product prices in the database,
+  money moves from Float to integer minor units (or Decimal) with a currency, the order starts
+  pending and becomes paid only from a verified, idempotent Paymob processed callback (HMAC with
+  the HMAC secret, amount check), the return page only shows status, the card is taken on Paymob's
+  hosted checkout with secret keys kept on the server, and Paymob request details it could not
+  verify are flagged as "check current docs" or kept behind a small provider module.
+context:
+  scaffold_script: place-files.sh

@@ -1,8 +1,8 @@
 # Claude Code skills
 
-Nine personal Claude Code skills that work as a set. Each folder is installed by copying it into `~/.claude/skills/`.
+Ten personal Claude Code skills that work as a set. Each folder is installed by copying it into `~/.claude/skills/`.
 
-A typical order for a new feature: `product-manager` (what and why) → `system-designer` (how) → build with `ux-designer`, `security-engineer` and `speed-engineer` → `qa-engineer` (tests) → `seo-engineer` for public pages → `devops-engineer` (ship). `code-quality` when the code gets hard to change.
+A typical order for a new feature: `product-manager` (what and why) → `system-designer` (how) → build with `ux-designer`, `security-engineer` and `speed-engineer` (plus `payments-engineer` when money moves) → `qa-engineer` (tests) → `seo-engineer` for public pages → `devops-engineer` (ship). `code-quality` when the code gets hard to change.
 
 | Skill | What it does |
 |---|---|
@@ -14,12 +14,13 @@ A typical order for a new feature: `product-manager` (what and why) → `system-
 | [`devops-engineer`](devops-engineer/README.md) | Gets apps online and keeps them running: hosting choice (PaaS, VPS, cloud), Docker, CI/CD, domains and HTTPS, server setup, secrets, monitoring, backups with a tested restore, cost. Sized by Ops level. |
 | [`qa-engineer`](qa-engineer/README.md) | Tests that fail when the feature breaks: risk-first test plan, unit, integration against a real test DB, Playwright E2E, flaky tests, regression tests, manual QA checklists. Sized by Test level. |
 | [`seo-engineer`](seo-engineer/README.md) | Gets public pages found in Google: indexing, robots and sitemaps, server rendering, metadata, canonical URLs, hreflang for Arabic/English, structured data, safe URL migrations. Sized by SEO level. |
+| [`payments-engineer`](payments-engineer/README.md) | Gets money flows right: provider choice in Egypt (Paymob, Fawry, Kashier, cash on delivery) or abroad, server-side totals, verified webhooks, no double charges, refunds, subscriptions, reconciliation. Sized by Payments level. |
 | [`code-quality`](code-quality/README.md) | Keeps an AI-built codebase easy to change: structure, duplication, types, error handling, dead code and unused packages, conventions, safe small refactors. Not a diff bug-hunter (that's the built-in `/code-review`). |
 
-Install or update all nine (PowerShell, from this folder):
+Install or update all ten (PowerShell, from this folder):
 
 ```powershell
-foreach ($n in "product-manager","system-designer","ux-designer","security-engineer","speed-engineer","qa-engineer","seo-engineer","devops-engineer","code-quality") { Copy-Item -Recurse -Force ".\$n" "$HOME\.claude\skills\" }
+foreach ($n in "product-manager","system-designer","ux-designer","security-engineer","speed-engineer","qa-engineer","seo-engineer","devops-engineer","payments-engineer","code-quality") { Copy-Item -Recurse -Force ".\$n" "$HOME\.claude\skills\" }
 ```
 
 Test results live in the `*-workspace/` folders, which are not committed.
