@@ -1,1 +1,4 @@
 * text=auto eol=lf
+
+# Eval fixture projects are sample code, not part of the skills
+*/evals/** linguist-vendored
