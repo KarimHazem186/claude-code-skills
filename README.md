@@ -1,19 +1,25 @@
 # Claude Code skills
 
-Five personal Claude Code skills. Each folder is installed by copying it into `~/.claude/skills/`.
+Nine personal Claude Code skills that work as a set. Each folder is installed by copying it into `~/.claude/skills/`.
+
+A typical order for a new feature: `product-manager` (what and why) → `system-designer` (how) → build with `ux-designer`, `security-engineer` and `speed-engineer` → `qa-engineer` (tests) → `seo-engineer` for public pages → `devops-engineer` (ship). `code-quality` when the code gets hard to change.
 
 | Skill | What it does |
 |---|---|
+| [`product-manager`](product-manager/README.md) | Turns an idea into a clear problem, one primary user and a small MVP; user stories with acceptance criteria, priorities, success metrics; pushes back on building everything at once. |
 | [`speed-engineer`](speed-engineer/README.md) | Keeps apps fast under real users: indexes and N+1, pagination, images, caching, loading UX. Supports Postgres/Supabase, Prisma, Drizzle, MySQL, SQL Server, MongoDB. |
 | [`system-designer`](system-designer/README.md) | Designs systems like a senior engineer: requirements and numbers first, simplest design that fits, trade-offs, scale path, ADRs. |
 | [`security-engineer`](security-engineer/README.md) | Keeps apps from leaking users' data: access control/RLS, secrets, auth, input, webhooks. Triggers on security-sensitive work only. |
 | [`ux-designer`](ux-designer/README.md) | Makes apps easy to use for real people: forms and validation (browser + server), translation and Arabic/RTL, accessibility, every screen size, upload and rate-limit messages, consistent design. |
 | [`devops-engineer`](devops-engineer/README.md) | Gets apps online and keeps them running: hosting choice (PaaS, VPS, cloud), Docker, CI/CD, domains and HTTPS, server setup, secrets, monitoring, backups with a tested restore, cost. Sized by Ops level. |
+| [`qa-engineer`](qa-engineer/README.md) | Tests that fail when the feature breaks: risk-first test plan, unit, integration against a real test DB, Playwright E2E, flaky tests, regression tests, manual QA checklists. Sized by Test level. |
+| [`seo-engineer`](seo-engineer/README.md) | Gets public pages found in Google: indexing, robots and sitemaps, server rendering, metadata, canonical URLs, hreflang for Arabic/English, structured data, safe URL migrations. Sized by SEO level. |
+| [`code-quality`](code-quality/README.md) | Keeps an AI-built codebase easy to change: structure, duplication, types, error handling, dead code and unused packages, conventions, safe small refactors. Not a diff bug-hunter (that's the built-in `/code-review`). |
 
-Install or update all five (PowerShell, from this folder):
+Install or update all nine (PowerShell, from this folder):
 
 ```powershell
-foreach ($n in "speed-engineer","system-designer","security-engineer","ux-designer","devops-engineer") { Copy-Item -Recurse -Force ".\$n" "$HOME\.claude\skills\" }
+foreach ($n in "product-manager","system-designer","ux-designer","security-engineer","speed-engineer","qa-engineer","seo-engineer","devops-engineer","code-quality") { Copy-Item -Recurse -Force ".\$n" "$HOME\.claude\skills\" }
 ```
 
 Test results live in the `*-workspace/` folders, which are not committed.

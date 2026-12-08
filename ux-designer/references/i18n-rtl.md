@@ -151,6 +151,7 @@ Do it in a generated/search column or the search service's analyzer (Postgres fu
 - One URL per language (`/ar/products/…`, `/en/products/…`), `hreflang` alternates and `lang` on the page.
 - Translated `<title>` and meta description; Open Graph locale.
 - Don't redirect by IP alone; let users switch.
+- For the rest of search setup (sitemaps per language, `x-default`, structured data, Search Console), use `seo-engineer` if it's installed.
 
 ---
 

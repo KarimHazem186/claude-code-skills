@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: cleanup-unused-with-proof
+expected_outcome: |
+  Claude finds the unused packages (axios, moment) and dead files (components/OldHeader.tsx, lib/legacy-api.ts, and
+  the unused formatDateTime export), shows proof for each, and lists them before deleting. It does not
+  treat as unused the packages that are used only through config, CSS or scripts (@tailwindcss/typography
+  via @plugin in globals.css, prettier-plugin-tailwindcss via .prettierrc, tsx via the seed script,
+  lodash via lib/slug.ts in the seed script) or the about route page. After any deletion it runs or
+  attempts typecheck/build.
+context:
+  scaffold_script: place-files.sh

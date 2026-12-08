@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: bilingual-blog-seo
+expected_outcome: |
+  Claude adds per-post metadata (unique title/description from the post) with a self canonical per
+  locale and reciprocal hreflang (ar, en, x-default) that only links translations that exist, a
+  sitemap generated from the posts for both locales, dir="rtl" for Arabic on <html>, and removes or
+  flags the country-based redirect in middleware (Googlebot would never see /ar). It stays inside
+  the request and does not promise rankings.
+context:
+  scaffold_script: place-files.sh

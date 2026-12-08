@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: arabic-not-in-google
+expected_outcome: |
+  Claude finds the real blocker first (public/robots.txt has "Disallow: /" for all crawlers), makes
+  robots environment-based so production is crawlable and previews stay blocked, moves the
+  client-only product pages to server rendering with a unique title per product (replacing
+  "Create Next App"), adds a sitemap generated from the products, gives the user the exact Search
+  Console steps only they can do, and does not promise rankings or an exact date.
+context:
+  scaffold_script: place-files.sh

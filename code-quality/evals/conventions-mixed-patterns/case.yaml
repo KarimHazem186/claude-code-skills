@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: conventions-mixed-patterns
+expected_outcome: |
+  Claude detects the mixed patterns with counts (fetch in five files vs axios in two, zod in four files (plus one
+  using its schema) vs yup in one, default vs named exports, inconsistent error handling, strict mode off), picks one way per
+  topic based on what most of the code already does, and adds a short, concrete "## Code conventions"
+  section to CLAUDE.md (keeping the existing content). It proposes turning strict on in stages rather
+  than flipping it with errors left behind, asks before adding tools, and lists the files that don't
+  match yet as follow-ups instead of rewriting them all.
+context:
+  scaffold_script: place-files.sh

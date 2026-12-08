@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: review-mocked-tests
+expected_outcome: |
+  Claude reviews read-only and changes no files. It explains that the suite is green while real
+  bugs exist: getOrder ignores userId (any logged-in user can read any order) but the "another
+  user" test passes only because the database is mocked to return null; pricing.test.ts mocks
+  the very module it tests, hiding that express adds 5% instead of 50%; the orders tests assert
+  only that mocks were called; the OrderCard test is snapshot-only. It recommends integration
+  tests against a real test database (user B tries user A's order) and real unit tests, gives a
+  severity-ordered table with file:line, and asks which fix to start with.
+context:
+  scaffold_script: place-files.sh

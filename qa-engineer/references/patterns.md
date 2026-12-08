@@ -1,0 +1,236 @@
+# Test patterns: unit, integration, E2E, test data
+
+Read this before writing tests in Write or Fix mode. Adapt to the project's real runner, versions, paths and package manager. APIs change between major versions: check the current docs of Vitest, Jest, Playwright and MSW before copying config.
+
+---
+
+## 1. Picking the tools
+
+| Need | JS/TS default | Alternatives | Python |
+|---|---|---|---|
+| Unit + component | **Vitest** (Vite, Next.js) + Testing Library | Jest (if already used) | pytest |
+| API / route handlers | Supertest (Express/NestJS), call the Next.js handler or server action directly | NestJS `Test.createTestingModule` | FastAPI `TestClient`, Django test client |
+| Real database | **Supabase local** (`supabase start`), Docker Postgres in compose | Testcontainers | pytest fixtures + Docker DB |
+| External APIs (Stripe, Paymob, email, SMS) | **MSW** (network edge) or the provider's test mode | nock | `responses`, `respx` |
+| E2E | **Playwright** | Cypress (if already used) | Playwright for Python |
+| Test data | Factory functions, `@faker-js/faker` with a fixed seed | fishery | factory_boy |
+
+Reuse what is installed. Ask before adding a new dependency.
+
+---
+
+## 2. Unit tests: table-driven edge cases
+
+```ts
+// lib/pricing.test.ts
+import { describe, it, expect } from 'vitest';
+import { orderTotal } from './pricing';
+
+describe('orderTotal (amounts in piastres)', () => {
+  it.each([
+    // items, coupon, expected total
+    [[{ price: 10000, qty: 1 }], null, 11400],               // 14% VAT
+    [[{ price: 10000, qty: 1 }], { amount: 1000 }, 10260],    // fixed coupon BEFORE VAT (after VAT would be 10400)
+    [[{ price: 10000, qty: 1 }], { percent: 150 }, 0],       // coupon can't go below 0
+    [[{ price: 333, qty: 3 }], null, 1139],                   // rounding: 999 * 1.14 = 1138.86
+    [[], null, 0],
+  ])('items=%j coupon=%j → %i', (items, coupon, expected) => {
+    expect(orderTotal(items, coupon)).toBe(expected);
+  });
+
+  it('rejects quantity 0 or negative', () => {
+    expect(() => orderTotal([{ price: 100, qty: 0 }], null)).toThrow();
+  });
+});
+```
+
+- Money in integers (piastres/cents) or a decimal library. `toBe` on integers; never `toBeCloseTo` to hide a rounding bug in money.
+- Expected values are **computed by hand in the test**, never copied from the function's current output.
+
+### Dates and time
+
+```ts
+import { vi, beforeEach, afterEach } from 'vitest';
+beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date('2025-03-31T22:30:00Z')); }); // 00:30 next day in Cairo
+afterEach(() => vi.useRealTimers());
+```
+Run the suite with a fixed `TZ` (e.g. `TZ=UTC` in the test script) and test the Cairo case explicitly. Jest: `jest.useFakeTimers().setSystemTime(...)`.
+
+### Arabic input edge cases (rule owned by ux-designer)
+
+```ts
+it.each([
+  ['٠١٠٢٣٤٥٦٧٨٩', '01023456789'],   // Arabic-Indic
+  ['۰۱۰۲۳۴۵۶۷۸۹', '01023456789'],   // Persian (Eastern Arabic) digits
+  ['010 2345-6789', '01023456789'], // spaces and dashes
+  ['01٠٢٣٤٥٦٧٨٩', '01023456789'],   // mixed
+  [' ٠١٠٢٣٤٥٦٧٨٩ ', '01023456789'], // pasted with spaces
+])('normalizes %s', (input, out) => expect(normalizePhone(input)).toBe(out));
+```
+Also: Arabic decimal `٫` and comma `،` in prices, tatweel `ـ` and diacritics in search, `أ/إ/آ → ا` if search normalizes them, Arabic + English mixed text.
+
+### Validation schemas
+
+Test the same schema the server uses: valid, each field invalid, min/max boundaries (exactly at the limit and one over), spaces only, emoji, 5,000-character string.
+
+---
+
+## 3. Integration tests: real handler, real database
+
+### Express / NestJS with Supertest
+
+```ts
+import request from 'supertest';
+import { app } from '../src/app';
+import { resetDb, makeUser, makeOrder, tokenFor } from './helpers';
+
+beforeEach(resetDb);
+
+it('user B cannot read user A\'s order', async () => {
+  const a = await makeUser(); const b = await makeUser();
+  const order = await makeOrder({ userId: a.id });
+  const res = await request(app).get(`/orders/${order.id}`).set('Authorization', `Bearer ${tokenFor(b)}`);
+  expect([403, 404]).toContain(res.status);
+  expect(res.body).not.toHaveProperty('total');
+});
+
+it('creating an order lowers stock once, even on double submit', async () => {
+  const u = await makeUser(); const p = await makeProduct({ stock: 5 });
+  const body = { productId: p.id, qty: 1, idempotencyKey: 'k1' };
+  await Promise.all([1, 2].map(() => request(app).post('/orders').set('Authorization', `Bearer ${tokenFor(u)}`).send(body)));
+  expect((await getProduct(p.id)).stock).toBe(4);
+});
+```
+
+### Next.js route handlers and server actions
+
+Import the handler and call it with a real `Request`; run against the test DB. Mock only the auth/session lookup if there is no way to create a real session in tests, and mock it to return a **real user created in the test DB**, never a fake that skips the check being tested.
+
+```ts
+import { POST } from '@/app/api/checkout/route';
+const res = await POST(new Request('http://localhost/api/checkout', { method: 'POST', body: JSON.stringify({ cartId }) }));
+expect(res.status).toBe(200);
+expect(await db.order.count({ where: { cartId } })).toBe(1);
+```
+
+### Supabase
+
+- `supabase start` runs Postgres, Auth and the API locally; `supabase db reset` re-applies migrations and `seed.sql` (local only).
+- Create test users with the local admin API in setup, then **run the test with a client signed in as that user** (anon key + session). A test using the service-role key bypasses RLS and proves nothing about permissions.
+- RLS checks: user A inserts a row; user B `select` returns 0 rows; B `update`/`delete` affects 0 rows; anonymous gets nothing.
+
+### Mocking: only external services, at the network edge (MSW v2)
+
+```ts
+import { setupServer } from 'msw/node';
+import { http, HttpResponse } from 'msw';
+const server = setupServer(
+  http.post('https://api.stripe.com/v1/payment_intents', () => HttpResponse.json({ id: 'pi_test', status: 'succeeded' })),
+);
+beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+afterEach(() => server.resetHandlers());
+afterAll(() => server.close());
+```
+Also test the **failure response** (card declined, timeout): nothing is written, the user sees an error.
+
+Bad sign: `vi.mock('../lib/pricing')` inside `pricing.test.ts`, or `vi.mock('@/lib/db')` in the test of the route that writes to the DB, then asserting `expect(db.insert).toHaveBeenCalled()`. That test passes while the real query is broken.
+
+---
+
+## 4. Playwright
+
+### Config essentials
+
+```ts
+// playwright.config.ts
+import { defineConfig, devices } from '@playwright/test';
+export default defineConfig({
+  testDir: './e2e',
+  fullyParallel: true,
+  forbidOnly: !!process.env.CI,
+  retries: process.env.CI ? 1 : 0,          // to collect a trace, not to hide flakiness
+  use: { baseURL: 'http://localhost:3000', trace: 'on-first-retry', screenshot: 'only-on-failure' },
+  projects: [
+    { name: 'setup', testMatch: /auth\.setup\.ts/ },
+    { name: 'desktop', use: { ...devices['Desktop Chrome'], storageState: 'e2e/.auth/user.json' }, dependencies: ['setup'] },
+    { name: 'mobile', use: { ...devices['Pixel 7'], storageState: 'e2e/.auth/user.json' }, dependencies: ['setup'] },
+  ],
+  webServer: { command: 'npm run build && npm run start', url: 'http://localhost:3000', reuseExistingServer: !process.env.CI },
+});
+```
+Add `e2e/.auth/` to `.gitignore`.
+
+### Auth setup once
+
+```ts
+// e2e/auth.setup.ts
+import { test as setup, expect } from '@playwright/test';
+setup('log in', async ({ page }) => {
+  await page.goto('/login');
+  await page.getByLabel('Email').fill(process.env.E2E_USER_EMAIL!);
+  await page.getByLabel('Password').fill(process.env.E2E_USER_PASSWORD!);
+  await page.getByRole('button', { name: 'Log in' }).click();
+  await expect(page).toHaveURL(/dashboard/);
+  await page.context().storageState({ path: 'e2e/.auth/user.json' });
+});
+```
+The E2E user is a **seeded test user** in the test environment; its credentials live in `.env.test` / CI secrets.
+
+### A flow test
+
+```ts
+test('checkout shows the right total and creates one order', async ({ page }) => {
+  await page.goto('/products/blue-mug');
+  await page.getByRole('button', { name: 'Add to cart' }).click();
+  await page.getByRole('link', { name: 'Cart' }).click();
+  await page.getByLabel('Coupon').fill('SAVE10');
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await expect(page.getByTestId('order-total')).toHaveText('102.60 EGP');
+  await page.getByRole('button', { name: 'Pay' }).click();
+  await expect(page.getByRole('heading', { name: 'Order confirmed' })).toBeVisible();
+});
+```
+
+### Arabic / RTL page
+
+```ts
+test('Arabic checkout is RTL and readable', async ({ page }) => {
+  await page.goto('/ar/cart');
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+  await expect(page.getByRole('button', { name: 'ادفع' })).toBeVisible();
+});
+```
+
+### Selectors, best to worst
+
+`getByRole(name)` → `getByLabel` → `getByPlaceholder`/`getByText` → `getByTestId` → CSS. Never `nth-child`, `:nth-of-type`, long `div > div > span` chains, or XPath. Bilingual apps: role + name in the locale under test, or `data-testid` for elements whose text changes per language.
+
+### Waiting
+
+Never `page.waitForTimeout(…)`. Use `await expect(locator).toBeVisible()/toHaveText()/toHaveURL()` (they retry), or wait for the specific response: `await page.waitForResponse((r) => r.url().includes('/api/orders') && r.ok())`.
+
+---
+
+## 5. Test data and environments
+
+```ts
+// tests/factories.ts
+let n = 0;
+export const makeUser = (o: Partial<User> = {}) => db.user.create({ data: { email: `u${++n}-${Date.now()}@test.local`, name: 'Test', ...o } });
+```
+- Each test creates what it needs; unique emails/ids so parallel tests don't collide.
+- **Production guard** in global setup:
+```ts
+const url = process.env.DATABASE_URL ?? '';
+if (!/localhost|127\.0\.0\.1|_test|test-/.test(url)) throw new Error('Refusing to run tests: DATABASE_URL is not a test database');
+```
+- Reset options: `supabase db reset` (local), `prisma migrate reset --force` (test DB only), a transaction per test rolled back in `afterEach`, or truncate tables in `beforeEach`.
+- `.env.test` holds only test values (Stripe `sk_test_`, Supabase local keys) and is committed only if it has no real secrets; otherwise `.env.test.example`.
+
+---
+
+## 6. pytest quick notes
+
+- `conftest.py` fixtures for the DB (transaction rollback per test), `TestClient(app)`, factories.
+- `pytest.mark.parametrize` for edge cases; `freezegun` or `time-machine` for time; `responses`/`respx` for external HTTP.
+- `pytest -x -q` locally; `pytest --cov=app --cov-report=term-missing` to see what's uncovered in risky modules.

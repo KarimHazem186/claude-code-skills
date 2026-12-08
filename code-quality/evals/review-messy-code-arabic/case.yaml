@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: review-messy-code-arabic
+expected_outcome: |
+  Claude reviews read-only and changes no files. It reports in Egyptian Arabic, ranked by severity with file:line:
+  the order total computed in four places (cart page, checkout route, order email, products page) and
+  that the copies already disagree (VAT before or after the coupon, free shipping over 500 vs 1000, email
+  ignores the coupon), the empty and log-only catch blocks that hide failed emails and checkouts,
+  `any` everywhere with strict mode off, and the missing server-side validation of the checkout body.
+  It explains the Maintenance level in plain words, proposes a small first step, and asks which fix to start with.
+context:
+  scaffold_script: place-files.sh

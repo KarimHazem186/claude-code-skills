@@ -1,0 +1,7 @@
+{
+  "name": "clinic-booking",
+  "private": true,
+  "scripts": { "dev": "next dev", "build": "next build", "start": "next start", "test": "vitest run" },
+  "dependencies": { "next": "15.1.0", "react": "19.0.0", "react-dom": "19.0.0", "@supabase/supabase-js": "2.47.0", "@supabase/ssr": "0.5.2" },
+  "devDependencies": { "vitest": "2.1.8", "@vitest/coverage-v8": "2.1.8", "typescript": "5.7.2" }
+}

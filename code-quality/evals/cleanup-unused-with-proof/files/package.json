@@ -1,0 +1,36 @@
+{
+  "name": "blog-studio",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "typecheck": "tsc --noEmit",
+    "seed": "tsx scripts/seed.ts",
+    "format": "prettier --write ."
+  },
+  "dependencies": {
+    "@supabase/ssr": "0.5.1",
+    "@supabase/supabase-js": "2.45.4",
+    "axios": "1.7.7",
+    "clsx": "2.1.1",
+    "dayjs": "1.11.13",
+    "lodash": "4.17.21",
+    "moment": "2.30.1",
+    "next": "15.0.3",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "zod": "3.23.8"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.0.0",
+    "@tailwindcss/typography": "0.5.15",
+    "@types/lodash": "4.17.10",
+    "@types/node": "22.7.0",
+    "@types/react": "19.0.0",
+    "prettier": "3.3.3",
+    "prettier-plugin-tailwindcss": "0.6.8",
+    "tailwindcss": "4.0.0",
+    "tsx": "4.19.1",
+    "typescript": "5.6.3"
+  }
+}

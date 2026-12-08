@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: url-migration-301
+expected_outcome: |
+  Claude finds that the redirect in next.config.js is temporary (permanent false) and sends every
+  old /product?id=N URL to the /products list instead of the matching product, replaces it with
+  a lookup (route handler or middleware) that answers one permanent redirect per old id to
+  /products/<slug> and 404/410 for unknown ids, updates the internal links that still use the old
+  URL, gives Search Console steps (sitemap, monitor the Pages report, keep redirects long term) and
+  does not promise a recovery date.
+context:
+  scaffold_script: place-files.sh

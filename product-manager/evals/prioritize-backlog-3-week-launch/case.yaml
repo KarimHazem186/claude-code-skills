@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: prioritize-backlog-3-week-launch
+expected_outcome: |
+  A solo builder has a messy 25-item backlog for a pharmacy-delivery web app and launches in 3 weeks.
+  Claude sorts it into Must/Should/Could/Won't (or equivalent) with reasons, keeps the Must list small
+  and focused on the core order flow, keeps the safety item (customers seeing other customers'
+  orders) as a Must, moves big nice-to-haves to later, merges the duplicates, labels effort as rough
+  guesses, shows Now/Next/Later, and asks the user to confirm the cut list without deleting items
+  from BACKLOG.md.
+context:
+  scaffold_script: place-files.sh

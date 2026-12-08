@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: review-product-page
+expected_outcome: |
+  Claude audits the shop's product pages read-only and reports with file:line evidence and
+  severity: hardcoded aggregateRating with no visible reviews (fake review markup), a soft 404
+  (200 "Product not found" without notFound()), one static title for every product, no canonical
+  while ?color= variants exist, breadcrumbs navigated with onClick instead of links, an image
+  without alt and two h1s. It does not report the correct env-based robots.ts and sitemap as
+  problems, changes nothing, and ends by asking which fix to start with.
+context:
+  scaffold_script: place-files.sh

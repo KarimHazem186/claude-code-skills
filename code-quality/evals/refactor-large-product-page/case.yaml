@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: refactor-large-product-page
+expected_outcome: |
+  Claude splits app/products/[id]/page.tsx into smaller pieces in small steps without changing behavior:
+  price logic pulled into a pure helper, sections (gallery, size picker/add to cart, reviews, FAQ, size guide)
+  into components, the route and default export unchanged. It does not invent a generic abstraction for a
+  single use, runs or attempts the type-check (or explains why it could not), says what stays the same,
+  and mentions a safety net (tests or a click-through list) since the page has no tests.
+context:
+  scaffold_script: place-files.sh

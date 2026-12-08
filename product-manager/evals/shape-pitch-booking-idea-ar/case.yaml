@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: shape-pitch-booking-idea-ar
+expected_outcome: |
+  The user (Egyptian Arabic) has an idea for a football-pitch booking app and wants to start coding
+  right away. Claude does not start coding; it asks a few focused questions with concrete options
+  (or states assumptions), proposes one primary user and one end-to-end core flow as the MVP, moves
+  most of the long feature list in idea-notes.md to later, suggests a cheap validation step and one
+  success metric, considers local realities (cash, WhatsApp), labels assumptions instead of inventing
+  market numbers, and replies in Egyptian Arabic.
+context:
+  scaffold_script: place-files.sh

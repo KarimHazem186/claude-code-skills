@@ -1,0 +1,15 @@
+{
+  "name": "tasweeq-admin",
+  "private": true,
+  "scripts": { "dev": "next dev", "build": "next build", "start": "next start" },
+  "dependencies": {
+    "@prisma/client": "5.20.0",
+    "axios": "1.7.7",
+    "next": "15.0.3",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "yup": "1.4.0",
+    "zod": "3.23.8"
+  },
+  "devDependencies": { "prisma": "5.20.0", "typescript": "5.6.3", "@types/react": "19.0.0", "@types/node": "22.7.0" }
+}

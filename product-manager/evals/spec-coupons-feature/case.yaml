@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: spec-coupons-feature
+expected_outcome: |
+  The user wants coupons added to a small online shop and asks for the spec first. Claude writes
+  user stories with a role for the shop owner and the customer, Given/When/Then acceptance criteria
+  with concrete values, the edge cases (expired, minimum order, usage limits, unknown code, cart
+  changing after applying, discount larger than the total, two customers using the last use), notes
+  that the discount must be calculated on the server (the orders route trusts the client's total),
+  lists non-goals and open questions, and does not implement the feature.
+context:
+  scaffold_script: place-files.sh

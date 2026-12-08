@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: flaky-playwright-test
+expected_outcome: |
+  Claude does not "fix" the flaky test by adding retries or longer timeouts. It names the real
+  causes: fixed waitForTimeout sleeps, one-shot textContent/count checks instead of web-first
+  assertions, fragile CSS/nth-child selectors, the app started in the background without
+  waiting (no webServer), and both parallel tests sharing one user and cart. It rewrites the
+  tests with getByRole/getByLabel, expect(...).toHaveText/toBeVisible, auth state reuse or a user
+  per test, adds webServer, and gives a command to prove the fix with repeated runs.
+context:
+  scaffold_script: place-files.sh

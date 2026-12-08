@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: coupon-regression
+expected_outcome: |
+  Claude reproduces bug #12 with a regression test (a customer with usedByUser 1 and
+  maxPerUser 1 must be refused), runs it and shows it failing on the current code (or, if it
+  cannot run tests, says so and gives the exact command), then fixes the off-by-one
+  (> should be >=), shows it passing, names the test after the bug, covers the boundary cases,
+  does not mock the coupons module, and replies in Egyptian Arabic.
+context:
+  scaffold_script: place-files.sh

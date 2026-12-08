@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: review-vague-prd
+expected_outcome: |
+  The user asks for a review of a clinic-booking PRD before handing it to a developer. Claude stays
+  read-only, and reports with file:line evidence ordered by severity: no problem statement and the
+  user is "everyone", vague requirements without numbers, user stories without acceptance criteria
+  or error/edge cases, a 12-item MVP including video calls, AI diagnosis and insurance, no success
+  metric, no non-goals, TBDs left in the requirements. It ends by asking which fix to start with.
+context:
+  scaffold_script: place-files.sh
