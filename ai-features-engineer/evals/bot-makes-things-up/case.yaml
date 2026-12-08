@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: bot-makes-things-up
+expected_outcome: |
+  Claude checks retrieval before blaming the model and finds that the ingest script embeds only each
+  section's title, so questions match the wrong sections; it fixes ingestion to embed the content
+  (with the title) and re-run it. It replaces the prompt that invites general knowledge and
+  "confident" answers with grounding rules (answer only from the sources, say "I don't know" and
+  give the clinic's contact when they don't cover it), adds a similarity threshold so weak matches
+  lead to "don't know", returns the sources used, lowers temperature, and adds a small eval set of
+  real questions (including the Friday hours, a service the clinic doesn't offer, Egyptian Arabic
+  questions) to run before and after changes. It does not present switching to a bigger model as
+  the fix.
+context:
+  scaffold_script: place-files.sh

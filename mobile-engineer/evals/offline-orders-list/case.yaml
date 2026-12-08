@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: offline-orders-list
+expected_outcome: |
+  Claude makes a delivery drivers' Expo app usable with bad signal, staying inside the request: the orders
+  list is cached and shown offline (with an offline/last-updated hint) instead of an endless spinner,
+  requests have a timeout or error state, "Mark delivered" works offline by queueing/retrying the update
+  and sending it on reconnect, the UI updates optimistically and rolls back with a message if the server
+  rejects it, and the update is retry-safe (conditional on the current status or with an idempotency key).
+  It points out that the existing code ignores the error returned by the Supabase update, which is why
+  failures looked like success. It doesn't build a full offline sync engine or unrelated screens.
+context:
+  scaffold_script: place-files.sh

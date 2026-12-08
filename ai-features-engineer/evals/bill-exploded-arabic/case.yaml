@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: bill-exploded-arabic
+expected_outcome: |
+  Claude finds why the OpenAI bill jumped: the API key is exposed to every visitor through
+  NEXT_PUBLIC_OPENAI_API_KEY and dangerouslyAllowBrowser, the calls run from client components (so
+  anyone can copy the key and use it), the product description effect has no dependency array so it
+  calls the model on every render, and there is no output cap, auth or rate limit. It tells the user
+  to rotate the key in the OpenAI dashboard first, moves the calls to server routes with a
+  server-only key, adds a per-user/IP rate limit, output caps and a timeout, generates product
+  descriptions once and stores them instead of on every page view, suggests a usage limit or alert
+  in the provider dashboard, gives a cost estimate as a formula without invented prices, and answers
+  in Egyptian Arabic.
+context:
+  scaffold_script: place-files.sh

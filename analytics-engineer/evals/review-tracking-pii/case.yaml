@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: review-tracking-pii
+expected_outcome: |
+  Claude reviews the PostHog setup read-only and reports, with file:line evidence and severity:
+  the personal API key exposed through NEXT_PUBLIC_POSTHOG_PERSONAL_API_KEY and used from a client
+  page (rotate it, move the query to the server); full name, phone, address and email sent in the
+  "Order Placed" event; identify called with the email and the full name as a person property;
+  session recording with maskAllInputs false on a site with a checkout form; the order event fired
+  from the browser on form submit instead of from the server after payment; mixed event naming
+  ("Order Placed" vs product_added_to_cart); no env guard. It does not report the public project
+  key NEXT_PUBLIC_POSTHOG_KEY as a leaked secret. It changes no files and ends by asking which fix
+  to start with.
+context:
+  scaffold_script: place-files.sh

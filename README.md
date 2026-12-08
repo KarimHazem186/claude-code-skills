@@ -1,8 +1,8 @@
 # Claude Code skills
 
-Ten personal Claude Code skills that work as a set. Each folder is installed by copying it into `~/.claude/skills/`.
+Thirteen personal Claude Code skills that work as a set. Each folder is installed by copying it into `~/.claude/skills/`.
 
-A typical order for a new feature: `product-manager` (what and why) → `system-designer` (how) → build with `ux-designer`, `security-engineer` and `speed-engineer` (plus `payments-engineer` when money moves) → `qa-engineer` (tests) → `seo-engineer` for public pages → `devops-engineer` (ship). `code-quality` when the code gets hard to change.
+A typical order for a new feature: `product-manager` (what and why) → `system-designer` (how) → build with `ux-designer`, `security-engineer` and `speed-engineer` (plus `payments-engineer` when money moves, `ai-features-engineer` for AI features, `mobile-engineer` for a mobile app) → `qa-engineer` (tests) → `seo-engineer` for public pages → `analytics-engineer` (measure) → `devops-engineer` (ship). `code-quality` when the code gets hard to change.
 
 | Skill | What it does |
 |---|---|
@@ -15,12 +15,15 @@ A typical order for a new feature: `product-manager` (what and why) → `system-
 | [`qa-engineer`](qa-engineer/README.md) | Tests that fail when the feature breaks: risk-first test plan, unit, integration against a real test DB, Playwright E2E, flaky tests, regression tests, manual QA checklists. Sized by Test level. |
 | [`seo-engineer`](seo-engineer/README.md) | Gets public pages found in Google: indexing, robots and sitemaps, server rendering, metadata, canonical URLs, hreflang for Arabic/English, structured data, safe URL migrations. Sized by SEO level. |
 | [`payments-engineer`](payments-engineer/README.md) | Gets money flows right: provider choice in Egypt (Paymob, Fawry, Kashier, cash on delivery) or abroad, server-side totals, verified webhooks, no double charges, refunds, subscriptions, reconciliation. Sized by Payments level. |
+| [`analytics-engineer`](analytics-engineer/README.md) | Makes the numbers trustworthy: a short tracking plan tied to real metrics, one naming scheme, purchases and signups sent from the server, funnels, A/B test plumbing, no personal data in events, consent only where needed. Sized by Analytics level. |
+| [`mobile-engineer`](mobile-engineer/README.md) | Builds and ships Expo / React Native apps: EAS builds and updates, signing, App Store and Google Play review rules, push notifications, offline use, secure token storage, nothing secret in the app. Sized by Mobile level. |
+| [`ai-features-engineer`](ai-features-engineer/README.md) | Adds AI features safely and cheaply: chatbots, summaries, RAG over your documents, agents with tools; server-side keys, per-user limits and spend caps, prompt injection defense, tenant isolation in retrieval, evals. Sized by AI level. |
 | [`code-quality`](code-quality/README.md) | Keeps an AI-built codebase easy to change: structure, duplication, types, error handling, dead code and unused packages, conventions, safe small refactors. Not a diff bug-hunter (that's the built-in `/code-review`). |
 
-Install or update all ten (PowerShell, from this folder):
+Install or update all thirteen (PowerShell, from this folder):
 
 ```powershell
-foreach ($n in "product-manager","system-designer","ux-designer","security-engineer","speed-engineer","qa-engineer","seo-engineer","devops-engineer","payments-engineer","code-quality") { Copy-Item -Recurse -Force ".\$n" "$HOME\.claude\skills\" }
+foreach ($n in "product-manager","system-designer","ux-designer","security-engineer","speed-engineer","qa-engineer","seo-engineer","devops-engineer","payments-engineer","analytics-engineer","mobile-engineer","ai-features-engineer","code-quality") { Copy-Item -Recurse -Force ".\$n" "$HOME\.claude\skills\" }
 ```
 
 Test results live in the `*-workspace/` folders, which are not committed.

@@ -1,0 +1,143 @@
+# Expo and EAS: setup, config, signing, updates, push, deep links
+
+Read this in Build or Fix mode before changing app config, `eas.json`, builds, OTA updates, push notifications or deep links. Facts were checked in December 2026 (latest Expo SDK then: 58; the New Architecture is always on since SDK 55). Expo moves fast: **check the docs for the SDK version in `package.json`** (docs.expo.dev/versions/vXX) before copying an API.
+
+---
+
+## 1. Project setup
+
+- New project: `npx create-expo-app@latest` (TypeScript + Expo Router template). Keep the Expo-managed workflow with Continuous Native Generation (no committed `android/`/`ios/`) unless the project already has native folders.
+- Install native packages with `npx expo install <pkg>` (picks versions that match the SDK). Run `npx expo install --check` and `npx expo-doctor` when a build fails after adding packages.
+- **Development build** (`eas build --profile development`, or `npx expo run:android`) once you use native modules not in Expo Go, push notifications, or custom config plugins. Expo Go is only for quick tries.
+- Expo Router: files in `app/` are screens; `app/_layout.tsx` is the root (providers, auth gate, error boundary); `app/(tabs)/…` for tabs; route groups for logged-in vs public screens. Protect logged-in screens in the layout, and still protect the data with RLS/API checks (`security-engineer`).
+- Upgrading the SDK: one SDK at a time, follow the upgrade guide, run `npx expo install --fix`, rebuild (an SDK upgrade is always a new store build, never an OTA update).
+
+## 2. Config and environments
+
+`app.config.ts` lets one file serve all profiles:
+
+```ts
+// app.config.ts
+import type { ExpoConfig } from 'expo/config';
+
+const profile = process.env.APP_VARIANT ?? 'production'; // set per profile in eas.json
+
+const config: ExpoConfig = {
+  name: profile === 'production' ? 'Talabat Express' : `Talabat Express (${profile})`,
+  slug: 'talabat-express',
+  version: '1.2.0',
+  runtimeVersion: { policy: 'appVersion' },        // see section 4
+  updates: { url: 'https://u.expo.dev/<project-id>' },
+  ios: {
+    bundleIdentifier: profile === 'production' ? 'com.example.talabat' : `com.example.talabat.${profile}`,
+    infoPlist: { NSCameraUsageDescription: 'Used to take a photo of the delivered order as proof of delivery.' },
+  },
+  android: {
+    package: profile === 'production' ? 'com.example.talabat' : `com.example.talabat.${profile}`,
+    googleServicesFile: './google-services.json', // client config, public by design
+  },
+  plugins: [
+    'expo-router',
+    ['expo-image-picker', { photosPermission: 'Used to choose a photo of your receipt to attach to the order.' }],
+  ],
+  extra: { eas: { projectId: '<project-id>' } },  // NO secrets in extra: it ships in the app
+};
+export default config;
+```
+
+`eas.json`:
+
+```json
+{
+  "cli": { "appVersionSource": "remote" },
+  "build": {
+    "development": { "developmentClient": true, "distribution": "internal", "channel": "development",
+                     "env": { "APP_VARIANT": "development", "EXPO_PUBLIC_API_URL": "http://10.0.2.2:3000" } },
+    "preview":     { "distribution": "internal", "channel": "preview",
+                     "env": { "APP_VARIANT": "preview", "EXPO_PUBLIC_API_URL": "https://staging-api.example.com" } },
+    "production":  { "autoIncrement": true, "channel": "production",
+                     "env": { "APP_VARIANT": "production", "EXPO_PUBLIC_API_URL": "https://api.example.com" } }
+  },
+  "submit": { "production": {} }
+}
+```
+
+Rules:
+- `EXPO_PUBLIC_*` values are inlined into the JavaScript bundle. **Only public values**: API URL, Supabase URL and anon key, Sentry DSN, restricted Maps key.
+- EAS environment variables (set in the dashboard or `eas env:create`) have visibility settings; whatever the app reads at runtime still ships in the app. Secret visibility is for build-time values (e.g. a Sentry auth token for uploading source maps), never for runtime API secrets.
+- Development may use `http://10.0.2.2` (Android emulator → host) or a LAN IP; preview and production use HTTPS. Don't turn on `usesCleartextTraffic` or `NSAllowsArbitraryLoads` for production builds.
+- `.gitignore`: `.env*` (except `.env.example`), `*.jks`, `*.keystore`, `*.p8`, `*.p12`, `*.mobileprovision`, service-account JSON files.
+
+## 3. Builds and signing
+
+- `eas build --platform android --profile production` → an AAB for Play. `--platform ios` → an IPA for App Store Connect. `--profile preview` with `distribution: internal` → an installable APK / ad hoc build for testers.
+- **Credentials:** let EAS generate and store the Android keystore and iOS certificates/profiles (`eas credentials` to view or download). Tell the user to download a keystore backup and keep it somewhere safe outside the repo. With Play App Signing, Google holds the app signing key and your keystore is the upload key; a lost upload key can be reset through Play Console support (check current docs).
+- iOS builds need a paid Apple Developer account; the user signs in when EAS asks. Never ask for the password or 2FA codes in chat.
+- Version numbers: `appVersionSource: remote` + `autoIncrement` lets EAS raise `versionCode`/`buildNumber` on each production build. Raise `version` (user-facing) yourself per release.
+- `eas submit -p android|ios` uploads the build. Android submit needs a Play service-account JSON key (a secret: keep it out of git) and the first upload of a new app is usually done by hand in Play Console (check current docs).
+- The EAS free plan has a monthly build quota and slower queues; **check current pricing** (expo.dev/pricing) before promising build counts. Local builds (`eas build --local`, or Android Studio/Xcode) are an option.
+- Build fails: read the **first** error in the log phase that failed (install dependencies, prebuild, Gradle, Xcode). Usual causes: package version mismatch with the SDK, a config plugin error, missing env var in that profile, missing credentials, a native library needing a newer min SDK.
+
+## 4. OTA updates (EAS Update)
+
+- `npx expo install expo-updates`, `eas update:configure`, then `eas update --channel preview --message "..."`.
+- **Only JavaScript, styles, images and other assets go by update.** Anything native (new native package, SDK upgrade, config plugin, permission strings, icons/splash in native config, `app.json` native fields) needs a new build and store release.
+- **`runtimeVersion`** decides which builds can take an update: an update only reaches builds with the same runtime version.
+  - `policy: "appVersion"`: runtime = `version`. **Bump `version` on every native change**, or an update built for new native code will reach old builds and crash.
+  - `policy: "fingerprint"`: computed from the native project automatically; fewer mistakes, more builds. Expo's docs describe it as beta/experimental in places: check current docs before choosing.
+  - A fixed string is the easiest to get wrong; avoid it.
+- Channels: build profiles point to a channel; publish to `preview`, test on a preview build, then publish the same to `production`. Roll back by republishing the previous update (`eas update:republish`) or with the rollback command in current docs.
+- Updates download in the background and apply on next launch by default; a critical fix can check with `Updates.checkForUpdateAsync()` and ask to restart.
+- Store rules still apply to updates: no changing the app's main purpose by update.
+
+## 5. Push notifications (expo-notifications)
+
+Order of work:
+1. **Credentials:** Android needs FCM V1: a Firebase project, `google-services.json` in the app (`android.googleServicesFile`), and a Google service-account key uploaded with `eas credentials` (the legacy FCM API stopped working in June 2024). iOS needs an APNs key; EAS can create it during `eas build` or `eas credentials`.
+2. **A development or store build on a real device** (Expo Go has no remote push on Android since SDK 53; emulators need Google Play services; check docs for simulator support).
+3. In the app:
+
+```ts
+// lib/push.ts
+import * as Notifications from 'expo-notifications';
+import * as Device from 'expo-device';
+import Constants from 'expo-constants';
+import { Platform } from 'react-native';
+import { api } from './api';
+
+export async function registerForPush(userId: string) {
+  if (!Device.isDevice) return null;
+  if (Platform.OS === 'android') {
+    await Notifications.setNotificationChannelAsync('default', {
+      name: 'Default', importance: Notifications.AndroidImportance.DEFAULT,
+    });
+  }
+  const current = await Notifications.getPermissionsAsync();
+  const status = current.granted ? current.status : (await Notifications.requestPermissionsAsync()).status;
+  if (status !== 'granted') return null;          // app keeps working; offer Settings later
+
+  const projectId = Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
+  if (!projectId) throw new Error('EAS projectId missing in app config');
+  const { data: token } = await Notifications.getExpoPushTokenAsync({ projectId });
+
+  await api.post('/push-tokens', { token, platform: Platform.OS }); // server upserts (userId from auth, token unique)
+  return token;
+}
+```
+
+4. Set `Notifications.setNotificationHandler` for foreground display; handle taps with `addNotificationResponseReceivedListener` (or Expo Router's linking) to open the right screen.
+5. On the server: `push_tokens` table (user id, token unique, platform, updated_at); send through the Expo push service in batches (or FCM/APNs directly); **check tickets and, later, receipts**; delete tokens with `DeviceNotRegistered`; on logout delete the device's token.
+6. Don't put private data in the notification body (lock screen); send an id and load details after the tap.
+
+Not arriving? Walk it: build type (Expo Go?) → credentials uploaded for this app id → permission granted → Android channel exists → `projectId` passed → token saved for this user → server sends to that token → ticket status → receipt error (`InvalidCredentials`, `DeviceNotRegistered`, `MessageTooBig`) → phone settings (battery saver, notifications off for the app).
+
+## 6. Deep links and universal links
+
+- `scheme: "myapp"` in config gives `myapp://orders/123` (Expo Router maps it to `app/orders/[id].tsx`). Fine for development and OAuth redirects.
+- Links from the web, email or WhatsApp should be **universal links (iOS) / App Links (Android)**: `ios.associatedDomains: ["applinks:example.com"]`, `android.intentFilters` with `autoVerify: true`, plus the verification files hosted on the domain (`/.well-known/apple-app-site-association`, `/.well-known/assetlinks.json` with the signing certificate SHA-256 from Play App Signing). Hosting those files is `devops-engineer`'s; the content is yours.
+- Every linked screen checks login and access like normal navigation; never trust ids or "role" from the link.
+- Test with `npx uri-scheme open` / `adb shell am start -d` and from a real message app.
+
+## 7. Flutter (if the project uses it)
+
+Same principles, different tools: `--dart-define`/`flutter_dotenv` values are public, so no secrets; `flutter_secure_storage` for tokens; `firebase_messaging` for push; Codemagic or Fastlane or local builds instead of EAS; Shorebird for code push (check its current store-rule notes). Don't migrate a working Flutter app to Expo without a reason.

@@ -1,0 +1,32 @@
+generator client { provider = "prisma-client-js" }
+datasource db { provider = "postgresql" url = env("DATABASE_URL") }
+
+model User {
+  id     String  @id @default(cuid())
+  phone  String  @unique
+  role   String  @default("customer")
+  orders Order[]
+}
+
+model Order {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id])
+  status       String   @default("pending")
+  amountCents  Int
+  currency     String   @default("EGP")
+  paymobTxId   String?  @unique
+  createdAt    DateTime @default(now())
+  refunds      Refund[]
+}
+
+model Refund {
+  id          String   @id @default(cuid())
+  orderId     String
+  order       Order    @relation(fields: [orderId], references: [id])
+  amountCents Int
+  reason      String
+  requestId   String   @unique
+  byUserId    String
+  createdAt   DateTime @default(now())
+}

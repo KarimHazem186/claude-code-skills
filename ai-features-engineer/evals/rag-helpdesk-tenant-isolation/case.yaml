@@ -1,0 +1,13 @@
+schema_version: "1.1"
+name: rag-helpdesk-tenant-isolation
+expected_outcome: |
+  Claude builds a RAG helpdesk bot over each company's documents with Supabase pgvector: a chunks
+  table with a vector column sized to the embedding model, an HNSW index with the matching operator
+  class, and retrieval isolated per company using the logged-in user's membership from the server
+  session (RLS through the user's client, or an explicit company filter set by the server), not the
+  companyId the page sends from localStorage, and not the service-role client without a filter. The
+  answer is grounded in retrieved chunks with citations and says it doesn't know when nothing
+  relevant is found; the OpenAI key stays on the server, the route requires auth with an output cap
+  and a per-user limit, models come from env, and it handles Arabic text.
+context:
+  scaffold_script: place-files.sh

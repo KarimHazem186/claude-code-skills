@@ -1,0 +1,26 @@
+{
+  "expo": {
+    "name": "Souq",
+    "slug": "souq",
+    "version": "1.0.0",
+    "scheme": "souq",
+    "ios": {
+      "bundleIdentifier": "com.souq.app"
+    },
+    "android": {
+      "package": "com.souq.app",
+      "googleServicesFile": "./google-services.json"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/9e8d7c6b-0000-4000-a000-souq00000003"
+    },
+    "plugins": [
+      "expo-router"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "9e8d7c6b-0000-4000-a000-souq00000003"
+      }
+    }
+  }
+}

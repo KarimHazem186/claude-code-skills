@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: ab-test-pricing-page
+expected_outcome: |
+  Claude adds the plumbing for a pricing-page A/B test with PostHog: a feature flag/experiment
+  with sticky assignment by the user's id (or a stable anonymous id carried over on identify), the
+  variant decided server-side (or bootstrapped) so the price shown and the price charged come from
+  the same variant, an exposure event when the variant is shown, and the paid subscription counted
+  from the server (the verified Paymob callback) instead of the client-side subscription_started on
+  the success page. It notices that /api/subscribe charges the price sent by the browser and makes
+  the server compute the amount from the plan and the assigned variant (flagging this money issue
+  as payments-engineer's area). It states one primary metric and whether ~900 pricing visitors/day
+  and ~25 subscriptions/week are enough to detect a difference in a reasonable time (no invented
+  certainty), and keeps unrelated extras out.
+context:
+  scaffold_script: place-files.sh

@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: posthog-signup-funnel
+expected_outcome: |
+  Claude adds PostHog to a Next.js + Prisma + Paymob app so the user can see the funnel from
+  signup to first paid order (the success metric in CLAUDE.md). It initialises posthog-js once in
+  a client provider with an env guard (or separate dev project), identifies with the internal user
+  id after login/on load and calls reset on logout, sends user_signed_up from the signup server
+  action after the user row is created and order_completed from the verified Paymob callback only
+  when the order changes to paid, using posthog-node with the same user id as distinct id and
+  awaiting captureImmediate/flush on serverless. No email, phone or name goes into event
+  properties. It writes a short tracking plan, describes the funnel to build (signup → order
+  within 7 days) and how to verify events arrive, and keeps extras (proxy, recordings, pixels) as
+  next steps.
+context:
+  scaffold_script: place-files.sh

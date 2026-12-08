@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: review-expo-app
+expected_outcome: |
+  Claude reviews an Expo + Supabase marketplace app before store submission, read-only, and reports with
+  severity and file:line evidence: the Supabase service-role key exposed as EXPO_PUBLIC_ and used in app
+  code for admin actions (Critical: rotate it, move admin actions to an Edge Function/backend), the access
+  token saved in plain AsyncStorage and printed with console.log (use SecureStore, remove the log), the
+  production API URL using http:// in eas.json, and expo-updates installed without a runtimeVersion. It
+  does not flag the anon key or google-services.json as leaked secrets, and it stops to ask which fix to
+  start with.
+context:
+  scaffold_script: place-files.sh

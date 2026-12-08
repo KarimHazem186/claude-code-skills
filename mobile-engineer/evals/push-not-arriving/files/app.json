@@ -1,0 +1,24 @@
+{
+  "expo": {
+    "name": "Mawid",
+    "slug": "mawid",
+    "version": "1.0.0",
+    "scheme": "mawid",
+    "ios": {
+      "bundleIdentifier": "com.mawid.app"
+    },
+    "android": {
+      "package": "com.mawid.app"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-notifications"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "3c9d2a10-0000-4f00-8e00-mawid0000002"
+      }
+    }
+  }
+}

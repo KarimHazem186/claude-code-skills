@@ -1,0 +1,25 @@
+{
+  "expo": {
+    "name": "Wasal Driver",
+    "slug": "wasal-driver",
+    "version": "1.3.0",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "ios": {
+      "bundleIdentifier": "com.wasal.driver"
+    },
+    "android": {
+      "package": "com.wasal.driver"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "5a4b3c2d-0000-4000-b000-wasal0000005"
+      }
+    }
+  }
+}

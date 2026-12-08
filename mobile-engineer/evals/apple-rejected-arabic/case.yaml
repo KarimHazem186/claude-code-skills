@@ -1,0 +1,13 @@
+schema_version: "1.1"
+name: apple-rejected-arabic
+expected_outcome: |
+  Claude handles an App Store rejection of an Expo + Supabase grocery app, replying in Egyptian Arabic.
+  The rejection cites missing in-app account deletion (5.1.1(v)) and vague permission purpose strings
+  (5.1.1). Claude adds a "Delete account" entry in Settings with a confirmation step that calls a
+  server-side function (Supabase Edge Function or backend holding the service-role key, never the app)
+  which deletes or anonymizes the user's data and the auth user, then signs the user out. It replaces
+  the vague photo and location texts with specific reasons, explains that these are native config so a
+  new EAS build and resubmission is needed (not an OTA update), and tells the user what to write to the
+  reviewer in App Store Connect (where the delete option is).
+context:
+  scaffold_script: place-files.sh

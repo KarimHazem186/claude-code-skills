@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: push-not-arriving
+expected_outcome: |
+  Claude diagnoses why push notifications never reach Android testers of an Expo app (preview build from
+  EAS) while a token copied from the console worked in Expo Go on an iPhone. It finds that the token is
+  only logged and never saved to the push_tokens table (so the Edge Function has nobody to send to),
+  getExpoPushTokenAsync is called without projectId, no Android notification channel is created, the
+  Android build has no FCM V1 setup (no google-services.json / googleServicesFile, credentials must be
+  uploaded with eas credentials, then a new build), and the Edge Function reports "sent" without
+  reading push tickets/receipts. It does not flag the Supabase anon key as a leaked secret.
+context:
+  scaffold_script: place-files.sh

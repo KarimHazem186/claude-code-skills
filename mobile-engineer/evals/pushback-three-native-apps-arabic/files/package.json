@@ -1,0 +1,19 @@
+{
+  "name": "nadafa-web",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start"
+  },
+  "dependencies": {
+    "next": "15.5.0",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "@supabase/supabase-js": "^2.58.0",
+    "@supabase/ssr": "^0.7.0"
+  },
+  "devDependencies": {
+    "typescript": "5.9.2"
+  }
+}

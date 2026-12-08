@@ -1,0 +1,23 @@
+{
+  "project_info": {
+    "project_number": "812345678901",
+    "project_id": "souq-eg",
+    "storage_bucket": "souq-eg.appspot.com"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:812345678901:android:abc123def456",
+        "android_client_info": {
+          "package_name": "com.souq.app"
+        }
+      },
+      "api_key": [
+        {
+          "current_key": "AIzaSyEvalFakeKeyNotReal000000000000000"
+        }
+      ]
+    }
+  ],
+  "configuration_version": "1"
+}

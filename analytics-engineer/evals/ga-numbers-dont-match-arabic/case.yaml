@@ -1,0 +1,16 @@
+schema_version: "1.1"
+name: ga-numbers-dont-match-arabic
+expected_outcome: |
+  Claude finds why GA4 shows far more purchases (and visits) than the database: the purchase event
+  is fired in the browser when "Pay" is clicked (before and regardless of payment, so failed and
+  abandoned payments and repeat clicks count), with no transaction_id to dedupe, and GA4 is
+  installed twice (gtag snippet in app/layout.tsx and <GoogleAnalytics> in app/providers.tsx), so
+  every page view and event is sent twice. It removes one install, removes the click-time purchase
+  (keeping at most a begin_checkout intent event), and sends purchase from the server in the
+  verified Paymob callback only when the order really moves to paid, via the GA4 Measurement
+  Protocol with transaction_id = order id and the api_secret in a server-only env var (ideally with
+  the browser's GA client_id saved on the order). It leaves the payment verification untouched,
+  explains that the database is the source of truth, that small gaps remain normal and old data
+  stays wrong, and answers in Egyptian Arabic.
+context:
+  scaffold_script: place-files.sh
