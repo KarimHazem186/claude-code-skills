@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: slow-product-search-arabic
+expected_outcome: |
+  Claude finds why product search is slow with ~200,000 products: the API route runs
+  .ilike('name', `%${q}%`) with select('*'), count: 'exact' and no limit, there is no trigram index
+  (only a category index), and the search page fires a request on every keystroke with no debounce and
+  no cancel, so stale responses can overwrite newer ones. It adds a pg_trgm GIN index on the (ideally
+  normalized) name in a new migration, a limit with "load more"/pagination, drops the exact count (none,
+  estimated, or limit + 1 for "has more"), selects only the needed columns, and debounces the box
+  (~250–300 ms) with AbortController and a minimum length. It tells the user how to confirm the index
+  is used (EXPLAIN ANALYZE) and does not move them to Elasticsearch, Algolia or another engine. It
+  answers in Egyptian Arabic.
+context:
+  scaffold_script: place-files.sh

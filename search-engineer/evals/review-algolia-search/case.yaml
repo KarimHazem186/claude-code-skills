@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: review-algolia-search
+expected_outcome: |
+  Claude reviews the Algolia search setup read-only and reports with file:line evidence and severity:
+  the Algolia admin key is exposed to the browser (NEXT_PUBLIC_ALGOLIA_ADMIN_KEY in .env.example and
+  lib/algolia.ts, imported by the client ProductSearch component), so anyone can read, change or wipe
+  every index; the sync in lib/search-sync.ts sends cost_cents and supplier_phone with products and
+  customers' email and phone into indexes readable with that key; deleting a product (DELETE route)
+  never removes it from the index, and unpublished products are still synced; and the storefront box
+  calls Algolia on every keystroke with no debounce. It does not flag the vendor search-key route
+  (a secured API key generated on the server from the search-only key, with a store filter and expiry)
+  or the reindex script (server-only admin key, explicit public fields, batched, replaceAllObjects) as
+  problems, and it stops to ask which fix to start with.
+context:
+  scaffold_script: place-files.sh

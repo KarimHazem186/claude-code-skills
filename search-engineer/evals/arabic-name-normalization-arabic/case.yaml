@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: arabic-name-normalization-arabic
+expected_outcome: |
+  Claude finds that the admin customer search runs .ilike('full_name', `%${q}%`) on the raw column, so
+  different spellings of the same Arabic letters never match. It adds one normalize function (alef forms
+  أ إ آ → ا, ة → ه, ى → ي, removing tashkeel and tatweel, Arabic digits, trimming spaces), a normalized
+  generated column on customers with a pg_trgm GIN index in a new migration, and applies the same
+  normalization to the query (in SQL or a mirrored JS function), keeping the store_id filter and the
+  limit. It does not rely on unaccent for Arabic, doesn't move search to an external engine, and tells
+  the user in Egyptian Arabic which variants now match and what still won't (typos, Franco/English).
+context:
+  scaffold_script: place-files.sh

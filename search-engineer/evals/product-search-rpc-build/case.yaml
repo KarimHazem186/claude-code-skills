@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: product-search-rpc-build
+expected_outcome: |
+  Claude builds storefront product search as a Postgres function called with supabase.rpc. The search
+  text is passed as a function argument (no longer interpolated into the .or() filter string in
+  lib/search.ts, where commas, parentheses or text like "x,cost_cents.lt.5000" break or extend the
+  filter). The function filters by the store and is_published = true (the current code and the
+  "using (true)" RLS policy let draft products appear), normalizes Arabic the same way for stored text
+  and the query, uses a tsvector GIN index and/or pg_trgm GIN index added in a migration, ranks exact and
+  prefix title matches above description-only matches, supports category and price-range filters and
+  relevance/price/newest sorting with a stable tie-break, and caps the page size. The function is
+  SECURITY INVOKER (or filters explicitly). It doesn't add an external engine.
+context:
+  scaffold_script: place-files.sh

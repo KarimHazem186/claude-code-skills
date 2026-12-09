@@ -1,8 +1,8 @@
 # Claude Code skills
 
-Fourteen personal Claude Code skills that work as a set. Each folder is installed by copying it into `~/.claude/skills/`.
+Fifteen personal Claude Code skills that work as a set. Each folder is installed by copying it into `~/.claude/skills/`.
 
-A typical order for a new feature: `product-manager` (what and why) → `system-designer` (how) → build with `ux-designer`, `security-engineer` and `speed-engineer` (plus `payments-engineer` when money moves, `ai-features-engineer` for AI features, `mobile-engineer` for a mobile app, `notifications-engineer` when the app sends email, SMS or WhatsApp) → `qa-engineer` (tests) → `seo-engineer` for public pages → `analytics-engineer` (measure) → `devops-engineer` (ship). `code-quality` when the code gets hard to change.
+A typical order for a new feature: `product-manager` (what and why) → `system-designer` (how) → build with `ux-designer`, `security-engineer` and `speed-engineer` (plus `payments-engineer` when money moves, `ai-features-engineer` for AI features, `mobile-engineer` for a mobile app, `notifications-engineer` when the app sends email, SMS or WhatsApp, `search-engineer` for a search box) → `qa-engineer` (tests) → `seo-engineer` for public pages → `analytics-engineer` (measure) → `devops-engineer` (ship). `code-quality` when the code gets hard to change.
 
 | Skill | What it does |
 |---|---|
@@ -19,12 +19,13 @@ A typical order for a new feature: `product-manager` (what and why) → `system-
 | [`mobile-engineer`](mobile-engineer/README.md) | Builds and ships Expo / React Native apps: EAS builds and updates, signing, App Store and Google Play review rules, push notifications, offline use, secure token storage, nothing secret in the app. Sized by Mobile level. |
 | [`ai-features-engineer`](ai-features-engineer/README.md) | Adds AI features safely and cheaply: chatbots, summaries, RAG over your documents, agents with tools; server-side keys, per-user limits and spend caps, prompt injection defense, tenant isolation in retrieval, evals. Sized by AI level. |
 | [`notifications-engineer`](notifications-engineer/README.md) | Gets email, SMS and WhatsApp messages delivered and safe: SPF/DKIM/DMARC so mail stays out of spam, OTP limits against SMS bills exploding, sending through a queue with no duplicates, bounces, unsubscribe, Arabic RTL email. Sized by Messaging level. |
+| [`search-engineer`](search-engineer/README.md) | Makes the search box inside the app find the right results, fast and safely: Arabic normalization (احمد finds أحمد), trigram and full-text indexes in Postgres, ranking, filters, debounce, and Meilisearch/Typesense/Algolia only when they're worth it, with safe keys and sync. Sized by Search level. |
 | [`code-quality`](code-quality/README.md) | Keeps an AI-built codebase easy to change: structure, duplication, types, error handling, dead code and unused packages, conventions, safe small refactors. Not a diff bug-hunter (that's the built-in `/code-review`). |
 
-Install or update all fourteen (PowerShell, from this folder):
+Install or update all fifteen (PowerShell, from this folder):
 
 ```powershell
-foreach ($n in "product-manager","system-designer","ux-designer","security-engineer","speed-engineer","qa-engineer","seo-engineer","devops-engineer","payments-engineer","analytics-engineer","mobile-engineer","ai-features-engineer","notifications-engineer","code-quality") { Copy-Item -Recurse -Force ".\$n" "$HOME\.claude\skills\" }
+foreach ($n in "product-manager","system-designer","ux-designer","security-engineer","speed-engineer","qa-engineer","seo-engineer","devops-engineer","payments-engineer","analytics-engineer","mobile-engineer","ai-features-engineer","notifications-engineer","search-engineer","code-quality") { Copy-Item -Recurse -Force ".\$n" "$HOME\.claude\skills\" }
 ```
 
 Test results live in the `*-workspace/` folders, which are not committed.
