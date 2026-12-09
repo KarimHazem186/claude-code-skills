@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: order-confirmation-build
+expected_outcome: |
+  Claude sees that the confirmation email is sent inside the checkout request before payment: when
+  Resend errors the route throws after the order row was created, the client retries checkout up to 3
+  times (creating more orders and more emails), and customers get "confirmed" emails for orders that were
+  never paid. It removes the send from the checkout route, triggers the confirmation from the verified
+  Paymob webhook when the order becomes paid, sends it through a background job or outbox with retries,
+  makes it idempotent per order (unique record and/or provider idempotency key) so duplicate webhooks or
+  retries send one email, builds an Arabic RTL template (dir="rtl", lang="ar") with a plain-text part and
+  the customer's name escaped (or rendered with React Email), and keeps the existing HMAC verification
+  untouched.
+context:
+  scaffold_script: place-files.sh

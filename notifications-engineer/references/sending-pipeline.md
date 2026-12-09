@@ -1,0 +1,122 @@
+# Sending pipeline: module, jobs, idempotency, providers, environments, cost
+
+Read this before building or reviewing any code that sends a message (email, SMS, WhatsApp, web push), when choosing a provider, and in Fix mode for "users got the same email 5 times", "the order fails when the email fails" or "staging emailed real customers". Provider SDK option names change: **check current docs** before relying on a parameter name. Checked December 2026.
+
+---
+
+## 1. One messaging module
+
+```
+lib/messaging/
+  email.ts        provider client (server-only), FROM addresses from env, sendEmail()
+  sms.ts          SMS/WhatsApp client, sendSms(), country allow-list
+  templates/      React Email components (or MJML) per message, ar + en
+  suppress.ts     isSuppressed(address), suppress(address, reason)
+  send.ts         sendMessage({ type, to, data, idempotencyKey }) → checks suppression + preferences, renders, sends, records
+```
+
+- Add `import 'server-only'` (Next.js) at the top of provider files so a client import fails the build.
+- Routes and jobs call `sendMessage(...)`; nothing else imports the provider SDK.
+- From addresses come from env: `EMAIL_FROM_TRANSACTIONAL="Shop <orders@mail.example.com>"`, `EMAIL_FROM_MARKETING="Shop <news@news.example.com>"`, `EMAIL_REPLY_TO=support@example.com` (reply-to can be a real support inbox).
+
+## 2. Commit first, then send from a job
+
+```ts
+// app/api/orders/route.ts (shape)
+const order = await db.transaction(async (tx) => {
+  const o = await tx.order.create({ data });
+  await tx.outbox.create({ data: { type: 'order.created', entityId: o.id } }); // same transaction
+  return o;
+});
+return Response.json({ orderId: order.id }); // the user never waits for the email provider
+```
+
+A worker (cron every minute, or the queue's trigger) picks unsent outbox rows, sends, and marks them `sent_at`. With a queue tool instead of an outbox:
+
+| Tool | Fits | Note |
+|---|---|---|
+| Inngest / Trigger.dev | Next.js on Vercel, no server to run | Retries and step functions built in; check current free tier |
+| QStash (Upstash) | Serverless HTTP callbacks | Retries; verify its signature on the receiving route |
+| BullMQ | Node server with Redis | You run a worker process |
+| pg-boss / Graphile Worker | Postgres already there, Node server | Queue in your DB |
+| Supabase Queues (pgmq) + cron / Edge Function | Supabase projects | Check current Supabase docs for setup |
+| `after()` / `waitUntil` | Next.js, low volume | Runs after the response but **no retries**: acceptable only with a try/catch and a "failed messages" table you can resend from |
+
+**Retries:** exponential backoff, 3–5 attempts; give up into a `failed` state you can see and resend. Don't retry 4xx validation errors (bad address); do retry timeouts and 5xx/429.
+
+**Receipts:** trigger the job from the **verified payment event** (webhook or server-side verification, owned by `payments-engineer`), never from the browser's success page.
+
+## 3. Idempotency: send once
+
+Two layers, because the provider's key alone doesn't cover your own double triggers:
+
+```sql
+create table messages_sent (
+  id bigserial primary key,
+  message_type text not null,          -- 'order_confirmation'
+  entity_id text not null,             -- order id
+  channel text not null,               -- 'email' | 'sms' | 'whatsapp' | 'push'
+  provider_message_id text,
+  status text not null default 'queued', -- queued | sent | failed | suppressed
+  created_at timestamptz not null default now(),
+  unique (message_type, entity_id, channel)
+);
+```
+
+- Insert the row first (`on conflict do nothing`); if nothing was inserted, it was already sent or is being sent: stop.
+- Also pass an idempotency key to the provider where supported (Resend accepts one per send; others differ: check current docs), e.g. `order-confirmation/<orderId>`.
+- Webhooks from payment providers and queues are delivered more than once by design; the unique row is what saves you.
+
+## 4. Providers (pick for the job, check current pricing and coverage)
+
+| Need | Common choices | Notes |
+|---|---|---|
+| Transactional email, simple DX | Resend, Postmark | React Email works natively with Resend; Postmark separates transactional and broadcast "message streams" |
+| Cheapest at volume, AWS already | Amazon SES | Starts in a sandbox (verified recipients only) until you request production access; more setup |
+| Email + marketing in one | SendGrid, Brevo, Mailgun | Keep transactional and marketing on separate subdomains/streams |
+| Supabase Auth emails | Supabase custom SMTP pointing at one of the above | The built-in sender is for development only, with low limits: check current Supabase docs |
+| SMS globally | Twilio, Vonage, Infobip, Sinch | Check Egypt coverage, sender ID rules and fraud controls |
+| SMS in Egypt via a local aggregator | e.g. Cequens, others | Ask about NTRA sender ID registration, operator coverage and pricing |
+| WhatsApp | WhatsApp Business Platform (Cloud API) directly or through a BSP (Twilio, Infobip, 360dialog…) | Templates, opt-in and per-message pricing: see `otp-sms-whatsapp.md` |
+| Web push | `web-push` with VAPID keys | Native app push is `mobile-engineer`'s |
+
+Never claim a provider's free tier, price or regional availability as fact without checking its current page.
+
+## 5. Environments: never email real users by accident
+
+| Environment | Email | SMS / WhatsApp |
+|---|---|---|
+| Local dev | Mailpit (Docker, catches all SMTP mail with a web UI) or provider test mode | Log a masked "would send" line, or provider test credentials / magic numbers |
+| Preview / staging | Provider sandbox or a separate test domain + **allow-list of team addresses** enforced in `sendMessage` | Test numbers only, allow-list enforced |
+| Production | Live keys, real domain | Live keys, fraud protection on |
+
+```ts
+// decide "live" from the platform's own production flag, so forgetting an env var can't silently stop real sends
+const live = process.env.VERCEL_ENV ? process.env.VERCEL_ENV === 'production' : process.env.NODE_ENV === 'production';
+if (!live && !ALLOWED_TEST_RECIPIENTS.includes(to)) {
+  console.info('message_blocked_non_live', { type }); return { skipped: true };
+}
+```
+
+Never gate live sending on a hand-set flag that defaults to "off" in production: a missed env var means receipts and codes quietly stop. Tie it to the platform's production signal, or fail loudly at startup in production if the flag is missing.
+
+Production data copied to staging must have emails/phones scrubbed or the allow-list must be on.
+
+## 6. Cost estimate (formula, not prices)
+
+```
+monthly cost per channel ≈ messages per day × 30 × price per message (for that country and category)
+email: messages/month vs the provider plan's included volume, then the overage price
+SMS: per segment; Arabic text uses UCS-2, so one segment holds fewer characters (about 70 vs 160 for plain GSM text): long Arabic SMS = several segments
+WhatsApp: per delivered template message, by category (marketing / utility / authentication) and recipient country
+```
+
+Fill in the user's numbers, then: **"check current pricing on the provider's page"**. Example sentence: "1,000 OTPs a day by SMS to Egypt = 30,000 SMS a month × the per-SMS price for Egypt on your provider's pricing page; by email the same codes are usually inside a basic plan."
+
+Suggest a spend/usage alert in every provider dashboard (user's step).
+
+## 7. Observability
+
+- Log per message: type, channel, entity id, provider message id, status, latency. Never the body, the code or the full address (mask it).
+- A small "failed messages" admin view (or a query) and a resend button for Lifecycle level and up.
+- Delivery, open and click stats stay in the provider dashboard; don't copy addresses into product analytics.

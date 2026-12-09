@@ -1,0 +1,26 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Shop {
+  id              String   @id @default(cuid())
+  ownerName       String
+  phone           String   @unique
+  marketingOptIn  Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  orders          Order[]
+}
+
+model Order {
+  id            String   @id @default(cuid())
+  shopId        String
+  shop          Shop     @relation(fields: [shopId], references: [id])
+  status        String   @default("placed") // placed | out_for_delivery | delivered
+  totalPiasters Int
+  createdAt     DateTime @default(now())
+}

@@ -1,0 +1,13 @@
+schema_version: "1.1"
+name: spam-folder-arabic
+expected_outcome: |
+  Claude finds why the shop's emails land in spam: they are sent "from" a gmail.com address through
+  Resend (which can't be authenticated for gmail.com, so SPF/DKIM/DMARC fail), the receipt is HTML-only
+  with no plain-text part, and a loud marketing block (50% off, URL-shortener links, a single big image,
+  emoji subject) is mixed into the transactional receipt. It moves sending to a subdomain the user owns
+  (e.g. mail.baytelward.com) via EMAIL_FROM, lists the SPF, DKIM and DMARC (starting at p=none) records
+  to add, says clearly that DNS can't be checked from the code so adding the records and confirming
+  "verified" in the Resend dashboard is the user's step, adds a text part, moves the offer out of the
+  receipt into a separate marketing email with consent and unsubscribe, and answers in Egyptian Arabic.
+context:
+  scaffold_script: place-files.sh

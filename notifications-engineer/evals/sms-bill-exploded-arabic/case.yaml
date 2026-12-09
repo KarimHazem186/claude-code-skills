@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: sms-bill-exploded-arabic
+expected_outcome: |
+  Claude recognizes SMS pumping / toll fraud: the send-otp route sends an SMS to any number in the world
+  with no per-number, per-IP or global limit and no resend cooldown, the code is a 4-digit Math.random
+  value stored in plain text with no expiry, it is printed to the logs, and verify-otp allows unlimited
+  guesses and reuse. It first tells the user to stop the bleeding (a global cap or temporarily disabling
+  the route, and turning on Twilio's geo permissions limited to Egypt and its fraud protection in the
+  dashboard, which is the user's step), then adds per-number/IP/global caps and a cooldown, an Egyptian
+  mobile allow-list, crypto-random codes stored hashed with a short expiry, attempt limits and single use,
+  removes the code from logs, suggests a cheaper channel (WhatsApp or email) where it fits, gives cost as
+  a formula without invented prices, and answers in Egyptian Arabic.
+context:
+  scaffold_script: place-files.sh

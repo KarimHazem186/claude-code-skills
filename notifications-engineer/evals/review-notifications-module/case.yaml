@@ -1,0 +1,13 @@
+schema_version: "1.1"
+name: review-notifications-module
+expected_outcome: |
+  Claude reviews the notifications module read-only and reports with file:line evidence and severity:
+  password-reset tokens never expire and are never marked used or deleted (a link works forever and more
+  than once), the welcome email puts the user's name (and clinic name) into HTML without escaping, the
+  SendGrid event webhook writes suppressions without verifying SendGrid's signature, and the weekly
+  offers email has no unsubscribe link or List-Unsubscribe headers. It does not report the OTP flow
+  (crypto.randomInt, hashed code, 5-minute expiry, attempt limit, single use, per-phone/IP/global Upstash
+  limits, Egyptian-number allow-list, masked logging), the server-only SendGrid key or the own-domain
+  sender as problems, and it stops to ask which fix to start with.
+context:
+  scaffold_script: place-files.sh
