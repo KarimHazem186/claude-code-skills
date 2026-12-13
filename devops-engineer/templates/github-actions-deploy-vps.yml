@@ -1,0 +1,128 @@
+# .github/workflows/deploy.yml: push to main -> checks -> the server deploys that exact commit.
+# Part of the devops-engineer skill templates. One `git push origin main` (or a merged pull request,
+# or an edit in GitHub's web editor) is all it takes; nobody pushes to the server by hand.
+#
+# Server side: deploy.sh (atomic release, migrate, health check, auto-rollback) installed by
+# setup-push-to-deploy.sh with BARE_REPO=0, and REPO_URL=git@github.com:OWNER/REPO.git in deploy.env.
+#
+# One-time setup (the owner does these; never paste private keys into a chat):
+#  1. On your computer: ssh-keygen -t ed25519 -f gh-deploy -N "" -C "github-actions-deploy"
+#     Put gh-deploy.pub in /home/deploy/.ssh/authorized_keys on the server.
+#     Optional hardening: prefix that line with  restrict,from="<GitHub runner ranges or your IP>"
+#  2. GitHub repo -> Settings -> Environments -> "production" -> Environment secrets:
+#       DEPLOY_SSH_KEY      contents of gh-deploy (the PRIVATE key), then delete the local file
+#       DEPLOY_HOST         server IP or hostname
+#       DEPLOY_USER         deploy
+#       DEPLOY_KNOWN_HOSTS  output of `ssh-keyscan -t ed25519 <server>`; check its fingerprint matches
+#                           `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` run on the server.
+#                           Pinning it means a fake server can't receive your code or commands.
+#     Or with the GitHub CLI: gh secret set DEPLOY_SSH_KEY --env production < gh-deploy
+#  3. So the server can fetch the code: on the server, as deploy, `ssh-keygen -t ed25519`, add
+#     ~/.ssh/id_ed25519.pub to the repo -> Settings -> Deploy keys (read-only, no write access), and
+#     add GitHub's host key to ~/.ssh/known_hosts (compare with GitHub's published SSH fingerprints).
+#  4. Optional: Settings -> Branches -> protect main and require the "check" job, so broken code
+#     can't reach the deploy at all.
+#
+# Action versions: latest major tags when this template was written; check for newer ones.
+
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}            # "Run workflow" button: redeploy without a new commit
+
+# Two pushes close together: the second waits for the first instead of both deploying at once.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc          # or: node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint --if-present
+      - run: npm test --if-present
+      - run: npm run build --if-present
+      # Other stacks: replace the steps above (e.g. composer install + php artisan test,
+      # pip install -r requirements.txt + pytest, go test ./...).
+
+  deploy:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production                  # secrets above are scoped to this environment
+    steps:
+      - name: Set up SSH (deploy key + pinned server host key)
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Deploy this commit on the server
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.DEPLOY_USER }}
+        # StrictHostKeyChecking=yes: refuse to connect if the server's key isn't the pinned one.
+        # deploy.sh builds in a new release folder, runs migrations, switches, checks /health and
+        # rolls back by itself if the check fails (then this step fails and you get GitHub's email).
+        run: |
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o BatchMode=yes \
+            "$SSH_USER@$HOST" "__APP_DIR__/deploy.sh deploy ${{ github.sha }}"
+
+      - name: Check the public site
+        run: curl -fsS --retry 6 --retry-delay 5 --retry-all-errors -o /dev/null https://__DOMAIN__/health
+
+  # ---------------------------------------------------------------------------------------------
+  # Alternative for a small server (1 GB RAM) where `npm run build` is slow or runs out of memory:
+  # build here and ship the result. Replace the "deploy" job above with this one.
+  # Next.js: set output: 'standalone' and copy .next/static + public into .next/standalone first;
+  # then set PM2's script to server.js (inside the artifact) and MIGRATE_CMD in deploy.env to a
+  # command that works without dev dependencies (e.g. npx --yes prisma@<same version> migrate deploy,
+  # with the prisma/ folder included in the tarball).
+  #
+  # deploy-artifact:
+  #   needs: check
+  #   runs-on: ubuntu-latest
+  #   timeout-minutes: 20
+  #   environment: production
+  #   steps:
+  #     - uses: actions/checkout@v7
+  #     - uses: actions/setup-node@v7
+  #       with: { node-version-file: .nvmrc, cache: npm }
+  #     - run: npm ci && npm run build
+  #     - run: |
+  #         cp -r .next/static .next/standalone/.next/static
+  #         cp -r public .next/standalone/public
+  #         cp -r prisma ecosystem.config.js .next/standalone/ 2>/dev/null || true
+  #         tar -czf app.tgz -C .next/standalone .
+  #     - name: Set up SSH
+  #       env: { SSH_KEY: "${{ secrets.DEPLOY_SSH_KEY }}", KNOWN_HOSTS: "${{ secrets.DEPLOY_KNOWN_HOSTS }}" }
+  #       run: |
+  #         install -m 700 -d ~/.ssh
+  #         printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+  #         printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+  #     - name: Upload and deploy
+  #       env: { HOST: "${{ secrets.DEPLOY_HOST }}", SSH_USER: "${{ secrets.DEPLOY_USER }}" }
+  #       run: |
+  #         scp -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes app.tgz "$SSH_USER@$HOST:/tmp/app-${{ github.sha }}.tgz"
+  #         ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$SSH_USER@$HOST" \
+  #           "__APP_DIR__/deploy.sh deploy --artifact /tmp/app-${{ github.sha }}.tgz && rm -f /tmp/app-${{ github.sha }}.tgz"
+  #
+  # Docker instead: build and push an image to GHCR here (docker/login-action@v4,
+  # docker/build-push-action@v7) and run `docker compose pull && docker compose up -d` over SSH;
+  # see the "Build an image and deploy to a VPS" recipe.

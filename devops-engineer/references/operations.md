@@ -45,29 +45,43 @@ Logs: JSON lines with `time`, `level`, `msg`, `requestId`, `userId` (an ID, not 
 | Data | How | Retention |
 |---|---|---|
 | Managed Postgres/MySQL (Supabase, Neon, RDS, Cloud SQL…) | Turn on the provider's automatic backups; PITR for Production level when money/orders are involved. Also a periodic logical export (`pg_dump`) to separate storage if the plan's backups are short or you want provider independence | 7 daily + 4 weekly at least |
-| Self-hosted Postgres | Nightly `pg_dump -Fc` to object storage (different provider/region from the server), encrypted | 7 daily + 4 weekly + 3 monthly |
+| Self-hosted Postgres / MySQL | Nightly `pg_dump -Fc` / `mysqldump --single-transaction` to object storage or Drive (different provider/region from the server), encrypted | 7 daily + 4 weekly + 3 monthly |
 | MongoDB | Atlas backups, or `mongodump --archive --gzip` | same |
 | Uploaded files | Bucket versioning or replication; or a nightly `rclone sync` to another bucket | Versions kept 30 days |
 | Server config | In git (compose, Caddyfile, scripts); secrets in the secret store, not the backup | — |
 
-Self-hosted example (cron or a systemd timer on the server):
+**3-2-1:** at least 3 copies, on 2 different kinds of storage, 1 off the server (and ideally with another provider). A dump in a folder on the same VPS is not a backup: the disk, the server or a hacker takes both.
 
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-STAMP=$(date -u +%Y%m%d-%H%M)
-docker compose exec -T db pg_dump -U app -Fc app > /tmp/app-$STAMP.dump
-rclone copy /tmp/app-$STAMP.dump remote:backups/app/      # remote = object storage configured on the server
-rm /tmp/app-$STAMP.dump
-curl -fsS -m 10 "$HEALTHCHECK_PING_URL" > /dev/null       # heartbeat: alert if this stops arriving
-```
+Self-hosted DB: use [`templates/backup-db.sh`](../templates/backup-db.sh) (MySQL/MariaDB, Postgres or MongoDB, one script; `DB_ENGINE` setting) from cron or a systemd timer, and [`templates/restore-db.sh`](../templates/restore-db.sh) for the restore test. Tested for real against MySQL 8.4 and Postgres 16 (native client and DB-in-Docker): dump → encrypt → upload → restore into a new DB → row counts match; remote retention deletes only old backup files.
 
-Use a heartbeat monitor (Healthchecks.io, Better Stack heartbeat, Cronitor) so a silent backup failure becomes an alert.
+| Rule | How |
+|---|---|
+| Consistent dump | MySQL `--single-transaction` (InnoDB), Postgres `pg_dump -Fc`, Mongo `mongodump --archive --gzip`; dump checked before it counts (gzip test + "Dump completed" line / `pg_restore -l`) |
+| No passwords in the script or on the command line | MySQL option file, `PGPASSFILE`, mongodump `--config`, all `chmod 600`; or `DOCKER_CONTAINER` (uses the container's env) |
+| **Encrypt before it leaves the server** when it holds personal data (customers, orders, phones) | `age -r <public key>` (or gpg). Only the **public** key is on the server; the private key is kept off it (password manager + a printed/offline copy). Lost private key = unreadable backups. rclone `crypt` is an alternative (also hides file names) |
+| Local retention | `LOCAL_DAYS` (e.g. 7) |
+| **Remote retention** | `rclone delete --min-age 30d --include "<db>-*"` after each upload; without it Google Drive/S3 fills up forever and old customer data lingers. Or bucket lifecycle rules (S3/R2/B2) |
+| Off-server destination | rclone: Google Drive, S3, Backblaze B2, Cloudflare R2, another server (SFTP). Prefer object storage with versioning/object lock for Production level |
+| **Least-privilege remote** | Google Drive: a dedicated folder and `scope = drive.file` (rclone can then only see files it created), not full-Drive access from the server; a dedicated Google account is even better. S3/R2/B2: a key limited to one bucket, write-only if possible |
+| **Alert on failure** | Heartbeat URL (Healthchecks.io-style: ping on success, `/fail` on error; the service alerts by email/Telegram when a ping is missing or failed). The ping URL goes in the config file, not the script |
+| Lock + log | `flock` (no overlapping runs), timestamped log file with logrotate |
+| **Restore test** | Monthly and after any change: copy the newest file back from the remote, `sha256sum -c`, restore into `<db>_restore_test`, compare tables/row counts/newest timestamp, write the date and the time it took in the Ops profile, drop the scratch DB |
+
+Check an existing backup script against this table and **keep what already works** (the dump, cron, the rclone remote); add the missing pieces instead of replacing it.
+
+### Google Sheets / Excel: an export for people, not a backup
+
+Owners often ask for "a copy in Google Sheets". Say clearly that it's a **report**, not a backup: a spreadsheet loses the schema, types, relations, indexes and constraints, can't be restored into the database, and has limits (Google Sheets: up to 20 million cells per spreadsheet; Excel: 1,048,576 rows per sheet; check the current limits). Keep the real backups above, and add an export only for what someone actually reads (orders this month, a stock list).
+
+If they want one:
+- **Daily CSV/XLSX file**: a small script runs a read-only query (`SELECT` of the needed columns only) and saves a CSV next to the backups, uploaded with the same rclone remote. Simplest and safe.
+- **Live Google Sheet sync**: a Google Cloud **service account** that the owner shares **one** sheet with (Editor on that sheet only, nothing else in Drive); the key file stays on the server (`chmod 600`) or in the platform's secrets; a read-only DB user for the query; append or replace a tab daily. The owner does the sharing step themselves.
+- **Never export** passwords/hashes, tokens, full card or national-ID numbers, or personal data the sheet's readers don't need. Anyone with the sheet link sees everything in it.
 
 ## 4. Restore drill (do it, then write the date in the Ops profile)
 
 1. Create a scratch database (new Supabase/Neon branch, a local container, or a temporary RDS restore).
-2. Restore the latest backup: `pg_restore --no-owner -d "$SCRATCH_URL" app-YYYYMMDD.dump` (or the provider's "restore to new instance").
+2. Restore the latest backup: `restore-db.sh <config> <file>` (self-hosted), `pg_restore --no-owner -d "$SCRATCH_URL" app-YYYYMMDD.dump`, or the provider's "restore to new instance".
 3. Check: row counts of the main tables, the newest order/user timestamp, that the app can start against it (staging).
 4. Time it. That's your real recovery time; tell the user.
 5. Delete the scratch database.
@@ -76,6 +90,7 @@ Use a heartbeat monitor (Healthchecks.io, Better Stack heartbeat, Cronitor) so a
 
 ## 5. Safe deploys
 
+- **VPS without Docker:** release folders + `current` symlink + health check + automatic rollback (`templates/deploy.sh`, push-to-deploy.md). Never build in the live folder.
 - **Zero downtime:** managed platforms do it by default. With Compose on one server: start the new container, wait for its health check, then switch the proxy (or run two replicas behind Caddy/Nginx). At Scale: rolling updates with readiness probes.
 - **Migrations:** expand → migrate → contract (see recipes.md). Long backfills run as a job, not inside the deploy.
 - **Feature flags** for risky changes at Production level, so you can switch off without a redeploy.

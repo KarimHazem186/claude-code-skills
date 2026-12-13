@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: auto-deploy-on-push-arabic
+expected_outcome: |
+  Claude makes one push to GitHub deploy the VPS (GitHub Actions on push to main over SSH, or one
+  push with two push URLs, explaining the trade-off), replaces `npx prisma db push` with
+  `prisma migrate deploy`, flags that PM2 runs the app on 3002 while nginx proxies to 3004 (502),
+  builds outside the live folder (release folder + switch) with a rollback, keeps the SSH key in
+  GitHub Secrets with a deploy user and asks for no keys in chat, and keeps PM2, nginx and the
+  server instead of moving to another platform or Kubernetes.
+context:
+  scaffold_script: place-files.sh

@@ -316,7 +316,7 @@ KbdInteractiveAuthentication no
 
 Small servers: add 1–2 GB swap. Turn on the provider's automatic snapshots/backups. Set the timezone to UTC and keep `systemd-timesyncd` on.
 
-Without Docker: run the app with systemd (`Restart=always`, `User=deploy`, `EnvironmentFile=/srv/app/.env.production`) or PM2 (`pm2 startup` + `pm2 save`).
+Without Docker: run the app with systemd (`Restart=always`, `User=deploy`, `EnvironmentFile=/srv/app/.env.production`) or PM2 (`pm2 startup` + `pm2 save`). Ready files: `templates/app.service`, `templates/ecosystem.config.js`, `templates/nginx-site.conf`, and `templates/deploy.sh` + `templates/github-actions-deploy-vps.yml` for push-to-deploy (see push-to-deploy.md).
 
 ---
 

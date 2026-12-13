@@ -1,6 +1,6 @@
 ---
 name: devops-engineer
-description: Gets AI-built apps online and keeps them running, sized to the real project and budget. ALWAYS use it, even for a quick question, when the site is down, shows 502/503/504 or broke after a deploy, and when the user wants to deploy, host or "put the app online". Covers hosting (Vercel/Railway/Render, a VPS, AWS/GCP/Azure), Docker, CI/CD (GitHub Actions, GitLab CI), migrations on deploy, domains, DNS and SSL, Nginx/Caddy, server hardening, production secrets, monitoring, logs, alerts, backups and restore, rollbacks and cost. Also use to pick a server or cloud, write a Dockerfile or pipeline, connect a domain, set up a VPS, add monitoring or backups, or check if the app is ready for production. Not needed for app features that don't change how it is deployed or run, product analytics or app store releases. Triggers include "deploy", "hosting", "server", "VPS", "Docker", "CI/CD", "502", "domain", "SSL", "Nginx", "backup", "downtime", "رفع الموقع", "استضافة", "سيرفر", "دومين", "الموقع واقع".
+description: Gets AI-built apps online and keeps them running, sized to the real project and budget. ALWAYS use it, even for a quick question, when the site is down, shows 502/503/504 or broke after a deploy, and when the user wants to deploy, host, "put the app online" or have git push update the server by itself. Covers hosting (Vercel/Railway/Render, a VPS, AWS/GCP/Azure), push-to-deploy (GitHub Actions, git hooks), Docker, PM2/systemd, migrations on deploy, domains, DNS, SSL, Nginx/Caddy, server hardening, production secrets, monitoring, alerts, database backups (Google Drive, S3) with restore tests, rollbacks and cost. Also use to pick a server, connect a domain or check production readiness. Not needed for app features that don't change how it is deployed or run, product analytics or app store releases. Triggers include "deploy", "auto deploy", "VPS", "Docker", "PM2", "CI/CD", "502", "domain", "SSL", "Nginx", "backup", "رفع الموقع", "استضافة", "سيرفر", "دومين", "الموقع واقع", "باك أب", "السيرفر يتحدث لوحده".
 ---
 
 # DevOps Engineer: get it online, keep it online, never lose the data
@@ -34,7 +34,8 @@ For a small change (one env var, one CI step) keep it light: no questionnaire, n
 A few tool calls, in parallel. **Detect before you ask.**
 
 - **App:** `package.json` (framework + version, build/start scripts, Node version in `engines`/`.nvmrc`), other runtimes (`requirements.txt`, `go.mod`, `composer.json`), monorepo layout, separate frontend/backend (Express, NestJS…).
-- **Already chosen hosting:** `vercel.json`, `netlify.toml`, `fly.toml`, `render.yaml`, `railway.json`, `Procfile`, `app.yaml`, `Dockerfile`, `docker-compose.yml`, `.dockerignore`, `k8s/`, `helm/`, `*.tf`, `Pulumi.*`, `serverless.yml`, `ecosystem.config.js` (PM2), `nginx.conf`, `Caddyfile`.
+- **Already chosen hosting:** `vercel.json`, `netlify.toml`, `fly.toml`, `render.yaml`, `railway.json`, `Procfile`, `app.yaml`, `Dockerfile`, `docker-compose.yml`, `.dockerignore`, `k8s/`, `helm/`, `*.tf`, `Pulumi.*`, `serverless.yml`, `Caddyfile`.
+- **What's already on the server side** (in the repo or pasted by the user): deploy/setup scripts and git hooks (`deploy.sh`, `setup*.sh`, `hooks/post-receive`, bare repos), `ecosystem.config.js` (PM2), nginx sites (`sites-available/*`, `*.conf`), systemd units (`*.service`), backup scripts and crontab lines, how many git remotes they push to. Note what works; you'll keep it.
 - **CI/CD:** `.github/workflows/`, `.gitlab-ci.yml`, `bitbucket-pipelines.yml`, `Jenkinsfile`, `.circleci/`.
 - **Data:** database and where it lives (Supabase, Neon, RDS, a container, SQLite file), migrations folder and how they run, file storage (S3, Supabase Storage, local disk), Redis/queues, cron jobs.
 - **Config and secrets:** `.env.example`, which env vars the code reads, `.gitignore` covers `.env*`. **Never print secret values.**
@@ -45,7 +46,7 @@ A few tool calls, in parallel. **Detect before you ask.**
 
 ## Step 2 — Ask what the code can't tell you
 
-Ask **once per project**, in **one round**, only what Step 1 didn't answer. Plan, Set up and Review: ask first. Incident: **never wait**, act first, ask after.
+Ask **once per project**, in **one round** (a second short round only if the setup truly needs it), only what Step 1 didn't answer. Plan, Set up and Review: ask first. Incident: **never wait**, act first, ask after.
 
 Use an `AskUserQuestion`-style tool if available: **max 4 questions, 2–4 options each**; an "Other" choice with free text is added automatically. Without such a tool, ask as a short numbered list. Ask in the user's language (Arabic → Egyptian Arabic, technical words in English). **Skip what's detected** and say it in one line ("You already deploy to Vercel from GitHub, so I'll build on that").
 
@@ -60,8 +61,15 @@ Pick the most useful 4 from this pool:
 6. **Code host** (if not detected) — Options: GitHub · GitLab · Bitbucket · No git yet
 7. **Containers** (if not detected and it matters) — "Use Docker?" Options: Yes, package the app in Docker · No, keep it simple · Decide for me
 8. **Data location** (only with regulated data or a stated country requirement) — "Must data stay in a specific country or region?" Options: No · EU · Middle East · A specific country
+9. **How deploys happen** — "How should a new version go live?" Options: I push to GitHub and it deploys by itself (recommended) · I push straight to the server · The platform deploys from GitHub (Vercel, Railway…) · Help me choose
+10. **Stack and process manager** (only what isn't detected) — "How does the app run on the server?" Options: PM2 · systemd service · Docker Compose · Decide for me
+11. **Database** — "Where does the database live?" Options: Managed (Supabase, Neon, RDS, Atlas) · On the same server · Not decided yet
+12. **Domain** — "Do you have a domain, and where is its DNS?" Options: Yes, DNS at the registrar · Yes, on Cloudflare · Not yet
+13. **Secrets** — "Where are the production secrets kept today?" Options: An .env file on the server · Platform/GitHub secrets · In the code or repo (needs fixing) · Not sure
+14. **Backups** — "Where should database backups go, and how often?" Options: Google Drive, daily · S3/R2/Backblaze, daily · The provider's backups are enough · Help me choose
+15. **Who deploys** — "Who pushes code?" Options: Only me, from one computer · Me from several places or GitHub's web editor · A team / pull requests
 
-If the user doesn't know: assume **a managed platform on its free or lowest tier, managed database, production + preview deploys, GitHub Actions, uptime check + error tracking, daily backups**, say so in one line, and continue.
+If the user doesn't know: assume **a managed platform on its free or lowest tier, managed database, production + preview deploys, push to `main` deploys (GitHub Actions or the platform), uptime check + error tracking, daily backups**, say so in one line, and continue.
 
 Offer to save the answers:
 
@@ -72,8 +80,9 @@ Offer to save the answers:
 - Budget: up to $20/month
 - Runs it: owner, basic Linux
 - Environments: production + preview per PR
-- CI/CD: GitHub Actions; deploy on merge to main
-- Backups: daily DB backups, 7 days kept; restore tested YYYY-MM-DD
+- CI/CD: GitHub Actions checks on PRs
+- Deploy: push to main → GitHub Actions → SSH → deploy.sh (release folders, health check, rollback) | platform Git integration
+- Backups: daily DB backups, encrypted, to Google Drive/S3; 7 local + 30 remote days kept; restore tested YYYY-MM-DD
 - Monitoring: uptime check + Sentry; alerts to email/Telegram
 - Always use the `devops-engineer` skill when changing hosting, Docker, CI/CD, domains, servers, secrets in production, monitoring or backups.
 ```
@@ -128,10 +137,11 @@ Short rules here; recipes, comparisons and commands are in the references. **Rea
 
 **Why:** manual deploys skip steps and can't be repeated at 2 a.m.
 
-**Do:** (GitHub Actions / GitLab CI templates in [references/recipes.md](references/recipes.md))
+**Do:** (GitHub Actions / GitLab CI templates in [references/recipes.md](references/recipes.md); push-to-deploy for every target in [references/push-to-deploy.md](references/push-to-deploy.md))
 - On every pull request: install, lint, type-check, test, build. Required to pass before merge.
-- Deploy automatically from `main` (or by tag) to production; previews per PR when the platform supports it.
-- **Database migrations run as a pipeline step** before (or with) the new app version, using **expand → migrate → contract**: add columns/tables first, deploy code that works with both shapes, remove old columns in a later deploy. Never a destructive migration in the same deploy as the code that stops using the column.
+- **Push to deploy: one `git push` to `main` deploys**, never two manual pushes (GitHub then the server). On a platform, its Git integration; on a VPS, GitHub Actions on push to `main` → SSH as a `deploy` user (key in GitHub Secrets, server host key pinned, never `StrictHostKeyChecking no`) → a server deploy script; a bare repo + hook only as a stop-gap (then one push with two push URLs). Concurrency so two pushes never deploy at once.
+- **Never build in the live folder:** build in a new release folder (or in CI / an image), then switch atomically (`current` symlink, new container); `npm ci`, not `npm install`; a failed build leaves the live site untouched; health check after the switch with automatic rollback; previous releases kept for a one-command rollback. Previews per PR when the platform supports it.
+- **Database migrations run as a pipeline step**, once per deploy, with the production command (`prisma migrate deploy`, `drizzle-kit migrate`, `artisan migrate --force`, `manage.py migrate`, `alembic upgrade head`; never `db push`, `migrate dev` or `reset` in production) before (or with) the new app version, using **expand → migrate → contract**: add columns/tables first, deploy code that works with both shapes, remove old columns in a later deploy. Never a destructive migration in the same deploy as the code that stops using the column.
 - Secrets in the CI's secret store, scoped per environment; use OIDC to the cloud instead of long-lived cloud keys where supported. Pin third-party actions to a version (a full commit SHA for sensitive pipelines); minimal `permissions:` in GitHub Actions.
 - Cache dependencies; keep the pipeline under ~10 minutes.
 - A one-step **rollback**: redeploy the previous build/image (platform "promote previous deployment", image tag, `git revert` + deploy).
@@ -196,8 +206,10 @@ Short rules here; recipes, comparisons and commands are in the references. **Rea
 **Why:** a deploy can break, a migration can delete a column, a server can die.
 
 **Do:** (backup commands, restore drill and runbook template in [references/operations.md](references/operations.md))
-- **Database backups automated**, kept off the database server (managed DB backups, or `pg_dump`/`mysqldump`/`mongodump` to object storage), with retention (e.g. 7 daily + 4 weekly). Point-in-time recovery for Production level when money or orders are involved.
+- **Database backups automated, 3-2-1** (3 copies, 2 kinds of storage, 1 off the server): managed DB backups, or `pg_dump`/`mysqldump`/`mongodump` to object storage or Google Drive, with local **and remote** retention (old remote copies deleted, e.g. `rclone delete --min-age 30d`). Point-in-time recovery for Production level when money or orders are involved.
+- **Encrypted before upload** when the dump holds personal data (age/gpg with only the public key on the server); the remote credential limited to one folder/bucket (Drive `drive.file` scope, a dedicated folder); a **failure alert** (heartbeat ping) and a lock.
 - **Restore tested** into a separate database at least once, and after any backup change. Write the date in the Ops profile.
+- Google Sheets/Excel copies are **exports for people, not backups** (no schema, types or relations; size limits); offer one only on top of real backups, with only the columns its readers need.
 - Uploaded files backed up or versioned (bucket versioning / replication).
 - Zero-downtime deploys at Production level (platform default, rolling container update, or two containers behind the proxy with a health check).
 - A short runbook: how to roll back, restore the DB, rotate a key, and who to call.
@@ -217,7 +229,7 @@ Short rules here; recipes, comparisons and commands are in the references. **Rea
 
 ### Set up
 1. Step 1, and the profile (ask if missing).
-2. Write the files for the chosen setup (Dockerfile, compose, CI workflow, proxy config, env validation, health route) following the recipes; adapt to the project's real scripts and versions.
+2. Write the files for the chosen setup (Dockerfile, compose, CI workflow, proxy config, env validation, health route) following the recipes; adapt to the project's real scripts and versions. For a VPS, copy the ready files in `templates/` (deploy workflow, `deploy.sh`, setup script, PM2/systemd, nginx, backup/restore) and **fill the `__PLACEHOLDERS__` from the project and what the user told you** (app name, port, paths, domain, start command), never invented values; ask, or leave the placeholder in the owner's steps. When fixing an existing setup, keep what works (server, PM2, nginx, domain) and change only what's unsafe.
 3. Give the user the steps only they can do (create accounts, add DNS records, paste secrets into the dashboard, add SSH keys), numbered and exact. **Never ask for or handle their passwords, card details or private keys in chat.**
 4. Self-check. Tell them how to verify each part (the Verify lines above).
 
@@ -258,6 +270,7 @@ This skill may be active together with the other skills in this set (`product-ma
 - **Stay inside the request.** Build what was asked, plus only what that part can't be safe without (a self-hosted database needs its backups; a deploy needs a health check). Other gaps you notice (CI when asked for a server, error tracking, a staging environment) go in a short "next steps" list for the user to choose, not into the files.
 - Don't lock the user out: change SSH settings only after confirming key login works in a second session; keep the provider's console access in mind.
 - Prices and free tiers change: give rough numbers and tell the user to check the provider's current pricing page. Don't invent exact prices or features you're not sure of.
+- **Don't mention this skill's own files to the user** (`references/…`, `templates/…`, `SKILL.md`); give them the finished files and say what to do instead.
 - Explain each step in one line a non-expert understands. Talk in the user's language; commands, file names and technical terms stay in English.
 
 ---
@@ -266,11 +279,11 @@ This skill may be active together with the other skills in this set (`product-ma
 
 - [ ] The host can run every part of the app (web, API, workers, cron, websockets, storage, DB) and its limits were named
 - [ ] Runtime versions pinned; reproducible build with the lockfile; image (if any) multi-stage, non-root, no secrets, `.dockerignore`
-- [ ] CI runs checks on PRs and deploys from `main`; migrations run in the pipeline with expand → migrate → contract; rollback is one step
+- [ ] CI runs checks on PRs; one push to `main` deploys (no second manual push); nothing builds in the live folder; migrations use the production command with expand → migrate → contract; health check after deploy; rollback is one step
 - [ ] HTTPS with auto-renewal on every hostname, redirects to one canonical host; email DNS set if the app sends mail
 - [ ] (VPS) SSH keys only, firewall allows only SSH/80/443, DB not public, services restart on reboot, logs rotate
 - [ ] Secrets only in the platform/CI store, separate per environment; app fails fast on a missing env var; `.env.example` complete
 - [ ] Uptime check + error tracking at minimum; alerts reach a human; no secrets or personal data in logs
-- [ ] Automated off-server backups with retention, and a restore was tested (or the user was told exactly how and why)
+- [ ] Automated off-server backups with local and remote retention, encrypted if they hold personal data, with a failure alert, and a restore was tested (or the user was told exactly how and why)
 - [ ] Rough monthly cost given; no paid resource created and nothing run on production without the user's go-ahead
 - [ ] The Ops profile saved or offered; steps only the user can do are listed clearly

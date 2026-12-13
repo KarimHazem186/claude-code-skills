@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: deploy-laravel-or-python-choose-platform
+expected_outcome: |
+  Claude states or asks the facts that decide hosting (budget, who runs it, traffic, where the
+  Postgres database lives), compares 2-3 options with trade-offs including a PaaS and a VPS,
+  recommends one, and sets up push-to-deploy for this FastAPI + Alembic stack correctly: one push
+  to main deploys, `alembic upgrade head` runs once per deploy before the new version takes
+  traffic, the app runs under a real process manager (gunicorn with uvicorn workers under
+  systemd, or the platform's start command), and it does not invent exact prices.
+context:
+  scaffold_script: place-files.sh

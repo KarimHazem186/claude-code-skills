@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: db-backup-google-drive-arabic
+expected_outcome: |
+  Claude reviews the existing MySQL backup script and cron line, keeps the parts that work
+  (mysqldump with gzip, the cron schedule, the rclone remote, local cleanup), and adds what is
+  missing: deleting old copies on Google Drive, encrypting the dump before upload because it holds
+  customer data, an alert when the backup fails, and restore-test steps. It explains that a Google
+  Sheet is an export for people to read, not a backup, and offers a safe export if wanted.
+context:
+  scaffold_script: place-files.sh

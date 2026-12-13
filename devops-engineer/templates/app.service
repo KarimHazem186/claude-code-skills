@@ -1,0 +1,55 @@
+# app.service: systemd unit that runs the app as the deploy user. Part of the devops-engineer skill
+# templates. Use systemd instead of PM2 for Python, Go, Java, or Node when you don't need PM2's
+# cluster mode. Fill the __PLACEHOLDERS__, then:
+#
+#   sudo cp app.service /etc/systemd/system/__APP_NAME__.service
+#   sudo systemctl daemon-reload && sudo systemctl enable --now __APP_NAME__
+#   journalctl -u __APP_NAME__ -f          # logs (rotated by journald)
+#
+# deploy.sh restarts it with RESTART=systemd; setup-push-to-deploy.sh adds the sudoers rule that lets
+# the deploy user run only `systemctl restart/reload/status __APP_NAME__`.
+
+[Unit]
+Description=__APP_NAME__
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=deploy
+Group=deploy
+# The "current" symlink: systemd follows it on every (re)start, so a restart picks up the new release.
+WorkingDirectory=__APP_DIR__/current
+# Secrets: KEY=value lines, chmod 600, owned by deploy. systemd doesn't run a shell here, so no
+# "export", no $VAR expansion, and quotes are taken literally in some cases: keep values plain.
+EnvironmentFile=__APP_DIR__/shared/.env
+Environment=NODE_ENV=production
+# The SAME port as nginx proxy_pass.
+Environment=PORT=__PORT__
+
+# Pick ONE start command (full paths; `which node` etc. on the server):
+ExecStart=/usr/bin/node server.js
+#   Next.js standalone: /usr/bin/node .next/standalone/server.js
+#   NestJS:             /usr/bin/node dist/main.js
+#   FastAPI:            __APP_DIR__/current/.venv/bin/gunicorn -k uvicorn.workers.UvicornWorker -w 2 -b 127.0.0.1:__PORT__ app.main:app
+#   Django:             __APP_DIR__/current/.venv/bin/gunicorn -w 3 -b 127.0.0.1:__PORT__ myproject.wsgi
+#   Go / Rust binary:   __APP_DIR__/current/app
+#   Java / Spring:      /usr/bin/java -Xmx512m -jar __APP_DIR__/current/app.jar --server.port=__PORT__
+#   Laravel queue:      /usr/bin/php __APP_DIR__/current/artisan queue:work --tries=3 --max-time=3600
+
+Restart=always
+RestartSec=3
+# Graceful stop: SIGTERM, then wait before SIGKILL.
+KillSignal=SIGTERM
+TimeoutStopSec=20
+
+# Hardening that rarely breaks apps (remove a line if the app needs it):
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+# The app may write only here (uploads, cache): add more paths if needed.
+ReadWritePaths=__APP_DIR__/shared
+
+[Install]
+WantedBy=multi-user.target

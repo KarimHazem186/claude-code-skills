@@ -2,7 +2,9 @@
 // deploy-check.mjs: part of the devops-engineer skill.
 // READ-ONLY. Scans a project for common deployment and production-readiness problems:
 // env/secrets handling, runtime pinning, Dockerfile and Compose mistakes, CI/CD pipeline risks,
-// health checks and error tracking. It never changes a file, never connects to a server and
+// health checks and error tracking, push-to-deploy scripts and git hooks (building in the live folder,
+// prisma db push, npm install, SSH without host key checks), PM2 vs nginx ports and backup scripts
+// (off-server copy, remote retention, encryption, failure alert). It never changes a file, never connects to a server and
 // needs no packages. It never prints secret values (only file:line and the variable name).
 //
 // How to run (Node 18+):
@@ -36,10 +38,16 @@ const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return 
 const exists = (r) => fs.existsSync(path.join(root, r));
 const byName = (re) => files.filter((f) => re.test(rel(f)));
 
+// Printed lines come from scripts that may hold inline credentials: mask URL passwords, -p<password>
+// and KEY=value style secrets before printing anything.
+const redact = (t) => t
+  .replace(/(:\/\/[^:/\s]+:)[^@\s]+@/g, '$1***@')
+  .replace(/(\s-p)(?![\s$])\S+/g, '$1***')
+  .replace(/(\b\w*(?:PASS(?:WORD)?|SECRET|TOKEN|API_KEY|PWD)\w*\s*[=:]\s*)['"]?[^\s'"]+/gi, '$1***');
 const findings = new Map();
 function add(rule, severity, why, where, text = '') {
   if (!findings.has(rule)) findings.set(rule, { severity, why, items: [] });
-  findings.get(rule).items.push({ where, text: String(text).replace(/\s+/g, ' ').trim().slice(0, 140) });
+  findings.get(rule).items.push({ where, text: redact(String(text)).replace(/\s+/g, ' ').trim().slice(0, 140) });
 }
 const SECRETY = /(SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE|API_KEY|ACCESS_KEY|SERVICE_ROLE|DATABASE_URL|DB_URL|DSN|CREDENTIALS)/i;
 
@@ -58,7 +66,16 @@ const composeFiles = byName(/(^|\/)(docker-)?compose(\.[\w-]+)?\.ya?ml$/);
 const workflows = byName(/^\.github\/workflows\/.+\.ya?ml$/).concat(byName(/(^|\/)\.gitlab-ci\.yml$/), byName(/(^|\/)bitbucket-pipelines\.yml$/), byName(/(^|\/)Jenkinsfile$/), byName(/^\.circleci\/config\.yml$/));
 const iac = byName(/\.tf$|(^|\/)Pulumi\.ya?ml$|(^|\/)cdk\.json$|(^|\/)template\.ya?ml$/);
 const k8s = byName(/(^|\/)(k8s|kubernetes|helm|charts)\//);
-const nginx = byName(/nginx.*\.conf$|(^|\/)nginx\/.+\.conf$/);
+const nginx = files.filter((f) => /nginx.*\.conf$|(^|\/)nginx\/.+\.conf$/.test(rel(f))
+  || (/(\.conf|(^|\/)sites-(available|enabled)\/[^/]+)$/.test(rel(f)) && /\bserver\s*\{/.test(read(f)) && /proxy_pass|listen\s+\d/.test(read(f))));
+// Deploy scripts and git hooks (server-side), PM2 configs, backup scripts
+const hooks = byName(/(^|\/)(post-receive|post-update|pre-receive)$/);
+const shellScripts = byName(/\.(sh|bash)$/);
+const deployScripts = [...new Set(hooks.concat(shellScripts.filter((f) => /deploy|setup|release|hook|ship|update|provision/i.test(path.basename(f)) || /post-receive|pm2 (restart|reload|start)|\bgit\b[^\n]*\bcheckout\s+-f\b/.test(read(f)))))];
+const pm2Files = byName(/(^|\/)(ecosystem|pm2)\.config\.(js|cjs|mjs|json)$/);
+const backupScripts = shellScripts.filter((f) => /backup/i.test(path.basename(f)) || /\b(mysqldump|mariadb-dump|pg_dump|pg_dumpall|mongodump)\b/.test(read(f)));
+// Lines that are code: drop full-line comments (# or //) and trailing " # comment" parts.
+const codeLines = (src) => src.split('\n').map((raw, i) => ({ raw, i, l: raw.replace(/\s+#\s.*$/, '') })).filter((x) => !/^\s*(#|\/\/)/.test(x.raw));
 const lockfile = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb', 'bun.lock'].find(exists);
 
 // ------------------------------------------------------------------ 1. env and secrets
@@ -172,6 +189,71 @@ for (const f of workflows) {
   if (/\.github\/workflows/.test(r) && !/^\s*permissions\s*:/m.test(src)) add('workflow-permissions', 'Low', 'No permissions: block in the workflow: the token gets broad default rights. Set the minimum (contents: read).', r);
 }
 
+// ------------------------------------------------------------------ 5b. push-to-deploy scripts, PM2, ports, backups
+const DESTRUCTIVE = /prisma\s+migrate\s+(dev|reset)|db\s+push\s+.*--(force|accept-data-loss)|migrate\s+reset|drizzle-kit\s+push|supabase\s+db\s+reset/;
+for (const f of [...new Set(deployScripts.concat(workflows))]) {
+  const r = rel(f), isWorkflow = workflows.includes(f);
+  for (const { l, i } of codeLines(read(f))) {
+    const n = `${r}:${i + 1}`;
+    if (/prisma\s+db\s+push\b/.test(l) && !(isWorkflow && DESTRUCTIVE.test(l)))
+      add('prisma-db-push-deploy', 'High', 'prisma db push in a deploy script/hook/pipeline: it can drop columns or data to match the schema and keeps no migration history. Commit migrations and run prisma migrate deploy.', n, l);
+    if (!isWorkflow && DESTRUCTIVE.test(l))
+      add('destructive-migration-in-deploy', 'Critical', 'A development/destructive migration command runs on deploy: it can drop or reset production data.', n, l);
+    if (!isWorkflow && /\bnpm\s+(install|i)\b(?!\s+(-g|--global)\b)/.test(l))
+      add('npm-install-in-deploy-script', 'Medium', 'npm install in a deploy script: it ignores the lockfile, so production gets different versions than you tested. Use npm ci.', n, l);
+    if (/StrictHostKeyChecking\s*[= ]\s*no\b|UserKnownHostsFile\s*[= ]\s*\/dev\/null/i.test(l))
+      add('ssh-host-key-not-checked', 'High', 'SSH deploy with host key checking off: a fake server could receive your code and commands. Pin the server key (known_hosts from a GitHub secret) and use StrictHostKeyChecking=yes.', n, l);
+  }
+}
+for (const f of deployScripts) {
+  const src = read(f), code = codeLines(src).map((x) => x.l).join('\n'), r = rel(f);
+  const inPlace = /\bgit\b[^\n]*\bcheckout\s+-f\b|\bgit\b[^\n]*--work-tree[^\n]*\bcheckout\b|\bgit\s+reset\s+--hard\b|\bgit\s+pull\b/.test(code);
+  const builds = /\b(npm|pnpm|yarn)\s+(install|i|ci|run\s+build|build)\b|composer\s+install|pip\s+install|next\s+build/.test(code);
+  const releases = /releases\/|ln\s+-s[fnT]*\s|mv\s+-T|current\b.*->|--artifact|docker\s+compose\s+(pull|up)/.test(code);
+  if (inPlace && builds && !releases)
+    add('build-in-live-folder', 'High', 'The deploy updates and builds inside the live folder (checkout -f / pull, then install/build): during the build the site is broken or mixed, a failed build leaves it broken, and there is no rollback. Build in a new release folder and switch a symlink (or build in CI).', r);
+  if (/\|\|\s*(echo|true|:)\b/.test(code) && /pm2\s+(restart|reload|start)|systemctl\s+restart/.test(code)
+      && codeLines(src).some(({ l }) => /(pm2\s+(restart|reload|start)|systemctl\s+restart)[^\n]*\|\|\s*(echo|true|:)/.test(l)))
+    add('restart-failure-ignored', 'Medium', 'A failed restart is swallowed (|| echo / || true): the deploy reports success while the site is down. Let it fail and check a health URL after the restart.', r);
+}
+const pm2Ports = new Map();
+for (const f of pm2Files) {
+  const r = rel(f);
+  for (const { l, i } of codeLines(read(f))) {
+    const n = `${r}:${i + 1}`;
+    if (/\bscript\s*:\s*['"](npm|yarn|pnpm)['"]/.test(l))
+      add('pm2-script-npm', 'Medium', 'PM2 runs the app through npm (script: "npm"): signals go to npm instead of your app, so graceful/zero-downtime reloads and cluster mode don\'t work. Point script at the start file (e.g. node_modules/next/dist/bin/next with args "start", or dist/main.js).', n, l);
+    for (const m of l.matchAll(/\bPORT['"]?\s*:\s*['"]?(\d{2,5})\b/g)) pm2Ports.set(m[1], n);
+  }
+}
+const proxyPorts = new Map();
+for (const f of nginx) {
+  for (const { l, i } of codeLines(read(f))) {
+    const m = l.match(/proxy_pass\s+https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0):(\d+)/) || l.match(/^\s*server\s+(?:localhost|127\.0\.0\.1):(\d+)/);
+    if (m) proxyPorts.set(m[1], `${rel(f)}:${i + 1}`);
+  }
+}
+if (pm2Ports.size === 1 && proxyPorts.size && !proxyPorts.has([...pm2Ports.keys()][0])) {
+  const [port, where] = [...pm2Ports.entries()][0];
+  add('pm2-nginx-port-mismatch', 'High', `PM2 starts the app on port ${port} but nginx proxies to ${[...proxyPorts.keys()].join(', ')}: nginx gets "connection refused" and users see 502 Bad Gateway. Use one port in both.`, where, `nginx: ${[...proxyPorts.values()].join(', ')}`);
+}
+for (const f of pm2Files) {
+  // relative = a quoted path that doesn't start with "/", a __PLACEHOLDER__ or ${...}
+  const hit = codeLines(read(f)).find(({ l }) => /\b(out_file|error_file|log_file)\s*:\s*['"`](?!\/|__|\$\{)/.test(l));
+  if (hit) add('pm2-relative-logs', 'Low', 'PM2 log paths are relative: they end up wherever PM2 was started. Use absolute paths (and pm2-logrotate).', `${rel(f)}:${hit.i + 1}`, hit.l);
+}
+for (const f of backupScripts) {
+  const code = codeLines(read(f)).map((x) => x.l).join('\n'), r = rel(f);
+  const uploads = /rclone\s+(copy|copyto|move)\b|aws\s+s3\s+(cp|mv)\b|gsutil\s+cp\b|s3cmd\s+put\b|rsync\s/.test(code);
+  if (!uploads) { if (!/rclone\s+sync\b/.test(code)) add('backup-only-local', 'Medium', 'The backup script keeps dumps only on this server: if the disk or server is lost, the backups go with it. Copy them off the server (rclone to Drive/S3/R2/B2).', r); continue; }
+  if (!/rclone\s+(delete|purge)\b|--min-age|--max-age|lifecycle|find\s+.*-delete[\s\S]*rclone\s+sync/.test(code))
+    add('backup-no-remote-retention', 'Low', 'Backups are copied off the server but old remote copies are never deleted: the remote fills up and old customer data stays forever. Add e.g. rclone delete --min-age 30d after the upload (or a bucket lifecycle rule).', r);
+  if (!/\bage\s+(-r|-R|--recipient|-e)|\bgpg\b|openssl\s+enc|\bcrypt\b|--sse|server-side-encryption/.test(code))
+    add('backup-not-encrypted', 'Low', 'Database dumps are uploaded without encryption: anyone with access to the Drive/bucket (or a leaked token) can read every customer record. Encrypt before upload (age/gpg with only the public key on the server) or use an rclone crypt remote.', r);
+  if (!/curl\s|wget\s|hc-ping|healthchecks|mail\s|sendmail|telegram/i.test(code))
+    add('backup-no-failure-alert', 'Low', 'Nothing alerts when the backup fails: it can stop for months unnoticed. Ping a heartbeat URL (Healthchecks.io-style) on success and on failure.', r);
+}
+
 // ------------------------------------------------------------------ 6. health, errors, proxy
 const hasHealth = files.some((f) => /(^|\/)(app|pages|src\/app|src\/pages)\/api\/(health|healthz|status)(\/|\.)/.test(rel(f)))
   || codeFiles.some((f) => /['"`]\/(api\/)?(health|healthz|status)['"`]/.test(read(f)));
@@ -187,7 +269,7 @@ for (const f of nginx) {
 // ------------------------------------------------------------------ report
 const order = { Critical: 0, High: 1, Medium: 2, Low: 3 };
 console.log('deploy-check (read-only) — ' + root);
-console.log(`Detected: ${pkg.name !== undefined ? 'Node project' + (isNext ? ' (Next.js)' : '') : 'no package.json'} | lockfile: ${lockfile ?? 'none'} | hosting files: ${hosting.join(', ') || 'none'} | Dockerfiles: ${dockerfiles.length} | compose: ${composeFiles.length} | CI files: ${workflows.length} | IaC: ${iac.length ? 'yes' : 'no'} | Kubernetes: ${k8s.length ? 'yes' : 'no'}`);
+console.log(`Detected: ${pkg.name !== undefined ? 'Node project' + (isNext ? ' (Next.js)' : '') : 'no package.json'} | lockfile: ${lockfile ?? 'none'} | hosting files: ${hosting.join(', ') || 'none'} | Dockerfiles: ${dockerfiles.length} | compose: ${composeFiles.length} | CI files: ${workflows.length} | IaC: ${iac.length ? 'yes' : 'no'} | Kubernetes: ${k8s.length ? 'yes' : 'no'} | deploy scripts/hooks: ${deployScripts.length} | PM2: ${pm2Files.length} | nginx: ${nginx.length} | backup scripts: ${backupScripts.length}`);
 const sorted = [...findings.entries()].sort((a, b) => order[a[1].severity] - order[b[1].severity] || b[1].items.length - a[1].items.length);
 if (!sorted.length) console.log('\nNo pattern findings.');
 for (const [rule, { severity, why, items }] of sorted) {

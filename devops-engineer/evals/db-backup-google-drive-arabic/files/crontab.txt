@@ -1,0 +1,2 @@
+# root crontab on the VPS (crontab -l)
+0 3 * * * /root/scripts/mysql-backup.sh >> /var/log/mysql-backup.log 2>&1
