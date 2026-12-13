@@ -4,7 +4,8 @@
 // env/secrets handling, runtime pinning, Dockerfile and Compose mistakes, CI/CD pipeline risks,
 // health checks and error tracking, push-to-deploy scripts and git hooks (building in the live folder,
 // prisma db push, npm install, SSH without host key checks), PM2 vs nginx ports and backup scripts
-// (off-server copy, remote retention, encryption, failure alert). It never changes a file, never connects to a server and
+// (off-server copy, remote retention, encryption, failure alert), and time-zone traps (12-hour %I/%p timestamps,
+// TZ set to a local zone for the whole app, toLocaleString without timeZone in server code). It never changes a file, never connects to a server and
 // needs no packages. It never prints secret values (only file:line and the variable name).
 //
 // How to run (Node 18+):
@@ -94,6 +95,8 @@ if (pkg.name !== undefined || envFiles.length) {
 const codeFiles = files.filter((f) => /\.(ts|tsx|js|mjs|cjs|jsx|vue|svelte|py|go)$/.test(f) && !/(\.test\.|\.spec\.|__tests__)/.test(f));
 const used = new Map();
 for (const f of codeFiles) {
+  // PM2 ecosystem files read deploy settings (e.g. SWITCH_MODE from deploy.sh), not app variables
+  if (/(^|\/)(ecosystem|pm2)\.config\.(js|cjs|mjs)$/.test(rel(f))) continue;
   read(f).split('\n').forEach((l, i) => {
     for (const m of l.matchAll(/process\.env\.([A-Z][A-Z0-9_]+)|process\.env\[['"]([A-Z][A-Z0-9_]+)['"]\]|import\.meta\.env\.([A-Z][A-Z0-9_]+)|os\.environ(?:\.get)?\(?\[?['"]([A-Z][A-Z0-9_]+)['"]|os\.Getenv\("([A-Z][A-Z0-9_]+)"\)/g)) {
       const name = m.slice(1).find(Boolean);
@@ -252,6 +255,39 @@ for (const f of backupScripts) {
     add('backup-not-encrypted', 'Low', 'Database dumps are uploaded without encryption: anyone with access to the Drive/bucket (or a leaked token) can read every customer record. Encrypt before upload (age/gpg with only the public key on the server) or use an rclone crypt remote.', r);
   if (!/curl\s|wget\s|hc-ping|healthchecks|mail\s|sendmail|telegram/i.test(code))
     add('backup-no-failure-alert', 'Low', 'Nothing alerts when the backup fails: it can stop for months unnoticed. Ping a heartbeat URL (Healthchecks.io-style) on success and on failure.', r);
+}
+
+// ------------------------------------------------------------------ 5c. time and time zones
+// 12-hour clock (%I, %l, %p) in a `date +FORMAT` of a shell script or crontab: names don't sort, repeat
+// every 12 hours (a later backup overwrites an earlier one) and don't say which zone.
+const cronFiles = byName(/(^|\/)crontab(\.[\w-]+)?(\.txt)?$|(^|\/)cron\.d\/[^/]+$/);
+for (const f of [...new Set(shellScripts.concat(hooks, cronFiles))]) {
+  for (const { l, i } of codeLines(read(f))) {
+    if (/\bdate\b[^\n]*\s['"]?\+['"]?[^\s'"]*%[Ilp]/.test(l)) {
+      const backup = backupScripts.includes(f) || /backup|dump/i.test(l);
+      add('twelve-hour-timestamp', backup ? 'Medium' : 'Low', 'A date format uses the 12-hour clock (%I/%p): file names stop sorting, a backup 12 hours later can overwrite an earlier one, and the zone is unclear. Use ISO 8601 UTC: date -u +%Y%m%dT%H%M%SZ.', `${rel(f)}:${i + 1}`, l);
+    }
+  }
+}
+// TZ set to a non-UTC zone for the whole app (Dockerfile ENV, compose, PM2 env, systemd Environment=)
+const UTCISH = /^(:?UTC0?|Etc\/UTC|Etc\/GMT|GMT|Universal|Zulu|)$/i;
+const tzTargets = [...dockerfiles, ...composeFiles, ...pm2Files, ...byName(/\.service$/)];
+for (const f of tzTargets) {
+  for (const { l, i } of codeLines(read(f))) {
+    const m = l.match(/^\s*ENV\s+TZ[=\s]\s*["']?([^"'\s]+)/i) || l.match(/^\s*-?\s*["']?TZ["']?\s*[:=]\s*["']?([^"'\s,]+)/) || l.match(/^\s*Environment=["']?TZ=([^"'\s]+)/)
+      || (pm2Files.includes(f) && l.match(/\bTZ['"]?\s*:\s*['"]([^'"]+)['"]/));
+    if (m && !UTCISH.test(m[1]) && !/^\$|^__/.test(m[1]))
+      add('app-tz-not-utc', 'Low', `TZ=${m[1]} for the whole app: server-side dates, logs and "today" logic now depend on this setting and break when it changes (another server, a container without it, DST). Keep the app in UTC and convert to the user's/business zone (IANA name) when displaying or computing day boundaries. Fine only for a tool that truly needs local time.`, `${rel(f)}:${i + 1}`, l);
+  }
+}
+// toLocale*String() without a timeZone in server-only code: formats in the SERVER's zone (UTC on a server)
+const serverOnly = (f) => /(^|\/)(api|server|scripts|jobs|cron|workers?)\/|(^|\/)route\.(t|j)sx?$|\.server\.(t|j)sx?$/.test(rel(f)) || /^\s*['"]use server['"]/.test(read(f));
+for (const f of codeFiles.filter((x) => /\.(ts|tsx|js|mjs|cjs)$/.test(x) && serverOnly(x))) {
+  for (const { l, i } of codeLines(read(f))) {
+    const m = l.match(/\.toLocale(?:Date|Time)?String\(\s*(?:['"][\w-]+['"]|undefined|\[[^\]]*\])?\s*(?:,\s*\{[^}]*\})?\s*\)/);
+    if (m && !/timeZone/.test(m[0]))
+      add('server-tolocale-no-timezone', 'Low', 'toLocaleString/DateString/TimeString without a timeZone in server code: it prints the server\'s zone (UTC on a server, Cairo on your laptop), so emails, PDFs and reports show the wrong time or day. Pass { timeZone: <the user\'s or business IANA zone> }.', `${rel(f)}:${i + 1}`, m[0]);
+  }
 }
 
 // ------------------------------------------------------------------ 6. health, errors, proxy

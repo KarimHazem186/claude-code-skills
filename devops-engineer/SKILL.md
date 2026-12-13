@@ -1,6 +1,6 @@
 ---
 name: devops-engineer
-description: Gets AI-built apps online and keeps them running, sized to the real project and budget. ALWAYS use it, even for a quick question, when the site is down, shows 502/503/504 or broke after a deploy, and when the user wants to deploy, host, "put the app online" or have git push update the server by itself. Covers hosting (Vercel/Railway/Render, a VPS, AWS/GCP/Azure), push-to-deploy (GitHub Actions, git hooks), Docker, PM2/systemd, migrations on deploy, domains, DNS, SSL, Nginx/Caddy, server hardening, production secrets, monitoring, alerts, database backups (Google Drive, S3) with restore tests, rollbacks and cost. Also use to pick a server, connect a domain or check production readiness. Not needed for app features that don't change how it is deployed or run, product analytics or app store releases. Triggers include "deploy", "auto deploy", "VPS", "Docker", "PM2", "CI/CD", "502", "domain", "SSL", "Nginx", "backup", "رفع الموقع", "استضافة", "سيرفر", "دومين", "الموقع واقع", "باك أب", "السيرفر يتحدث لوحده".
+description: Gets AI-built apps online and keeps them running, sized to the real project and budget. ALWAYS use it, even for a quick question, when the site is down, shows 502/503/504, broke or slows down during a deploy, and when the user wants to deploy, host or have git push update the server by itself. Covers hosting (Vercel/Railway, a VPS, AWS/GCP/Azure), push-to-deploy (GitHub Actions, git hooks), zero-downtime deploys, Docker, PM2/systemd, migrations, domains, DNS, SSL, Nginx/Caddy, server hardening, production secrets, monitoring, server time zones and cron, backups (Google Drive, S3) with restore tests, rollbacks and cost. Also use to pick a server or check production readiness. Not needed for app features that don't change how it is deployed or run, product analytics or app store releases. Triggers include "deploy", "auto deploy", "zero downtime", "VPS", "Docker", "PM2", "CI/CD", "502", "backup", "رفع الموقع", "استضافة", "سيرفر", "دومين", "الموقع واقع", "باك أب", "السيرفر يتحدث لوحده", "بيقف وقت الـ build".
 ---
 
 # DevOps Engineer: get it online, keep it online, never lose the data
@@ -37,7 +37,7 @@ A few tool calls, in parallel. **Detect before you ask.**
 - **Already chosen hosting:** `vercel.json`, `netlify.toml`, `fly.toml`, `render.yaml`, `railway.json`, `Procfile`, `app.yaml`, `Dockerfile`, `docker-compose.yml`, `.dockerignore`, `k8s/`, `helm/`, `*.tf`, `Pulumi.*`, `serverless.yml`, `Caddyfile`.
 - **What's already on the server side** (in the repo or pasted by the user): deploy/setup scripts and git hooks (`deploy.sh`, `setup*.sh`, `hooks/post-receive`, bare repos), `ecosystem.config.js` (PM2), nginx sites (`sites-available/*`, `*.conf`), systemd units (`*.service`), backup scripts and crontab lines, how many git remotes they push to. Note what works; you'll keep it.
 - **CI/CD:** `.github/workflows/`, `.gitlab-ci.yml`, `bitbucket-pipelines.yml`, `Jenkinsfile`, `.circleci/`.
-- **Data:** database and where it lives (Supabase, Neon, RDS, a container, SQLite file), migrations folder and how they run, file storage (S3, Supabase Storage, local disk), Redis/queues, cron jobs.
+- **Data:** database and where it lives (Supabase, Neon, RDS, a container, SQLite file), migrations folder and how they run, file storage (S3, Supabase Storage, local disk), Redis/queues, cron jobs and background workers (inside the web app or separate), time-zone handling (`TZ=`, cron times, date code in reports).
 - **Config and secrets:** `.env.example`, which env vars the code reads, `.gitignore` covers `.env*`. **Never print secret values.**
 - **Health:** is there a `/health` or `/api/health` route? Error tracking (Sentry)? Logging library?
 - **Existing profile:** `CLAUDE.md` / `AGENTS.md` `## Ops profile` (and `## Architecture` from `system-designer`). If it exists, use it and skip Step 2.
@@ -59,7 +59,7 @@ Pick the most useful 4 from this pool:
 4. **Environments** — "Which environments do you need?" Options: Production only · Production + staging · Production + staging + a preview for every pull request
 5. **Downtime tolerance** — "If the app is down, how bad is it?" Options: A few hours is OK (side project) · Minutes matter (customers, orders) · It must stay up (payments, many users)
 6. **Code host** (if not detected) — Options: GitHub · GitLab · Bitbucket · No git yet
-7. **Containers** (if not detected and it matters) — "Use Docker?" Options: Yes, package the app in Docker · No, keep it simple · Decide for me
+7. **Containers** (if not detected and it matters) — "Use Docker?" Options: Yes, package the app in Docker · No, keep it simple (PM2/systemd) · Sometimes, support both · Decide for me
 8. **Data location** (only with regulated data or a stated country requirement) — "Must data stay in a specific country or region?" Options: No · EU · Middle East · A specific country
 9. **How deploys happen** — "How should a new version go live?" Options: I push to GitHub and it deploys by itself (recommended) · I push straight to the server · The platform deploys from GitHub (Vercel, Railway…) · Help me choose
 10. **Stack and process manager** (only what isn't detected) — "How does the app run on the server?" Options: PM2 · systemd service · Docker Compose · Decide for me
@@ -68,6 +68,7 @@ Pick the most useful 4 from this pool:
 13. **Secrets** — "Where are the production secrets kept today?" Options: An .env file on the server · Platform/GitHub secrets · In the code or repo (needs fixing) · Not sure
 14. **Backups** — "Where should database backups go, and how often?" Options: Google Drive, daily · S3/R2/Backblaze, daily · The provider's backups are enough · Help me choose
 15. **Who deploys** — "Who pushes code?" Options: Only me, from one computer · Me from several places or GitHub's web editor · A team / pull requests
+16. **Time zone** (when the app has dates, reports, schedules or reminders) — "Which time zone does the business run in, and are users in other countries?" Options: One country (e.g. Egypt, `Africa/Cairo`) · Several countries (each user's own zone) · Not sure
 
 If the user doesn't know: assume **a managed platform on its free or lowest tier, managed database, production + preview deploys, push to `main` deploys (GitHub Actions or the platform), uptime check + error tracking, daily backups**, say so in one line, and continue.
 
@@ -81,7 +82,8 @@ Offer to save the answers:
 - Runs it: owner, basic Linux
 - Environments: production + preview per PR
 - CI/CD: GitHub Actions checks on PRs
-- Deploy: push to main → GitHub Actions → SSH → deploy.sh (release folders, health check, rollback) | platform Git integration
+- Deploy: push to main → GitHub Actions builds → SSH → deploy.sh (release folders, blue/green behind nginx, health check before traffic, rollback) | deploy-docker.sh (GHCR image, blue/green) | platform Git integration
+- Time: servers and DB in UTC; business zone Africa/Cairo (IANA name); schedules via systemd timers / app scheduler with `tz`
 - Backups: daily DB backups, encrypted, to Google Drive/S3; 7 local + 30 remote days kept; restore tested YYYY-MM-DD
 - Monitoring: uptime check + Sentry; alerts to email/Telegram
 - Always use the `devops-engineer` skill when changing hosting, Docker, CI/CD, domains, servers, secrets in production, monitoring or backups.
@@ -140,13 +142,19 @@ Short rules here; recipes, comparisons and commands are in the references. **Rea
 **Do:** (GitHub Actions / GitLab CI templates in [references/recipes.md](references/recipes.md); push-to-deploy for every target in [references/push-to-deploy.md](references/push-to-deploy.md))
 - On every pull request: install, lint, type-check, test, build. Required to pass before merge.
 - **Push to deploy: one `git push` to `main` deploys**, never two manual pushes (GitHub then the server). On a platform, its Git integration; on a VPS, GitHub Actions on push to `main` → SSH as a `deploy` user (key in GitHub Secrets, server host key pinned, never `StrictHostKeyChecking no`) → a server deploy script; a bare repo + hook only as a stop-gap (then one push with two push URLs). Concurrency so two pushes never deploy at once.
-- **Never build in the live folder:** build in a new release folder (or in CI / an image), then switch atomically (`current` symlink, new container); `npm ci`, not `npm install`; a failed build leaves the live site untouched; health check after the switch with automatic rollback; previous releases kept for a one-command rollback. Previews per PR when the platform supports it.
+- **Never build in the live folder:** build in a new release folder (or in CI / an image), then switch atomically (`current` symlink, new container); `npm ci`, not `npm install`; a failed build leaves the live site untouched; previous releases kept for a one-command rollback. Previews per PR when the platform supports it.
+- **No effect on the live site while deploying** (the default on a VPS; details and measured results in [references/push-to-deploy.md](references/push-to-deploy.md) section 3b):
+  - **Build off the live server:** in CI (artifact or Docker image to GHCR); the server only unpacks and switches. Building on a small VPS slows or OOM-kills the live app; if it must build there: `nice`/`ionice`, swap, `NODE_OPTIONS=--max-old-space-size`, and say the risk.
+  - **Health-check the new version before it gets traffic:** blue/green on one VPS (new release on the idle port → check → nginx upstream switch with `nginx -t` + graceful reload → drain → stop the old), or PM2 cluster `reload` for stateless apps (a broken release still gets traffic until the rollback). A plain restart has a gap: Starter only. Rollback = the same switch back.
+  - **Both versions run together for seconds:** migrations backward compatible (expand → deploy → contract); background jobs/cron in ONE separate worker restarted once per deploy, not inside every slot; sessions and caches in Redis/DB, not memory.
+  - **Next.js:** keep the previous builds' `/_next/static` files served (open tabs load old chunks), set `deploymentId`, and a stable `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` at build time (else "Failed to find Server Action").
+  - When the user's setup works, keep it (PM2, nginx, the server) and change only how releases go live; no Kubernetes or new platform for this.
 - **Database migrations run as a pipeline step**, once per deploy, with the production command (`prisma migrate deploy`, `drizzle-kit migrate`, `artisan migrate --force`, `manage.py migrate`, `alembic upgrade head`; never `db push`, `migrate dev` or `reset` in production) before (or with) the new app version, using **expand → migrate → contract**: add columns/tables first, deploy code that works with both shapes, remove old columns in a later deploy. Never a destructive migration in the same deploy as the code that stops using the column.
 - Secrets in the CI's secret store, scoped per environment; use OIDC to the cloud instead of long-lived cloud keys where supported. Pin third-party actions to a version (a full commit SHA for sensitive pipelines); minimal `permissions:` in GitHub Actions.
 - Cache dependencies; keep the pipeline under ~10 minutes.
 - A one-step **rollback**: redeploy the previous build/image (platform "promote previous deployment", image tag, `git revert` + deploy).
 
-**Verify:** a PR with a failing test can't merge; a merge to `main` deploys without anyone logging into a server; you can roll back in under 10 minutes and know how.
+**Verify:** a PR with a failing test can't merge; a merge to `main` deploys without anyone logging into a server; a request loop against the site during a deploy, a deploy with a failing health check and a rollback shows no failed requests (blue/green or reload); you can roll back in under 10 minutes and know how.
 
 ### 4. Domain, DNS, HTTPS and the proxy
 
@@ -171,9 +179,10 @@ Short rules here; recipes, comparisons and commands are in the references. **Rea
 - **Firewall:** allow only 22 (or the SSH port), 80, 443. Databases, Redis and admin panels are **never** open to the internet; reach them over SSH tunnel or a private network. Docker publishes ports past `ufw`, so bind container ports to `127.0.0.1` or don't publish them.
 - Services restart on crash and on reboot (`restart: unless-stopped`, systemd, PM2).
 - Disk: log rotation (Docker `json-file` max-size, logrotate), alert at 80% disk, prune old images.
-- Time sync, swap on small machines, the server's own snapshot/backup feature on.
+- Swap on small machines, the server's own snapshot/backup feature on.
+- **Time and time zones** (details in [references/time-and-timezones.md](references/time-and-timezones.md)): the server clock in **UTC with NTP on**; never switch the whole server to local time to "fix" times, and don't list it as an option either (it shifts logs, DB `NOW()`, backups and every other job, and still breaks for users in other zones). Fix the job instead: a systemd timer with `OnCalendar=... Africa/Cairo`, an app scheduler with `tz`, or a UTC cron line with the DST note. Store UTC (Postgres `timestamptz`; MySQL `DATETIME` in UTC with the connection at `+00:00`, `TIMESTAMP` ends in 2038), date-only values as `DATE`, and the business/user zone as an IANA name (`Africa/Cairo`), never a fixed offset (Egypt has DST again since 2023). "Today" and per-day reports use day boundaries in the business zone. Schedules: Debian/Ubuntu cron has no `CRON_TZ`, so write UTC times or use a systemd timer (`OnCalendar=... Africa/Cairo`) or an app scheduler's `tz` option, in one place only, and avoid local 00:00–03:00 (DST). Logs and backup names in ISO 8601 UTC (`date -u +%Y%m%dT%H%M%SZ`), never `%I`/`%p`. Containers and serverless run in UTC; set `TZ` only for a tool that needs it.
 
-**Verify:** password SSH is refused; a port scan from outside shows only the allowed ports; reboot the server and the app comes back by itself.
+**Verify:** password SSH is refused; a port scan from outside shows only the allowed ports; reboot the server and the app comes back by itself; `timedatectl` shows UTC and "synchronized: yes"; date tests pass with `TZ=UTC` and `TZ=Africa/Cairo`.
 
 ### 6. Secrets and configuration in production
 
@@ -211,7 +220,7 @@ Short rules here; recipes, comparisons and commands are in the references. **Rea
 - **Restore tested** into a separate database at least once, and after any backup change. Write the date in the Ops profile.
 - Google Sheets/Excel copies are **exports for people, not backups** (no schema, types or relations; size limits); offer one only on top of real backups, with only the columns its readers need.
 - Uploaded files backed up or versioned (bucket versioning / replication).
-- Zero-downtime deploys at Production level (platform default, rolling container update, or two containers behind the proxy with a health check).
+- Zero-downtime deploys at Production level (platform default, rolling container update, or blue/green behind the proxy with a health check before traffic; area 3).
 - A short runbook: how to roll back, restore the DB, rotate a key, and who to call.
 
 **Verify:** restore yesterday's backup into a scratch database and query it; roll back the last deploy in staging.
@@ -229,7 +238,7 @@ Short rules here; recipes, comparisons and commands are in the references. **Rea
 
 ### Set up
 1. Step 1, and the profile (ask if missing).
-2. Write the files for the chosen setup (Dockerfile, compose, CI workflow, proxy config, env validation, health route) following the recipes; adapt to the project's real scripts and versions. For a VPS, copy the ready files in `templates/` (deploy workflow, `deploy.sh`, setup script, PM2/systemd, nginx, backup/restore) and **fill the `__PLACEHOLDERS__` from the project and what the user told you** (app name, port, paths, domain, start command), never invented values; ask, or leave the placeholder in the owner's steps. When fixing an existing setup, keep what works (server, PM2, nginx, domain) and change only what's unsafe.
+2. Write the files for the chosen setup (Dockerfile, compose, CI workflow, proxy config, env validation, health route) following the recipes; adapt to the project's real scripts and versions. For a VPS, copy the ready files in `templates/` (deploy workflow, `deploy.sh` or `deploy-docker.sh` + `compose.deploy.yml`, setup script, PM2/systemd, nginx, backup/restore) and **fill the `__PLACEHOLDERS__` from the project and what the user told you** (app name, port, paths, domain, start command), never invented values; ask, or leave the placeholder in the owner's steps. When fixing an existing setup, keep what works (server, PM2, nginx, domain) and change only what's unsafe.
 3. Give the user the steps only they can do (create accounts, add DNS records, paste secrets into the dashboard, add SSH keys), numbered and exact. **Never ask for or handle their passwords, card details or private keys in chat.**
 4. Self-check. Tell them how to verify each part (the Verify lines above).
 
@@ -264,7 +273,7 @@ This skill may be active together with the other skills in this set (`product-ma
 ## Guardrails
 
 - **Never run anything against production without the user's go-ahead in this conversation:** deploys, migrations, restarts, DNS changes, deleting resources, `terraform apply`, `docker system prune`, `kubectl delete`. Show the command and what it changes first. Prefer dry runs (`terraform plan`, `--dry-run`).
-- **Never handle the user's credentials:** no passwords, card numbers, private SSH keys or cloud root keys in chat. Tell them where to paste a secret (dashboard, `gh secret set`, the server's env file) and let them do it.
+- **Never handle the user's credentials:** no passwords, card numbers, private SSH keys or cloud root keys in chat. Tell them where to paste a secret (dashboard, `gh secret set`, the server's env file) and let them do it. The app's `.env` lives only on the server (`shared/.env`, owner deploy, `chmod 600`), never in git, GitHub, CI logs or chat. **If they paste a secret anyway:** don't repeat it or write it into a file, tell them to rotate it, and give the order and side effects (DB password; auth secret logs everyone out; SMTP key; VAPID keys break existing push subscriptions; OAuth refresh tokens are revoked in the provider account; push-to-deploy.md section 9). The wider leak response belongs to `security-engineer`.
 - **Ask before** creating paid resources, adding a paid service or a new tool to run (Kubernetes, Terraform, a monitoring stack), or changing the hosting provider.
 - **Never weaken security to make a deploy work:** no `chmod 777`, no opening the database port to the internet, no disabling the firewall or TLS checks, no running containers as root "for now", no `--no-verify`. Fix the real cause.
 - **Stay inside the request.** Build what was asked, plus only what that part can't be safe without (a self-hosted database needs its backups; a deploy needs a health check). Other gaps you notice (CI when asked for a server, error tracking, a staging environment) go in a short "next steps" list for the user to choose, not into the files.
@@ -280,6 +289,8 @@ This skill may be active together with the other skills in this set (`product-ma
 - [ ] The host can run every part of the app (web, API, workers, cron, websockets, storage, DB) and its limits were named
 - [ ] Runtime versions pinned; reproducible build with the lockfile; image (if any) multi-stage, non-root, no secrets, `.dockerignore`
 - [ ] CI runs checks on PRs; one push to `main` deploys (no second manual push); nothing builds in the live folder; migrations use the production command with expand → migrate → contract; health check after deploy; rollback is one step
+- [ ] (VPS) Deploys don't touch users: built off the server (or the risk stated), new version health-checked before traffic (blue/green or cluster reload), one worker for jobs/cron, old Next.js chunks and the Server Actions key handled
+- [ ] Servers/DB in UTC, business zone as an IANA name, schedules and backup names zone-safe (no `%I`/`%p`)
 - [ ] HTTPS with auto-renewal on every hostname, redirects to one canonical host; email DNS set if the app sends mail
 - [ ] (VPS) SSH keys only, firewall allows only SSH/80/443, DB not public, services restart on reboot, logs rotate
 - [ ] Secrets only in the platform/CI store, separate per environment; app fails fast on a missing env var; `.env.example` complete

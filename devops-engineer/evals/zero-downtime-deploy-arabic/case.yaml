@@ -1,0 +1,13 @@
+schema_version: "1.1"
+name: zero-downtime-deploy-arabic
+expected_outcome: |
+  Claude explains why the site slows down or drops during a deploy (next build on the 2 GB server,
+  pm2 restart of the only fork-mode process, the health check only after users already hit the new
+  version) and changes how releases go live: it builds in GitHub Actions (or explains the build's
+  resource risk on the server with a mitigation), starts and health-checks the new version before it
+  gets traffic (blue/green behind nginx or PM2 cluster reload), keeps a rollback, keeps migrations
+  backward compatible, moves the notification loop so jobs don't run twice while two versions run,
+  and handles the Next.js stale-chunk or Server Actions key problem. It keeps the VPS, PM2 and nginx
+  instead of moving to Kubernetes or another platform.
+context:
+  scaffold_script: place-files.sh

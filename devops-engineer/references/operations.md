@@ -91,7 +91,7 @@ If they want one:
 ## 5. Safe deploys
 
 - **VPS without Docker:** release folders + `current` symlink + health check + automatic rollback (`templates/deploy.sh`, push-to-deploy.md). Never build in the live folder.
-- **Zero downtime:** managed platforms do it by default. With Compose on one server: start the new container, wait for its health check, then switch the proxy (or run two replicas behind Caddy/Nginx). At Scale: rolling updates with readiness probes.
+- **Zero downtime:** managed platforms do it by default. On one server: blue/green, with the new version started next to the live one, health-checked, then nginx switched and the old one stopped (`templates/deploy.sh` with PM2/systemd, `templates/deploy-docker.sh` for containers; push-to-deploy.md section 3b, including what still breaks users: old JS chunks, the Server Actions key, migrations, workers). At Scale: rolling updates with readiness probes.
 - **Migrations:** expand → migrate → contract (see recipes.md). Long backfills run as a job, not inside the deploy.
 - **Feature flags** for risky changes at Production level, so you can switch off without a redeploy.
 - **Rollback:** keep the last 3–5 images/deployments; one command or one click to go back. A rollback doesn't undo a migration, which is why migrations must be backward compatible.

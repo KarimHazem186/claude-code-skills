@@ -1,0 +1,13 @@
+schema_version: "1.1"
+name: timezone-bugs-arabic
+expected_outcome: |
+  Claude traces the three symptoms to time-zone assumptions on a server that is (correctly) in UTC:
+  the report's setHours(0,0,0,0) uses UTC midnight instead of Cairo midnight, the cron line
+  0 10 * * * runs at 10:00 UTC (12:00 or 13:00 in Cairo), and the backup name uses a 12-hour,
+  local-looking, unsortable date. It keeps storing UTC and computes day boundaries in Africa/Cairo,
+  fixes the schedule with a UTC time or a zone-aware scheduler while mentioning Egypt's daylight
+  saving time, switches backup names to sortable 24-hour UTC timestamps, stores the zone as the
+  IANA name Africa/Cairo rather than a fixed +02:00, and does not change the server's time zone to
+  Cairo as the fix.
+context:
+  scaffold_script: place-files.sh

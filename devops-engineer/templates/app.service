@@ -8,6 +8,16 @@
 #
 # deploy.sh restarts it with RESTART=systemd; setup-push-to-deploy.sh adds the sudoers rule that lets
 # the deploy user run only `systemctl restart/reload/status __APP_NAME__`.
+#
+# Blue/green (SWITCH_MODE=bluegreen, no restart gap for users): save it as a TEMPLATE unit
+# /etc/systemd/system/__APP_NAME__@.service and change three lines; deploy.sh then runs
+# __APP_NAME__@blue / __APP_NAME__@green itself (start the new one, check it, switch nginx, stop the old):
+#   WorkingDirectory=__APP_DIR__/%i                 each slot runs its own release (not "current")
+#   EnvironmentFile=__APP_DIR__/%i.env              one line PORT=3001 (blue.env) or PORT=3002 (green.env), not secret
+#   (remove the Environment=PORT line; keep EnvironmentFile=.../shared/.env ABOVE the slot file)
+# Don't `systemctl enable` the slots by hand: deploy.sh enables the live one and disables the old one.
+# Background jobs: a separate unit (e.g. __APP_NAME__-worker.service, WorkingDirectory=__APP_DIR__/current)
+# restarted once per deploy with WORKER_RESTART="sudo -n systemctl restart __APP_NAME__-worker" (add it to sudoers).
 
 [Unit]
 Description=__APP_NAME__

@@ -1,9 +1,16 @@
-# .github/workflows/deploy.yml: push to main -> checks -> the server deploys that exact commit.
+# .github/workflows/deploy.yml: push to main -> checks -> build HERE -> the server switches to it.
 # Part of the devops-engineer skill templates. One `git push origin main` (or a merged pull request,
 # or an edit in GitHub's web editor) is all it takes; nobody pushes to the server by hand.
 #
-# Server side: deploy.sh (atomic release, migrate, health check, auto-rollback) installed by
-# setup-push-to-deploy.sh with BARE_REPO=0, and REPO_URL=git@github.com:OWNER/REPO.git in deploy.env.
+# Why build in GitHub Actions and not on the server: `next build` / `npm ci` use most of a small VPS's
+# CPU and RAM for minutes, so the live site slows down or gets killed for memory while it builds. Here
+# the server only unpacks the result and switches to it (deploy.sh blue/green: no effect on users).
+# Three deploy jobs below; keep ONE:
+#   deploy            (default) build here, upload a tarball, `deploy.sh deploy --artifact`
+#   deploy-on-server  the server builds (simplest; deploy.sh runs it at low priority, but a 1-2 GB server still slows)
+#   deploy-docker     build an image here, push it to GHCR, `deploy-docker.sh deploy <sha>` (blue/green containers)
+#
+# Server side: deploy.sh (or deploy-docker.sh) installed by setup-push-to-deploy.sh with BARE_REPO=0.
 #
 # One-time setup (the owner does these; never paste private keys into a chat):
 #  1. On your computer: ssh-keygen -t ed25519 -f gh-deploy -N "" -C "github-actions-deploy"
@@ -17,13 +24,16 @@
 #                           `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` run on the server.
 #                           Pinning it means a fake server can't receive your code or commands.
 #     Or with the GitHub CLI: gh secret set DEPLOY_SSH_KEY --env production < gh-deploy
-#  3. So the server can fetch the code: on the server, as deploy, `ssh-keygen -t ed25519`, add
-#     ~/.ssh/id_ed25519.pub to the repo -> Settings -> Deploy keys (read-only, no write access), and
-#     add GitHub's host key to ~/.ssh/known_hosts (compare with GitHub's published SSH fingerprints).
+#     App secrets (.env) are NOT stored here: they live only in __APP_DIR__/shared/.env on the server.
+#     Exception: NEXT_SERVER_ACTIONS_ENCRYPTION_KEY is read at BUILD time, so when building here it is an
+#     environment secret too (generate once: openssl rand -base64 32; the same value for every build).
+#  3. deploy-on-server only: on the server, as deploy, `ssh-keygen -t ed25519`, add ~/.ssh/id_ed25519.pub
+#     to the repo -> Settings -> Deploy keys (read-only), and add GitHub's host key to ~/.ssh/known_hosts
+#     (compare with GitHub's published SSH fingerprints).
 #  4. Optional: Settings -> Branches -> protect main and require the "check" job, so broken code
 #     can't reach the deploy at all.
 #
-# Action versions: latest major tags when this template was written; check for newer ones.
+# Action versions: latest major tags when this template was written (December 2026); check for newer ones.
 
 name: Deploy
 
@@ -48,21 +58,42 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version-file: .nvmrc          # or: node-version: 22
+          node-version-file: .nvmrc          # or: node-version: 22 (the SAME major as the server)
           cache: npm
       - run: npm ci
       - run: npm run lint --if-present
       - run: npm test --if-present
-      - run: npm run build --if-present
       # Other stacks: replace the steps above (e.g. composer install + php artisan test,
       # pip install -r requirements.txt + pytest, go test ./...).
 
   deploy:
     needs: check
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    environment: production                  # secrets above are scoped to this environment
+    runs-on: ubuntu-latest                   # build on the same OS family/Node major as the server (native modules)
+    timeout-minutes: 25
+    environment: production                  # secrets below are scoped to this environment
     steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version-file: .nvmrc, cache: npm }
+      - name: Build
+        # Values the BUILD reads must be here, because the server's .env is not: `next build` (and Vite)
+        # bake NEXT_PUBLIC_* / VITE_* into the browser code, so a missing one ships as undefined with no
+        # error. Public values: Settings -> Environments -> production -> Variables (vars.*). Build-time
+        # secrets: environment secrets (secrets.*). List every one the build uses (see .env.example).
+        # If the build itself queries the database, make it stop doing that (or pass a read-only URL).
+        env:
+          NEXT_PUBLIC_SITE_URL: ${{ vars.NEXT_PUBLIC_SITE_URL }}                                  # example: one line per public variable
+          NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: ${{ secrets.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY }}   # Next.js Server Actions only
+        run: npm ci && npm run build
+      - name: Package
+        # Any Node app: the built folder with node_modules (dev dependencies kept, so `npx prisma migrate
+        # deploy` still works on the server). No .env, no .git in the tarball.
+        # Next.js standalone (much smaller): set output: 'standalone', then instead package with
+        #   cp -r .next/static .next/standalone/.next/static && cp -r public .next/standalone/public
+        #   cp -r prisma ecosystem.config.js .next/standalone/ 2>/dev/null || true
+        #   tar -czf app.tgz -C .next/standalone .
+        # with PM2 script 'server.js' and MIGRATE_CMD="npx --yes prisma@<same version> migrate deploy" in deploy.env.
+        run: tar --exclude=./.git --exclude='./.env*' -czf /tmp/app.tgz . && mv /tmp/app.tgz app.tgz
       - name: Set up SSH (deploy key + pinned server host key)
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -72,57 +103,84 @@ jobs:
           printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-
-      - name: Deploy this commit on the server
+      - name: Upload and switch (the server only unpacks, migrates and switches)
         env:
           HOST: ${{ secrets.DEPLOY_HOST }}
           SSH_USER: ${{ secrets.DEPLOY_USER }}
         # StrictHostKeyChecking=yes: refuse to connect if the server's key isn't the pinned one.
-        # deploy.sh builds in a new release folder, runs migrations, switches, checks /health and
-        # rolls back by itself if the check fails (then this step fails and you get GitHub's email).
+        # deploy.sh starts the new version next to the live one, checks /health, and only then moves
+        # nginx to it; if the check fails, users never see it and this step fails (GitHub emails you).
         run: |
-          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o BatchMode=yes \
-            "$SSH_USER@$HOST" "__APP_DIR__/deploy.sh deploy ${{ github.sha }}"
-
+          scp -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o BatchMode=yes app.tgz "$SSH_USER@$HOST:/tmp/app-${{ github.sha }}.tgz"
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o BatchMode=yes "$SSH_USER@$HOST" \
+            "__APP_DIR__/deploy.sh deploy --artifact /tmp/app-${{ github.sha }}.tgz; rc=\$?; rm -f /tmp/app-${{ github.sha }}.tgz; exit \$rc"
       - name: Check the public site
         run: curl -fsS --retry 6 --retry-delay 5 --retry-all-errors -o /dev/null https://__DOMAIN__/health
 
   # ---------------------------------------------------------------------------------------------
-  # Alternative for a small server (1 GB RAM) where `npm run build` is slow or runs out of memory:
-  # build here and ship the result. Replace the "deploy" job above with this one.
-  # Next.js: set output: 'standalone' and copy .next/static + public into .next/standalone first;
-  # then set PM2's script to server.js (inside the artifact) and MIGRATE_CMD in deploy.env to a
-  # command that works without dev dependencies (e.g. npx --yes prisma@<same version> migrate deploy,
-  # with the prisma/ folder included in the tarball).
+  # deploy-on-server: the server fetches this exact commit and builds it in a new release folder
+  # (nice/ionice, while the live version keeps serving). Simplest; needs the server's read-only deploy
+  # key (step 3). On a 1-2 GB server also set NODE_OPTIONS=--max-old-space-size=1024 in deploy.env and
+  # add swap. Replace the "deploy" job above with this one.
   #
-  # deploy-artifact:
+  # deploy-on-server:
   #   needs: check
   #   runs-on: ubuntu-latest
-  #   timeout-minutes: 20
+  #   timeout-minutes: 25
   #   environment: production
   #   steps:
-  #     - uses: actions/checkout@v7
-  #     - uses: actions/setup-node@v7
-  #       with: { node-version-file: .nvmrc, cache: npm }
-  #     - run: npm ci && npm run build
-  #     - run: |
-  #         cp -r .next/static .next/standalone/.next/static
-  #         cp -r public .next/standalone/public
-  #         cp -r prisma ecosystem.config.js .next/standalone/ 2>/dev/null || true
-  #         tar -czf app.tgz -C .next/standalone .
   #     - name: Set up SSH
   #       env: { SSH_KEY: "${{ secrets.DEPLOY_SSH_KEY }}", KNOWN_HOSTS: "${{ secrets.DEPLOY_KNOWN_HOSTS }}" }
   #       run: |
   #         install -m 700 -d ~/.ssh
   #         printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
   #         printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-  #     - name: Upload and deploy
+  #     - name: Deploy this commit on the server
   #       env: { HOST: "${{ secrets.DEPLOY_HOST }}", SSH_USER: "${{ secrets.DEPLOY_USER }}" }
   #       run: |
-  #         scp -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes app.tgz "$SSH_USER@$HOST:/tmp/app-${{ github.sha }}.tgz"
-  #         ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$SSH_USER@$HOST" \
-  #           "__APP_DIR__/deploy.sh deploy --artifact /tmp/app-${{ github.sha }}.tgz && rm -f /tmp/app-${{ github.sha }}.tgz"
+  #         ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o BatchMode=yes \
+  #           "$SSH_USER@$HOST" "__APP_DIR__/deploy.sh deploy ${{ github.sha }}"
+  #     - run: curl -fsS --retry 6 --retry-delay 5 --retry-all-errors -o /dev/null https://__DOMAIN__/health
   #
-  # Docker instead: build and push an image to GHCR here (docker/login-action@v4,
-  # docker/build-push-action@v7) and run `docker compose pull && docker compose up -d` over SSH;
-  # see the "Build an image and deploy to a VPS" recipe.
+  # ---------------------------------------------------------------------------------------------
+  # deploy-docker: build the image here (tag = the commit SHA), push it to GHCR, and let the server run
+  # deploy-docker.sh (pull, migrate in a one-off container, blue/green switch behind nginx, prune old
+  # images of this app only). Server: once, as deploy, `docker login ghcr.io` with a read-only token
+  # (or make the package public). Replace the "deploy" job above with this one.
+  #
+  # deploy-docker:
+  #   needs: check
+  #   runs-on: ubuntu-latest
+  #   timeout-minutes: 25
+  #   environment: production
+  #   permissions: { contents: read, packages: write }
+  #   steps:
+  #     - uses: actions/checkout@v7
+  #     - uses: docker/setup-buildx-action@v4
+  #     - uses: docker/login-action@v4
+  #       with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+  #     - uses: docker/build-push-action@v7
+  #       with:
+  #         context: .
+  #         push: true
+  #         tags: ghcr.io/${{ github.repository }}:${{ github.sha }}     # repository name must be lowercase
+  #         cache-from: type=gha
+  #         cache-to: type=gha,mode=max
+  #         build-args: |                                            # public build-time values (Dockerfile: ARG NEXT_PUBLIC_SITE_URL)
+  #           NEXT_PUBLIC_SITE_URL=${{ vars.NEXT_PUBLIC_SITE_URL }}
+  #         secrets: |
+  #           NEXT_SERVER_ACTIONS_ENCRYPTION_KEY=${{ secrets.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY }}
+  #     - name: Set up SSH
+  #       env: { SSH_KEY: "${{ secrets.DEPLOY_SSH_KEY }}", KNOWN_HOSTS: "${{ secrets.DEPLOY_KNOWN_HOSTS }}" }
+  #       run: |
+  #         install -m 700 -d ~/.ssh
+  #         printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+  #         printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+  #     - name: Switch the server to this image
+  #       env: { HOST: "${{ secrets.DEPLOY_HOST }}", SSH_USER: "${{ secrets.DEPLOY_USER }}" }
+  #       run: |
+  #         ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o BatchMode=yes \
+  #           "$SSH_USER@$HOST" "__APP_DIR__/deploy-docker.sh deploy ${{ github.sha }}"
+  #     - run: curl -fsS --retry 6 --retry-delay 5 --retry-all-errors -o /dev/null https://__DOMAIN__/health
+  # In the Dockerfile, read the build secret without baking it into a layer:
+  #   RUN --mount=type=secret,id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,env=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY npm run build

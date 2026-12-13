@@ -1,0 +1,23 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+model Order {
+  id        Int      @id @default(autoincrement())
+  email     String
+  status    String   @default("pending")
+  notified  Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
+
+model CartItem {
+  id        Int    @id @default(autoincrement())
+  cartId    String
+  productId Int
+  quantity  Int
+}

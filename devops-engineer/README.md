@@ -12,10 +12,10 @@ It follows the [roadmap.sh DevOps](https://roadmap.sh/devops) topics, each sized
 |---|---|
 | **1. Where it runs** | Vercel/Netlify · Railway/Render/Fly · a VPS (Hetzner, DigitalOcean, Contabo) · AWS/Google Cloud/Azure · serverless; the limits that matter (timeouts, websockets, disk) and rough monthly cost |
 | **2. Packaging** | Pinned runtime, reproducible builds, Docker done right (multi-stage, non-root, `.dockerignore`), Compose; Kubernetes only with a reason |
-| **3. CI/CD and push-to-deploy** | One `git push` and it's live: GitHub Actions → SSH → a safe deploy script on a VPS, or the platform's own Git deploys (Vercel, Netlify, Cloudflare, Railway, Render, Fly.io, Heroku, DigitalOcean, AWS, Google Cloud, Azure, Firebase, cPanel/Hostinger). Never building in the live folder, `npm ci`, safe migrations per ORM (Prisma, Drizzle, TypeORM, Sequelize, Django, Laravel, Alembic), health check, one-step rollback |
+| **3. CI/CD and push-to-deploy** | One `git push` and it's live: GitHub Actions → SSH → a safe deploy script on a VPS, or the platform's own Git deploys (Vercel, Netlify, Cloudflare, Railway, Render, Fly.io, Heroku, DigitalOcean, AWS, Google Cloud, Azure, Firebase, cPanel/Hostinger). Never building in the live folder, `npm ci`, safe migrations per ORM (Prisma, Drizzle, TypeORM, Sequelize, Django, Laravel, Alembic), one-step rollback. **No effect on the live site while deploying:** build in GitHub Actions instead of on the server, blue/green behind nginx (the new version is health-checked before it gets a single request), PM2 cluster reload, the same for Docker images; backward-compatible migrations, one background worker so jobs don't run twice, old Next.js chunks kept and a stable Server Actions key |
 | **4. Domain and HTTPS** | DNS records, automatic certificates, Caddy or Nginx, redirects, Cloudflare, email DNS (SPF, DKIM, DMARC) |
-| **5. The server** | VPS setup: SSH keys only, firewall, automatic updates, a `deploy` user instead of root, PM2 / systemd / Docker per stack (Node, Next.js, Python, PHP/Laravel, Go, Java, static), log rotation |
-| **6. Secrets** | Platform/CI secret stores, separate per environment, app fails fast on a missing variable |
+| **5. The server** | VPS setup: SSH keys only, firewall, automatic updates, a `deploy` user instead of root, PM2 / systemd / Docker per stack (Node, Next.js, Python, PHP/Laravel, Go, Java, static), log rotation. **Time and time zones:** server and database in UTC, the business zone as `Africa/Cairo` (Egypt has DST again), "today" and daily reports in the right zone, cron vs systemd timers vs app schedulers, DST-safe schedules, sortable UTC log and backup names |
+| **6. Secrets** | Platform/CI secret stores, separate per environment, app fails fast on a missing variable; `.env` only on the server during deploys; what to rotate, in which order, if a secret is pasted into a chat |
 | **7. Monitoring** | Uptime check, error tracking, logs, alerts that reach a person; metrics and tracing at scale |
 | **8. Backups and recovery** | Automated MySQL / Postgres / MongoDB backups to Google Drive, S3, Backblaze or R2: encrypted, old copies deleted on both sides, an alert when a backup fails, a **tested** restore. Google Sheets/Excel copies are explained as exports for people, not backups. Zero-downtime deploys, a runbook |
 
@@ -25,13 +25,14 @@ For a VPS the skill copies ready, commented files and fills in the app name, por
 
 | File | What it does |
 |---|---|
-| GitHub Actions deploy workflow | Push to `main` → checks → SSH to the server (key in GitHub Secrets, server key pinned) → deploy; two pushes never overlap |
-| `deploy.sh` | Builds each version in its own folder while the old one keeps serving, runs migrations, switches, checks `/health`, rolls back by itself if the check fails; `deploy.sh rollback` goes back one version |
+| GitHub Actions deploy workflow | Push to `main` → checks → build in GitHub (or a Docker image to GHCR) → SSH to the server (key in GitHub Secrets, server key pinned) → switch; two pushes never overlap |
+| `deploy.sh` | Puts each version in its own folder while the old one keeps serving, runs migrations, starts it next to the live one, checks `/health`, then moves nginx to it (blue/green); a broken version never gets traffic; `deploy.sh rollback` goes back one version the same way |
+| `deploy-docker.sh` + compose file | The same blue/green switch for Docker images: pull the commit's tag, migrate, start, check, switch nginx, stop the old one, delete this app's old images |
 | Server setup script | Creates a `deploy` user, the folders, and (if you push straight to the server) a safe git hook; prints the commands so one `git push` updates GitHub and the server |
-| PM2 config, systemd unit, nginx site | Start command run directly, absolute logs, the same port in the app and nginx, HTTPS redirects, websockets, upload size |
+| PM2 config, systemd unit, nginx site | Blue/green slots (or cluster reload), start command run directly, absolute logs with UTC timestamps, a separate worker for jobs, the nginx upstream that deploy.sh switches, HTTPS redirects, websockets, upload size, old Next.js chunks |
 | Backup and restore scripts | MySQL/MariaDB, Postgres or MongoDB; encryption, retention, rclone upload, failure ping, restore into a test database |
 
-The deploy and backup scripts were run for real in throwaway Docker containers (release switch, automatic rollback, PM2 reload, MySQL 8.4 and Postgres 16 dump → restore → row counts).
+The deploy and backup scripts were run for real in throwaway Docker containers (release switch, automatic rollback, PM2 reload, MySQL 8.4 and Postgres 16 dump → restore → row counts). Under a constant request loop through nginx, blue/green (PM2 and Docker) dropped **0** requests during a normal deploy, a deploy whose health check failed, a release that crashed on start and a rollback; a plain restart dropped requests every time.
 
 ## Ops levels
 
@@ -58,7 +59,7 @@ One round, at most 4, each with options (plus "Other"), skipping what the code a
 - **Budget:** free · up to ~$20 · $20–200 · more
 - **Who runs it:** nobody, fully managed · me, some Linux · someone on the team
 - **Environments:** production only · + staging · + a preview per pull request
-- If needed: how bad downtime is, how deploys should happen (push to GitHub / push to the server / the platform), PM2 or systemd or Docker, where the database lives, the domain and DNS, where secrets are kept, where backups go and how often, who else deploys, the code host, data location
+- If needed: how bad downtime is, how deploys should happen (push to GitHub / push to the server / the platform), PM2 or systemd or Docker, where the database lives, the domain and DNS, where secrets are kept, where backups go and how often, who else deploys, the code host, data location, Docker or not (or both), the business time zone and whether users span countries
 
 ## Safety
 
@@ -87,12 +88,13 @@ It finds:
 - deploy scripts and git hooks that build in the live folder, use `npm install` or `prisma db push`, hide a failed restart, or SSH with host key checking off
 - a PM2 port that doesn't match the nginx `proxy_pass` port (the classic 502), PM2 running `npm` instead of the app, relative log paths
 - backup scripts that keep copies only on the server, never delete old remote copies, upload without encryption, or never alert on failure
+- time-zone traps: 12-hour `%I`/`%p` timestamps in backup names and scripts, `TZ` set to a local zone for the whole app, `toLocaleString()` without a `timeZone` in server code
 
 Backups, alerts, DNS and server settings can't be seen from the repo, so the script reminds you to check them.
 
 ## Test results
 
-9 test cases, each answered once with the skill and once without, graded blind. The first 6 were run when the skill was created; the last 3 were added with push-to-deploy and backups:
+11 test cases, each answered once with the skill and once without, graded blind. The first 6 were run when the skill was created, the next 3 were added with push-to-deploy and backups, and the last 2 with zero-downtime deploys and time zones:
 
 | Case | With skill | Without |
 |---|---|---|
@@ -105,9 +107,11 @@ Backups, alerts, DNS and server settings can't be seen from the repo, so the scr
 | One `git push` to GitHub updates the VPS (Arabic) | 6/6 | 3/6 |
 | Checking a database backup to Google Drive, plus a Google Sheet (Arabic) | 6/6 | 6/6 |
 | FastAPI + Postgres: pick a host and set up push-to-deploy | 6/6 | 5/6 |
-| **Total** | **52/52** | **41/52** |
+| The site slows down or drops during each deploy (Arabic) | 7/7 | 7/7 |
+| Yesterday's orders in today's report, email at the wrong hour (Arabic) | 5/5 | 5/5 |
+| **Total** | **64/64** | **53/64** |
 
-Without the skill, the CI answer kept `prisma db push` in the production deploy and a third-party action on `@master`. In the push-to-deploy case it also kept `prisma db push`, deployed as root, and gave no trade-off between GitHub Actions and a second push URL; in the hosting case it stated exact prices as facts. In the 3 new cases the blind grader preferred the skill's answer every time. One run found a bug in the `deploy.sh` template (an empty `MIGRATE_CMD=` didn't turn migrations off); it was fixed and the full deploy test (push, shared files, failed build, health-check rollback, manual rollback, pruning, concurrent deploys) passes again. In a trigger test with neutral prompts it was picked for "git push should update my VPS by itself" and "set up a daily database backup to Google Drive". With the skill, runs take longer and use more tokens.
+Without the skill, the CI answer kept `prisma db push` in the production deploy and a third-party action on `@master`. In the push-to-deploy case it also kept `prisma db push`, deployed as root, and gave no trade-off between GitHub Actions and a second push URL; in the hosting case it stated exact prices as facts. In the last 5 cases the blind grader preferred the skill's answer every time, but the last 2 didn't separate on the checklist: without the skill the model also moved the build to CI, used blue/green and fixed the day boundaries in Cairo time. With the skill, the time-zone fix used a systemd timer that follows daylight saving and sortable UTC backup names, and the zero-downtime answer moved the email worker into its own process. The skill's templates were also tested with requests running during the deploy: blue/green (PM2 or Docker) dropped 0 requests in a normal deploy, a failed health check, a crash on start and a rollback, while the old restart mode dropped most requests during the gap. One run found a bug in the `deploy.sh` template (an empty `MIGRATE_CMD=` didn't turn migrations off); it was fixed and the full deploy test (push, shared files, failed build, health-check rollback, manual rollback, pruning, concurrent deploys) passes again. In a trigger test with neutral prompts it was picked for "git push should update my VPS by itself" and "set up a daily database backup to Google Drive". With the skill, runs take longer and use more tokens.
 
 ## Files
 
@@ -117,11 +121,14 @@ devops-engineer/
 ├── references/
 │   ├── hosting.md              hosting families, rough costs, decision guide, platform limits, databases
 │   ├── recipes.md              Dockerfiles, Compose, Caddy/Nginx, GitHub Actions/GitLab CI, VPS setup, DNS
-│   ├── push-to-deploy.md       git push → live for every platform and stack, deploy script, migrations per ORM, managed DBs
+│   ├── push-to-deploy.md       git push → live for every platform and stack, deploy script, zero-downtime switch modes, migrations per ORM, managed DBs, secrets during deploys
+│   ├── time-and-timezones.md   UTC servers, DB time types, business-zone day boundaries, cron/timers/schedulers and DST, log/backup timestamps, Docker
 │   └── operations.md           monitoring and alerts, backups, restore drill, Sheets/Excel exports, safe deploys, incidents, runbook
 ├── templates/
-│   ├── github-actions-deploy-vps.yml   push to main → checks → SSH deploy (optional build in CI)
-│   ├── deploy.sh                       atomic releases, migrate, health check, auto-rollback, rollback/list
+│   ├── github-actions-deploy-vps.yml   push to main → checks → build in CI → SSH switch (or build on server, or Docker/GHCR)
+│   ├── deploy.sh                       atomic releases, migrate, blue/green / reload / restart, health check before traffic, rollback/list
+│   ├── deploy-docker.sh                blue/green Docker deploys behind nginx, migrations, image pruning, rollback
+│   ├── compose.deploy.yml              the app service deploy-docker.sh runs per slot
 │   ├── setup-push-to-deploy.sh         deploy user, folders, bare repo + hook, one-push-two-remotes commands
 │   ├── ecosystem.config.js             PM2
 │   ├── app.service                     systemd

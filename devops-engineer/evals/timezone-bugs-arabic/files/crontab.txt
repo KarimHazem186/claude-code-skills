@@ -1,0 +1,5 @@
+# m h dom mon dow   command
+# Offer email to all customers every day at 10 AM
+0 10 * * * cd /srv/shop/current && node scripts/send-offer.js >> /srv/shop/shared/logs/offer.log 2>&1
+# Nightly database backup after midnight
+30 22 * * * /srv/shop/current/scripts/backup.sh >> /srv/shop/shared/logs/backup.log 2>&1

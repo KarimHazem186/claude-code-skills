@@ -1,0 +1,32 @@
+# compose.deploy.yml: the app service that deploy-docker.sh runs twice (projects __APP_NAME__-blue and
+# __APP_NAME__-green) for blue/green deploys. Part of the devops-engineer skill templates.
+# IMAGE, IMAGE_TAG and SLOT_PORT are set by deploy-docker.sh; don't hard-code them here.
+# Dockerfile for the image: the multi-stage, non-root recipe (Next.js: output 'standalone').
+services:
+  app:
+    image: ${IMAGE:?set by deploy-docker.sh}:${IMAGE_TAG:?set by deploy-docker.sh}
+    # No container_name: the two slots run side by side for a few seconds during a switch.
+    env_file: __APP_DIR__/shared/.env          # secrets stay on the server (chmod 600), never in the image
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      RUN_JOBS: "0"                            # background jobs run in ONE separate worker, not in both slots
+    ports:
+      # localhost only: nginx on the host is the only way in (Docker would bypass ufw on 0.0.0.0)
+      - "${BIND_IP:-127.0.0.1}:${SLOT_PORT:?set by deploy-docker.sh}:3000"
+    restart: unless-stopped
+    stop_grace_period: 20s                     # SIGTERM, then 20 s for in-flight requests before SIGKILL
+    healthcheck:                               # for `docker ps`; deploy-docker.sh checks HEALTH_PATH itself: use the SAME path
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    # The database is NOT a service here (each slot would get its own). Use a managed DB, or run it in
+    # its own compose project and join its network:
+    # networks: [db]
+# networks:
+#   db: { external: true, name: myapp-db_default }

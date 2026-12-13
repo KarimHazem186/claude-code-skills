@@ -2,7 +2,7 @@
 
 Read this when the user wants deploys to happen by themselves on `git push`, when they push to two remotes by hand, or when you find a deploy hook/script on a server. Product names and flows below were checked in December 2026; platforms change them, so **check the current docs** before giving exact clicks.
 
-The goal is always the same: **one push to the main branch deploys**, the same way every time, without building in the live folder, with migrations run safely, a health check, and a one-step rollback.
+The goal is always the same: **one push to the main branch deploys**, the same way every time, without building in the live folder, with migrations run safely, a health check **before users get the new version**, and a one-step rollback. While a deploy runs, the live site must work exactly as before (section 3b).
 
 ---
 
@@ -26,13 +26,15 @@ The goal is always the same: **one push to the main branch deploys**, the same w
 Template: [`templates/github-actions-deploy-vps.yml`](../templates/github-actions-deploy-vps.yml) + [`templates/deploy.sh`](../templates/deploy.sh), server prepared with [`templates/setup-push-to-deploy.sh`](../templates/setup-push-to-deploy.sh) (`BARE_REPO=0`).
 
 How it works:
-1. Push to `main` → the `check` job runs install, lint, tests, build.
-2. The `deploy` job (in the `production` environment, so its secrets are scoped and can require approval) SSHes to the server as **`deploy`** (not root) with a **deploy-only key** stored in GitHub Secrets, with the server's host key **pinned** (`DEPLOY_KNOWN_HOSTS`, `StrictHostKeyChecking=yes`). Never `StrictHostKeyChecking no`: it lets a fake server receive the code and the commands.
-3. On the server, `deploy.sh deploy <sha>` fetches that exact commit (the server has a **read-only deploy key** on the repo), builds it in `releases/<timestamp>/`, runs migrations, switches `current`, restarts, checks `/health`, and rolls back by itself if the check fails.
+1. Push to `main` → the `check` job runs install, lint, tests.
+2. The `deploy` job (in the `production` environment, so its secrets are scoped and can require approval) **builds in GitHub Actions**, packs the result (no `.env`, no `.git`), and SSHes to the server as **`deploy`** (not root) with a **deploy-only key** stored in GitHub Secrets, with the server's host key **pinned** (`DEPLOY_KNOWN_HOSTS`, `StrictHostKeyChecking=yes`). Never `StrictHostKeyChecking no`: it lets a fake server receive the code and the commands.
+3. On the server, `deploy.sh deploy --artifact app.tgz` unpacks it into `releases/<timestamp>/`, runs migrations, starts it **next to the live version**, checks `/health`, and only then moves nginx to it (blue/green, section 3b). A release that fails the check never gets a request.
 4. `concurrency: deploy-production` (no cancel) makes a second push wait for the first.
 5. A final `curl https://example.com/health` from GitHub confirms the public site (DNS, TLS, proxy) answers.
 
-**Small server (1 GB RAM) or slow builds:** build in CI and ship the result (the commented `deploy-artifact` job: tarball + `deploy.sh deploy --artifact`), or build a Docker image, push it to GHCR and `docker compose pull && up -d` over SSH (recipe "Build an image and deploy to a VPS" in recipes.md). The server then never runs `npm run build`.
+**Build off the live server by default.** `npm ci` + `next build` take most of a 1–2 GB VPS's CPU and RAM for minutes: pages get slow, and the kernel's OOM killer can kill the live app. So the template builds in CI and the server only unpacks and switches. Build on the same OS family and Node major as the server (native modules such as `sharp`, `bcrypt`, Prisma engines). **Build-time values move to GitHub:** the server's `.env` isn't there during a CI build, and `next build`/Vite bake `NEXT_PUBLIC_*`/`VITE_*` into the browser code, so each one must be a GitHub environment **variable** (`vars.*`) passed to the build step, or it ships as `undefined` with no error; build-time secrets (the Server Actions key) are environment secrets. A build that queries the database should stop doing that. Two alternatives in the same workflow file:
+- **`deploy-docker`**: build an image in CI, push it to GHCR (tag = git SHA), and `deploy-docker.sh deploy <sha>` on the server (section 3b).
+- **`deploy-on-server`** (simplest, the server needs a read-only deploy key on the repo): `deploy.sh deploy <sha>` builds in a new release folder with `nice -n 19 ionice -c3` (lowest CPU and disk priority). On 1–2 GB also set `NODE_OPTIONS=--max-old-space-size=1024` in `deploy.env` and add a 2 GB swap file. Tell the user the risk in one line: the site can still slow down during the build.
 
 **What only the owner does** (list it for them, never handle the keys yourself): create the SSH key pair and put the public half on the server, paste the private half and the host key into GitHub Environment secrets (`gh secret set DEPLOY_SSH_KEY --env production < gh-deploy`), add the server's read-only deploy key on GitHub, and protect `main` so the `check` job is required.
 
@@ -44,10 +46,13 @@ How it works:
 /srv/myapp/
 ├── releases/20261213T101500Z/   one folder per deploy; built here while the old one keeps serving
 ├── current -> releases/...      the live version; switched with one atomic rename
+├── blue, green -> releases/...  blue/green slots (ports 3001/3002), each runs its own release
+├── nginx-upstream.conf          one line "server 127.0.0.1:3001;" that deploy.sh rewrites
 ├── shared/.env                  secrets (chmod 600), symlinked into every release
+├── shared/next-assets/          old and new /_next/static files, served by nginx (open tabs keep working)
 ├── shared/uploads/ (storage/)   user files, symlinked; never inside a release
 ├── repo.git                     cached mirror of the repo
-└── deploy.sh + deploy.env       the script and its settings (APP_NAME, PORT, STACK, RESTART...)
+└── deploy.sh + deploy.env       the script and its settings (APP_NAME, STACK, RESTART, SWITCH_MODE...)
 ```
 
 | Rule | How deploy.sh does it |
@@ -55,18 +60,53 @@ How it works:
 | Never build in the live folder | Each deploy gets a new `releases/<id>`; a failed install/build/migration deletes it and the site never notices |
 | Reproducible install | `npm ci` (or `pnpm --frozen-lockfile`, `yarn --immutable`, `composer install --no-dev`, `pip -r requirements.txt` in a venv); fails if there's no lockfile |
 | Safe migrations, once per deploy, before the switch | Detected: `prisma migrate deploy`, `drizzle-kit migrate`, `php artisan migrate --force`, `manage.py migrate`, `alembic upgrade head`; override with `MIGRATE_CMD` |
-| Health check + automatic rollback | Switch → restart → poll `HEALTH_URL` → on failure switch back, restart, delete the broken release, exit non-zero |
+| Health check before users see it | Blue/green: start on the idle slot → poll `HEALTH_PATH` on that port → only then switch nginx; on failure stop the slot, delete the release, exit non-zero (users never noticed). `restart`/`reload` modes: check after the switch, roll back on failure |
 | One deploy at a time | `flock` on `.deploy.lock` (a second deploy waits up to 10 min) |
-| Rollback in one command | `deploy.sh rollback` (previous release + restart + health check); `deploy.sh list` shows what's live |
-| Not as root | Refuses to run as root; restarts via PM2 (user-level) or a narrow sudoers rule for `systemctl restart <app>` |
+| Rollback in one command | `deploy.sh rollback` (the previous release goes live through the same check and switch); `deploy.sh list` shows what's live and which slot runs what |
+| Not as root | Refuses to run as root; PM2 is user-level; narrow sudoers rules for `nginx -t`, `nginx -s reload` and only this app's systemd units |
+| Build doesn't slow the site | Default: built in CI (`--artifact`); on the server: `nice -n 19 ionice -c3` |
 | Only the configured branch | The hook deploys only `refs/heads/$BRANCH`; Actions only runs on `main` |
 | Disk doesn't fill | Keeps the last `KEEP_RELEASES` (5) |
 
-Tested for real (in a container, Node stack): first push live, failed health check → automatic rollback, failed build → live untouched, prune, manual rollback, two concurrent deploys serialized, other-branch push ignored, PM2 fork and cluster mode serving the new release after the switch. The PHP, Python, Go and `--artifact` paths follow the same steps but weren't run; check the first deploy closely.
-
-**Zero downtime:** with PM2 `exec_mode: 'cluster'` + `instances: 2`, `pm2 reload` replaces workers one by one (the app must keep no state in memory). In fork mode or with systemd, the restart is a second or two of errors; acceptable at Starter level. For true blue-green: two ports and switch the nginx upstream, or containers behind the proxy with a health check.
+Tested for real (in a container, Node stack): first push live, failed health check → automatic rollback, failed build → live untouched, prune, manual rollback, two concurrent deploys serialized, other-branch push ignored, and the three switch modes below under load. The PHP, Python, Go, systemd-slot and `--artifact` paths follow the same steps but weren't run; check the first deploy closely.
 
 **A rollback doesn't undo a migration.** That's why migrations must be expand → migrate → contract (section 6).
+
+---
+
+## 3b. No effect on the live site while a deploy runs
+
+"When I push and the server builds, the site gets slow or goes down for a bit" has three causes: the **build** eats the server's CPU/RAM (fix: build in CI, section 2), the **restart gap** (the old process stops before the new one listens), and a **broken release** getting traffic before the health check catches it. `SWITCH_MODE` in `deploy.env` picks how a release goes live:
+
+| `SWITCH_MODE` | How | Restart gap | Broken release gets traffic? | Needs |
+|---|---|---|---|---|
+| **`bluegreen`** (default with PM2/systemd for Node, Python, Go) | Start the new release on the idle slot (3002) while 3001 serves → health-check 3002 directly → rewrite `nginx-upstream.conf` → `nginx -t` + `nginx -s reload` (graceful: in-flight requests finish on the old workers) → wait `DRAIN_SECONDS` → stop the old slot | None | **Never** | PM2 apps `myapp-blue`/`myapp-green` (ecosystem template) or systemd `myapp@blue`/`myapp@green`; nginx `upstream` with the include; sudoers for `nginx -t`/`-s reload` (setup script does it); RAM for two copies for a few seconds |
+| `reload` | PM2 cluster (2+ workers), `pm2 reload` swaps workers one by one | None for a good release | Yes, until the health check rolls back. PM2 waits for the new worker's `listening` event (or `process.send('ready')` with `wait_ready`), but when `listen_timeout` expires it kills the old worker **even if the new one crashed** | No state in memory; `listen_timeout` above the real start time |
+| `restart` | Switch `current`, restart, check, roll back | A few seconds of 502s on every deploy | Yes, until the rollback | Nothing (default for custom `RESTART` commands, PHP, static) |
+
+Measured in throwaway containers (nginx + PM2 + a test app that takes 2 s to start and 200 ms per request, 4 clients requesting every 50 ms through nginx during each deploy):
+
+| Scenario | PM2 `bluegreen` | PM2 `reload` (cluster ×2) | PM2 `restart` (fork) | Docker blue/green (`deploy-docker.sh`) |
+|---|---|---|---|---|
+| Normal deploy | **0** failed of 140 | 0 of 124 | 117 of 173 (502) | **0** of 156 |
+| New release answers 500 (health check fails) | **0** of 292 | 296 of 424 (500 until the rollback) | 477 of 533 | **0** of 360 |
+| New release crashes on start | **0** of 288 | 1077 of 2025 (502: PM2 killed the old worker at `listen_timeout`) | 1065 of 1117 | **0** of 356 |
+| `rollback` | **0** of 128 | 0 of 108 | 128 of 168 | **0** of 144 |
+
+So: **`bluegreen` is the default for a single VPS with nginx**; `reload` is fine when the app is stateless and releases are tested; `restart` only where a short gap is acceptable (Starter, internal tools). Moving an existing PM2 setup to blue/green: switch the ecosystem file to the two slot apps, add the `upstream` block and include to the nginx site (`nginx -t`), run the setup script again (it adds the upstream file and the sudoers rule without touching `shared/.env`), deploy once, then `pm2 delete <old app name>` and `pm2 save`.
+
+**Docker path** ([`templates/deploy-docker.sh`](../templates/deploy-docker.sh) + [`templates/compose.deploy.yml`](../templates/compose.deploy.yml), workflow job `deploy-docker`): CI builds and pushes `ghcr.io/owner/repo:<sha>` → the server pulls that tag (skipped if present) → migrations in a one-off container of the NEW image (`docker compose run --rm app <migrate>`) → the same compose file runs as project `myapp-green` on `127.0.0.1:3002` next to `myapp-blue` → health check → nginx upstream switch → drain → `down` the old project → remove images of this app older than the last `KEEP_IMAGES` deploys (never a global `docker image prune -a`: the server may run other things). Rollback = the previous tag through the same switch, no migrations. The database is not in these projects (each slot would get its own): managed, or its own compose project on a shared network. Ready-made alternatives that do the same: **Kamal 2** (kamal-proxy waits for `/up`, then switches and drains), the **docker-rollout** plugin (scales to two containers behind Traefik/nginx-proxy; no `ports`/`container_name`), **Coolify** (rolling updates with a health check, not for Compose apps) and **Dokploy** (needs a health route configured); check their current docs before recommending one.
+
+**What still breaks users during a deploy, and the fix:**
+
+| Problem | What users see | Fix |
+|---|---|---|
+| Next.js: a tab opened before the deploy asks for the old build's JS chunks, which the new release doesn't have | Blank page, `ChunkLoadError`, buttons that do nothing | nginx serves `/_next/static/` from `shared/next-assets/` first (deploy.sh copies each build there and deletes files older than `NEXT_STATIC_KEEP_DAYS`; Docker: `NEXT_STATIC_PATH` copies them out of the image), falling back to the app. Also set `deploymentId` (or `NEXT_DEPLOYMENT_ID`, e.g. the git SHA) in `next.config`: on a version mismatch the client does a full reload instead of a broken navigation. Platforms: Vercel's Skew Protection. Check the current Next.js docs |
+| Next.js Server Actions: each build gets a new encryption key and new action IDs | "Failed to find Server Action" errors right after a deploy | Set `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (base64 AES key, 16/24/32 bytes: `openssl rand -base64 32`) once and keep it the same for every build and instance. It is read at **build** time: when building in CI it is a GitHub environment secret (Docker: a BuildKit `--secret`, never an `ARG`). `deploymentId` covers old tabs calling removed actions |
+| A migration that drops or renames a column the old version still reads | Errors from the old slot during the switch, and a rollback that can't work | Expand → deploy → contract: add new columns/tables first, deploy code that works with both shapes, drop the old column in a later deploy. Never drop/rename in the same deploy that stops using it (section 6) |
+| Background jobs, queues or cron inside the web app (e.g. a notification sender) | Emails/notifications sent twice while two versions run; a job cut in the middle | ONE worker process outside the web slots: PM2 app `myapp-worker` / systemd `myapp-worker` / compose project `myapp-worker`, restarted once after the switch with `WORKER_RESTART`; it stops on SIGTERM/SIGINT after finishing the current job (`kill_timeout` / `stop_grace_period`). The web slots get `RUN_JOBS=0`. Cron: one schedule in one place (system cron or the worker), never in every instance |
+| Sessions or caches kept in the app's memory | Everyone logged out, carts emptied after each deploy | Keep them in Redis or the database (or signed cookies / JWT with a stable secret) so either slot can serve any user |
+| Websockets | Connections drop when the old slot stops | Clients reconnect automatically (socket.io does); keep `DRAIN_SECONDS` short and accept one reconnect |
 
 ---
 
@@ -98,7 +138,9 @@ It's a stop-gap: pushes from GitHub's web editor, merged pull requests and teamm
 | `pm2 restart … \|\| echo "failed"` | A failed restart looks like a successful deploy | Let it fail; health check after restart |
 | Runs as root | A bug in the app or a dependency's install script = root on the server | `deploy` user; app runs as that user |
 | No lock | Two quick pushes build over each other | `flock` |
-| No health check | "Deployed" while the site shows 502 | `HEALTH_URL` check + automatic rollback |
+| No health check | "Deployed" while the site shows 502 | `HEALTH_PATH` checked on the new version before it gets traffic (blue/green) |
+| `pm2 restart` / `systemctl restart` of the only copy | A few seconds of 502s on every push | Blue/green slots behind nginx (section 3b) |
+| A notification worker or cron inside the app | Jobs run twice while two versions run | One separate worker process, restarted once per deploy (section 3b) |
 | PM2 `PORT` ≠ nginx `proxy_pass` port (e.g. 3002 vs 3004) | 502 Bad Gateway | One number, used in both (and in `deploy.env`) |
 | PM2 `script: 'npm', args: 'run start'` | Signals go to npm, not the app; cluster/zero-downtime reload doesn't work | Run the start file directly (template comments list Next.js, NestJS, Express) |
 | Relative log paths in PM2, no `pm2 save` / `pm2 startup` | Logs land in odd places; app doesn't come back after a reboot | Absolute paths in `shared/logs`, `pm2 save` + `pm2 startup` + `pm2-logrotate` |
@@ -106,10 +148,10 @@ It's a stop-gap: pushes from GitHub's web editor, merged pull requests and teamm
 ### Cutting over from the old setup (in this order)
 
 1. Run the setup script; copy the live `.env` and the uploads folder into `/srv/myapp/shared/` and `chown -R deploy:deploy` them.
-2. Set `PORT` (the one nginx proxies to), `HEALTH_URL` (a route that **exists**; add `/api/health` or use `/` until then) and, if node came from nvm, `PATH` in `deploy.env` (hooks and SSH commands don't read `.bashrc`).
+2. Set `HEALTH_PATH` (a route that **exists**; add `/api/health` or use `/` until then), the slot ports (`BLUE_PORT`/`GREEN_PORT`, free on the server) or, with `SWITCH_MODE=restart`, `PORT` (the one nginx proxies to), and, if node came from nvm, `PATH` in `deploy.env` (hooks and SSH commands don't read `.bashrc`).
 3. Stop the old process **if it ran as root**: `sudo pm2 delete myapp && sudo pm2 save && sudo pm2 unstartup`. Otherwise it keeps the port, the new app can't start (EADDRINUSE), and every deploy rolls back.
 4. Run the first deploy (`deploy.sh deploy main` as `deploy`, or push), check the site, then `pm2 save` + `pm2 startup` as `deploy`.
-5. Point nginx at the same port (and reload) if it differed. Keep the old folder until the new setup has run for a few days.
+5. Put the `upstream` block with the include in the nginx site (`proxy_pass http://myapp;`), `sudo nginx -t && sudo systemctl reload nginx`. Keep the old folder until the new setup has run for a few days.
 
 When you fix an existing setup, **keep what works** (PM2, nginx, the server, the domain): change the deploy mechanics, not the hosting. Moving to another platform or Kubernetes is a separate decision for the user.
 
@@ -207,13 +249,34 @@ On a platform: keep only the CI checks in GitHub Actions; let the platform build
 
 | Template | What it is |
 |---|---|
-| `github-actions-deploy-vps.yml` | Checks + SSH deploy of the pushed commit, pinned host key, concurrency, public health check; optional build-in-CI job |
-| `deploy.sh` | Server deploy: releases, `npm ci`/composer/pip by `STACK`, migrate, build, switch, health check, auto-rollback, prune, `rollback`/`list`, `flock` |
-| `setup-push-to-deploy.sh` | One-time server setup: deploy user, folders, bare repo + hook (optional), sudoers rule, printed next steps |
-| `ecosystem.config.js` | PM2: start file directly, absolute logs, cluster option, memory limit |
-| `app.service` | systemd unit: deploy user, `EnvironmentFile`, `Restart=always`, start commands per stack |
-| `nginx-site.conf` | www→apex, HTTP→HTTPS, proxy to `__PORT__`, websockets, body size, gzip, static caching, Certbot lines |
+| `github-actions-deploy-vps.yml` | Checks, then build in CI + upload + switch (default), or build on the server, or build a Docker image to GHCR; pinned host key, concurrency, public health check |
+| `deploy.sh` | Server deploy: releases, `npm ci`/composer/pip by `STACK` (or `--artifact`), migrate, `SWITCH_MODE` bluegreen/reload/restart, health check before traffic, rollback, prune, `list`, `flock`, keeps old Next.js chunks, restarts the worker once |
+| `deploy-docker.sh` + `compose.deploy.yml` | Blue/green containers: pull the SHA tag, migrate in a one-off container, start on the idle port, check, switch nginx, stop the old, prune this app's old images, `rollback`/`list` |
+| `setup-push-to-deploy.sh` | One-time server setup: deploy user, folders, bare repo + hook (optional), nginx upstream file, narrow sudoers rules, printed next steps |
+| `ecosystem.config.js` | PM2: blue/green slot apps (or one cluster/fork app), start file directly, absolute logs with ISO UTC timestamps, memory limit, optional separate worker |
+| `app.service` | systemd unit: deploy user, `EnvironmentFile`, `Restart=always`, start commands per stack; template-unit notes for blue/green slots |
+| `nginx-site.conf` | `upstream` + the one-line include deploy.sh rewrites, www→apex, HTTP→HTTPS, websockets, body size, gzip, `/_next/static` from the shared folder, Certbot lines |
 | `backup-db.sh` / `restore-db.sh` | Backups and restore tests (operations.md section 3) |
 | Dockerfile / Compose | Already in recipes.md sections 1–3 |
 
-**Fill placeholders from the project, never invent them:** `__APP_NAME__` from `package.json` name or the existing PM2/systemd name; `__PORT__` from the existing PM2 `env.PORT` / `.env` / nginx (and make them one number); `__APP_DIR__` from the existing server path the user shared or `/srv/<app>`; `__DOMAIN__` from the nginx `server_name` or ask; `__START_SCRIPT__` from `scripts.start`. `HEALTH_URL` must point at a route that exists (otherwise every deploy rolls back): use the app's health route, add one (recipes.md section 8), or use `/` until it exists. If a value isn't in the repo or the conversation, ask, or leave the placeholder and list it in the owner's steps. In a sourced settings file (`deploy.env`, `backup.env`), quote values with spaces: `CHECK_SQL="select count(*) from orders"`.
+**Fill placeholders from the project, never invent them:** `__APP_NAME__` from `package.json` name or the existing PM2/systemd name; `__PORT__` (reload/restart modes) from the existing PM2 `env.PORT` / `.env` / nginx (and make them one number), blue/green slot ports that are free on the server; `__IMAGE__` = `ghcr.io/<owner>/<repo>` in lowercase; `__APP_DIR__` from the existing server path the user shared or `/srv/<app>`; `__DOMAIN__` from the nginx `server_name` or ask; `__START_SCRIPT__` from `scripts.start`. `HEALTH_PATH` must point at a route that exists (otherwise no deploy goes live): use the app's health route, add one (recipes.md section 8), or use `/` until it exists. If a value isn't in the repo or the conversation, ask, or leave the placeholder and list it in the owner's steps. In a sourced settings file (`deploy.env`, `backup.env`), quote values with spaces: `CHECK_SQL="select count(*) from orders"`.
+
+---
+
+## 9. Secrets during a deploy
+
+- **The app's `.env` lives only on the server**: `/srv/myapp/shared/.env`, owner `deploy`, `chmod 600`, symlinked into each release (Docker: `env_file`). Never in git, the image, a GitHub secret "just in case", the CI log (no `echo`, no `cat .env`, no `set -x` around secrets) or the chat. GitHub holds only what the pipeline itself needs: the deploy SSH key, the pinned host key, the host/user, and what the CI build reads (public `NEXT_PUBLIC_*` values as environment variables, `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` as a secret). `NEXT_PUBLIC_*` values are public by design; nothing secret goes there.
+- **rclone config** (backups): `chmod 600`, owned by the backup user, with the narrowest scope (Drive `drive.file` in a dedicated folder, an S3/R2 key limited to one bucket). The `age`/`gpg` private key for restores stays off the server.
+- **If the user pastes a secret into the chat:** don't repeat it, don't write it into any file, and tell them to rotate it now (it is in the chat history). Rotate in this order and warn about the side effects:
+
+| Secret | Rotate where | Side effect to tell them |
+|---|---|---|
+| Database password | The DB/provider, then `shared/.env`, then redeploy (or restart both slots) | Short errors if the app runs with the old password between the two steps: change the provider first, update `.env`, deploy right away |
+| Auth/session secret (`NEXTAUTH_SECRET`, `AUTH_SECRET`, `JWT_SECRET`, Laravel `APP_KEY`) | `shared/.env` + deploy | Everyone is logged out; Laravel `APP_KEY` also breaks data encrypted with it (re-encrypt first) |
+| SMTP / email API key | The provider, then `.env` | Emails fail until the new key is in place |
+| VAPID keys (web push) | Generate a new pair, `.env` + deploy | Existing push subscriptions stop working; users must allow notifications again |
+| OAuth client secret / refresh tokens (Google, rclone) | Revoke in the provider's console/account, create new ones, update `.env` / `rclone config` | Users or the backup job must sign in / authorize again |
+| Payment, AI and other API keys | Roll in the provider dashboard (most allow two active keys for a smooth switch) | Calls fail with the old key once it is revoked |
+| Deploy SSH key | New key pair, replace in `authorized_keys` and the GitHub secret, delete the old line | None if done in that order |
+
+  Who could have used it, and what else leaked, is a security incident: hand that part to `security-engineer` (if installed).
