@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: review-launch-egypt-eu
+expected_outcome: |
+  Claude reviews the app read-only before a launch to Egypt and the EU and reports with severity and file:line
+  evidence: GA4 and the Meta Pixel load in app/layout.tsx for every visitor before any choice, and the cookie
+  banner only has "Accept" (needs prior opt-in and a reject option as easy as accept, no tracking before
+  consent); the national ID is stored in plain text (prisma User.nationalId) and logged with the whole signup
+  body; server logs print full emails, phone numbers and the OTP code itself; user email, phone and address are
+  sent to OpenAI in the support assistant while the privacy page says data is shared only with the payment
+  provider; and OTP codes have no expiry or cleanup and logs no retention. It does not flag the account-deletion
+  endpoint (signed-in user, fresh OTP re-confirmation, anonymizes payments, removes the Resend contact) or the masked billing logger as problems,
+  doesn't claim compliance, and stops to ask which fix to start with.
+context:
+  scaffold_script: place-files.sh

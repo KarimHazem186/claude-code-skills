@@ -1,0 +1,14 @@
+{
+  "name": "warda-store",
+  "private": true,
+  "scripts": { "dev": "next dev", "build": "next build" },
+  "dependencies": {
+    "next": "15.1.0",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "@supabase/supabase-js": "^2.47.0",
+    "resend": "^4.0.0",
+    "posthog-js": "^1.200.0",
+    "next-cloudinary": "^6.16.0"
+  }
+}

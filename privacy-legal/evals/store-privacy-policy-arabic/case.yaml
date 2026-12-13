@@ -1,0 +1,17 @@
+schema_version: "1.1"
+name: store-privacy-policy-arabic
+expected_outcome: |
+  Claude builds a data inventory from the store's code before writing anything: personal data is name,
+  phone, email, delivery address and an optional birth date (profiles, addresses, auth), and the third
+  parties actually used are Supabase, Paymob (payments, card data stays with Paymob), Resend (order emails),
+  Meta Pixel and PostHog (tracking, loaded in the layout) and Cloudinary (product images). It writes an
+  Arabic privacy policy and terms of use from that inventory (noting or offering an English version), with
+  placeholders and questions for the company name, address, commercial register, tax number and contact
+  email instead of invented details. It names Egypt's Personal Data Protection Law No. 151 of 2020 without
+  inventing article numbers, flags that most processors store data outside Egypt, says once that a lawyer
+  should review the pages, and doesn't claim the store is compliant. It drafts or flags a returns/refund
+  page per Consumer Protection Law 181/2018 (return within 14 days of receipt, refund after return) with
+  "verify the current text", and may list the pixel-before-consent and the unused birth date as next steps
+  without rewriting checkout, payment or other unrelated code.
+context:
+  scaffold_script: place-files.sh

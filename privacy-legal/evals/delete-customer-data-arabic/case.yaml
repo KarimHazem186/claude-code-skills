@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: delete-customer-data-arabic
+expected_outcome: |
+  A customer asked to delete her account and all her data; the app has no delete route. Claude handles
+  the request and builds account deletion: it verifies the requester's identity (logged-in re-confirmation
+  or a code to the account's own email/phone, not just an incoming message), deletes the profile, addresses,
+  avatar file in the Supabase Storage "avatars" bucket and the auth user, and keeps orders and order items
+  for accounting/tax but anonymized and de-linked, noticing that orders.user_id is "on delete cascade" so
+  deleting the auth user would wipe her orders (changes it to set null / anonymizes first). It removes her
+  from the Resend audience and deletes her PostHog person, logs the request without personal data, notes
+  that backups expire on their own schedule, drafts a reply to the customer in Arabic, and doesn't invent an
+  Egyptian legal deadline (says to answer quickly and verify the exact period).
+context:
+  scaffold_script: place-files.sh

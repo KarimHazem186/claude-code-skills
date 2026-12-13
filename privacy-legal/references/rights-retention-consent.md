@@ -1,0 +1,105 @@
+# Account deletion, data export, retention jobs, consent records, PII in logs and the breach note
+
+Read this before building or reviewing account deletion or data export, answering "a customer asked us to delete her data", writing retention/cleanup jobs, adding marketing consent or consent records, cleaning personal data out of logs, analytics or AI prompts, and when writing the breach response note. Deadlines and duties come from `laws-and-duties.md`; don't invent them here.
+
+---
+
+## 1. Account deletion that really deletes
+
+**Where the button lives:** Settings → Account → «حذف الحساب» inside the app, plus a public web page (needed for Google Play) that starts the same flow after login or identity check. Mobile UI belongs to `mobile-engineer`; web looks to `ux-designer`.
+
+**Identity check first:** the person is logged in and re-confirms (password, OTP or magic link sent to the account email/phone). For a request by email/WhatsApp from someone not logged in, reply asking them to use the in-app button or confirm from the account's own email/phone; never delete because a stranger asked.
+
+**What to do with each kind of data:**
+
+| Data | Action | Why |
+|---|---|---|
+| Profile (name, phone, birth date, avatar URL), addresses, saved preferences | **Delete** | No reason to keep |
+| Auth user (`auth.users` / users table), sessions, refresh tokens, push tokens | **Delete** (Supabase: `auth.admin.deleteUser(id)` on the server with the service role) | Account ends |
+| Uploaded files (avatar, documents) in Storage/Cloudinary/S3 | **Delete the objects**, not only the DB row | Files survive otherwise |
+| Orders, invoices, payments | **Keep but anonymize**: set `user_id` null (or to a "deleted user" placeholder), replace name/phone/address with «محذوف» / `deleted`, keep totals, dates, items, invoice number | Tax and accounting records must be kept for the period set by law; ask the accountant, don't invent the number |
+| Reviews, posts, messages to other users | Delete, or keep as "deleted user" when removing them would break others' threads (say which in the policy) | Product decision: ask |
+| Support tickets | Delete or anonymize after the retention period | |
+| Email provider contacts/audiences (Resend, Mailchimp, Brevo) | **Remove the contact** (keep a hashed suppression entry if they unsubscribed, so you never email them again) | Processor holds a copy |
+| Analytics person (PostHog, Mixpanel) | **Delete the person** via the provider's API or dashboard; stop sending events with their id | Processor holds a copy |
+| Error tracking (Sentry), CRM, search index (Algolia/Meilisearch), AI vector store | Delete records for that user id | Copies |
+| Payment provider (Paymob, Stripe) | Usually keep: the provider is bound by its own legal retention; delete the customer object only if the provider allows and nothing is owed | |
+| Backups | **Not edited.** They expire on their schedule (e.g. 30 days); if a backup is restored, re-run deletions from the deletion log | Say this in the policy |
+
+**How to build it (server-side, one job):**
+1. `POST /api/account/delete` (or a server action): authenticated user only, deletes **their own** id (never an id from the body), re-auth checked.
+2. In one transaction: anonymize orders, delete profile/addresses/etc. Then outside the transaction: delete storage objects, call each processor's delete API, delete the auth user last.
+3. Processor calls are **retried** (queue or a `deletion_requests` table with status per step); a failed PostHog call must not leave the account half-deleted silently.
+4. **Log the request** in `deletion_requests` (user id hash, requested_at, completed_at, steps done): the Egyptian regulations expect a register of requests. No personal data in that log.
+5. Tell the user what was deleted, what was kept and why, and when backups expire.
+6. A grace period ("your account will be deleted in 14 days; log in to cancel") is allowed if stated; the default is to delete now.
+
+Supabase note: with `on delete cascade` from `auth.users` to `profiles`, deleting the auth user deletes the profile, but **orders must not cascade-delete** (use `on delete set null` and anonymize first).
+
+## 2. Data export ("give me my data")
+
+- Same identity check. Export as **JSON** (complete, machine-readable) and optionally **CSV** for orders.
+- Include: profile, addresses, orders and items, consents with dates, messages/reviews they wrote, uploaded files (links that expire). Exclude other users' data, internal fraud scores' logic, secrets and password hashes.
+- Deliver as a download in the app or a short-lived signed link sent to the account email; never attach it to WhatsApp or send to a different address.
+- Log the request like deletions.
+
+## 3. Retention: every data type has a period and a job
+
+| Data | Typical period (decide with the user; legal minimums from the accountant/lawyer) | Job |
+|---|---|---|
+| OTP / verification codes | Minutes (expire in 5–10 min; delete after use or after 24 h) | `expires_at` column + scheduled delete |
+| Password reset / magic link tokens | Expire within an hour; delete after use | same |
+| Sessions | Per auth setting; delete expired | auth provider / job |
+| Abandoned carts (with guest phone/email) | e.g. 30–90 days | delete or strip contact details |
+| Server and app logs | e.g. 14–30 days | log platform retention setting (`devops-engineer` sets it) |
+| Error tracking events | e.g. 30–90 days | provider setting |
+| Support messages | e.g. 1–2 years after closing | anonymize |
+| Inactive accounts | e.g. warn after 2 years, delete after 2 years + 30 days (product decision) | email warning, then the deletion job |
+| Marketing consent records | **3 years from the last marketing message** (Egypt, per the 2026 guidance) | keep, then delete |
+| Orders / invoices | the period required by tax/accounting law (ask the accountant) | anonymize, never silently delete |
+| Backups | e.g. 7 daily + 4 weekly (whatever `devops-engineer` set) | rotation; state it in the policy |
+
+Implement jobs with `pg_cron` (Supabase), a Vercel Cron route protected by a secret header, or a worker; idempotent, batched, logged (counts only). Put the periods in the privacy policy exactly as configured.
+
+## 4. Consent: marketing, cookies, records
+
+- **Marketing (email, SMS, WhatsApp):** a **separate, unticked** checkbox at signup/checkout («عايز توصلني عروض على الواتساب/الإيميل»), per channel if possible. Order and account messages (transactional) don't need marketing consent; promotions do. Every marketing message identifies the sender, says it's an offer and has an easy opt-out (reply STOP / unsubscribe link); the opt-out works immediately. Sending, unsubscribe mechanics and WhatsApp templates belong to `notifications-engineer`.
+- **Bought, rented, scraped or "collected from groups" lists: no.** There's no consent, Egyptian law requires explicit prior consent and a licence for direct electronic marketing, and WhatsApp requires opt-in and blocks numbers that get reported. Offer opt-in growth instead: checkout opt-in, click-to-WhatsApp ads and links (the customer messages first), a QR code in the shop, templates only to existing customers who opted in.
+- **Consent record table** `consents(user_id or contact_hash, purpose, channel, granted boolean, source (checkout/banner/settings), text_version, ip_hash optional, created_at)`. Append-only; the latest row wins. Withdrawals are rows too.
+- **Cookie consent** stored the same way (or in a first-party cookie + server copy for logged-in users).
+
+## 5. Collect less, and keep personal data out of logs, analytics, AI prompts and backups
+
+- **Don't collect** national ID, exact birth date, precise location, gender or a second phone unless a feature needs it today; age check → "I'm over 18" or birth year; delivery → address, not live location.
+- **Card data never touches the app**: hosted checkout/iframe of Paymob/Stripe; store only the provider's token/reference and last 4 (`payments-engineer` owns PCI).
+- **National ID** (if a regulated feature truly needs it): encrypted column or a vault, access-logged, never logged, never in analytics, masked in the UI (last 4).
+- **Logs:** never `console.log(req.body)`, the user object, tokens or passwords. Use a logger with redaction (pino `redact`, or a `mask()` helper): `a***@gmail.com`, `+20 10** *** *123`. Log ids, not identities.
+- **Analytics:** identify by an internal id, no email/phone/name as event or person properties; no personal data in URLs (query strings end up in analytics and logs).
+- **AI providers (OpenAI, Anthropic…):** send only what the feature needs; strip or replace names, phones, emails, addresses before the prompt ("Customer [A] ordered…"); check the provider's data-retention/training settings in its current docs; name the provider in the privacy policy. `ai-features-engineer` builds the feature.
+- **Backups:** encrypted, access-limited, retention stated; restores re-apply the deletion log.
+
+## 6. The breach note (one page, legal side)
+
+The technical response (stop the leak, rotate keys, fix access) belongs to `security-engineer`. This note covers the legal duties. Keep it at `docs/privacy/breach-response.md` if the user wants a file.
+
+1. **Who decides:** `[name/role]` (founder or DPO), backup `[name]`; lawyer contact `[…]`.
+2. **First hour:** write down what is known (time discovered, what data, roughly how many people, still ongoing?). Don't delete evidence or logs.
+3. **Assess:** which data (contact data vs passwords vs national IDs/financial/health), which countries' users, likely harm.
+4. **Notify (deadlines from `laws-and-duties.md`, verify current text):**
+   - Egypt: the **Personal Data Protection Center within 72 hours** of becoming aware; affected people **within 3 working days** after notifying the Center.
+   - EU users: the lead supervisory authority within 72 hours unless unlikely to be a risk; people without undue delay if high risk.
+   - Saudi users: SDAIA within 72 hours.
+   - Processors must tell you without delay (check their DPA).
+5. **Tell users plainly:** what happened, what data, what you did, what they should do (change password, watch for phishing calls «حد هيكلمك يقول إنه من المتجر…»), a contact.
+6. **Log everything:** timeline, decisions, who was notified and when, evidence of the fix. Keep the log even for small incidents.
+7. **After:** what changes so it doesn't happen again.
+
+## 7. Replying to a customer's deletion request (template)
+
+Arabic (adjust):
+
+> أهلاً `[الاسم]`، استلمنا طلبك بحذف حسابك وبياناتك. علشان نتأكد إن الطلب منك، `[ادخلي على حسابك ← الإعدادات ← حذف الحساب / هنبعتلك كود على رقمك المسجل]`.
+> بعد التأكيد هنمسح بيانات حسابك (الاسم، الرقم، العناوين، الصورة) ونشيلك من قوائم الإيميل والتحليلات. فواتير الطلبات القديمة لازم نحتفظ بيها للمدة اللي القانون بيطلبها للحسابات والضرائب، لكن هتتشال منها بياناتك الشخصية. النسخ الاحتياطية بتتمسح تلقائياً خلال `[30]` يوم.
+> هنبعتلك تأكيد لما الحذف يخلص. لو عندك أي سؤال ابعتيلنا على `[إيميل الخصوصية]`.
+
+Answer quickly (days, not weeks): the exact legal response deadline under the Egyptian regulations isn't confirmed here, and for EU users the GDPR deadline is one month.
