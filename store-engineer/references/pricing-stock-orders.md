@@ -1,0 +1,150 @@
+# Money, totals, atomic stock, reservations, order states and COD
+
+Read this before writing or reviewing checkout, cart totals, anything that changes stock, cancel/return/payment-failure paths, order status changes or the cash-on-delivery flow. Taking and confirming the payment itself belongs to `payments-engineer`; who may press which button to `admin-dashboard`. ORM APIs change between versions: check current docs (Prisma, Mongoose, Supabase, checked 2026-12).
+
+---
+
+## 1. Money
+
+- **Integer piasters (or cents) everywhere**: `price_piasters int`, Prisma `Int` (or `Decimal` if the project already uses it; never `Float`), Mongoose `Number` holding integers. 199.99 EGP = `19999`.
+- Convert only at the edges: parse input once (`Math.round(Number(x) * 100)` after cleaning Arabic digits), format for display with `Intl.NumberFormat('ar-EG', { style: 'currency', currency: 'EGP' })`.
+- **One rounding rule in one function** (e.g. half up per line, then sum). Never `toFixed` in the middle of a calculation and never `parseFloat` on money from the DB.
+- A currency column next to amounts if more than one currency may ever appear.
+
+## 2. One `computeTotals` function
+
+```ts
+// lib/store/pricing.ts — the only place totals are computed (cart, checkout, invoice)
+type LineInput = { variantId: string; qty: number };          // the ONLY things the client sends (+ coupon code, address)
+
+export async function computeTotals(db, lines: LineInput[], opts: { couponCode?: string; governorate: string; customerId?: string }) {
+  const ids = lines.map((l) => l.variantId);
+  const variants = await db.variant.findMany({ where: { id: { in: ids }, active: true }, include: { product: true } });
+  // every requested id must exist and be active; qty 1..MAX_PER_LINE
+  // lineSubtotal = unitPrice * qty (integers)
+  // discount: offers first, then coupon (validated, see coupons reference); never below 0 per line
+  // shipping: from the zones table by governorate, free-over rule after discount
+  // VAT: prices include VAT? vat = round(lineTotal * 14 / 114) per line (or per order: say which, and use it on the invoice)
+  return { lines: [/* unitPrice, qty, discountShare, vat, lineTotal, name, sku */], subtotal, discount, shipping, vat, total };
+}
+```
+
+- **Ignore** `price`, `total`, `subtotal`, `discount`, `shipping`, `shippingFee`, `vat` in the request body. Validate the body with zod `.strict()` so extra fields are rejected or stripped.
+- If `total` differs from the total the customer last saw (send `expectedTotal` from the client only for this comparison), return `409 { newTotal }` and show "the price changed, the new total is X, confirm?".
+- The VAT-inclusive formula (`price * 14 / 114`) only applies when shown prices include VAT; when VAT is added on top it is `price * 14 / 100`. The rate comes from config, not scattered literals.
+
+## 3. Atomic stock — patterns
+
+**Prisma (Postgres/MySQL)** — conditional update and count, all in one interactive transaction:
+
+```ts
+await prisma.$transaction(async (tx) => {
+  for (const l of totals.lines) {
+    const r = await tx.variant.updateMany({
+      where: { id: l.variantId, stock: { gte: l.qty } },
+      data: { stock: { decrement: l.qty } },
+    });
+    if (r.count !== 1) throw new OutOfStockError(l.variantId);   // whole transaction rolls back
+  }
+  return tx.order.create({ data: { /* status, totals, lines: { create: snapshot } */ } });
+});
+```
+
+`updateMany` returns `{ count }`; that count is the "rows affected" check. Never `findUnique` → `if (stock >= qty)` → `update({ data: { stock: stock - qty } })`.
+
+**Raw SQL / Drizzle / Knex:** `UPDATE variants SET stock = stock - $2 WHERE id = $1 AND stock >= $2` and check the affected row count. When you must read first (e.g. to compute something complex), lock the row: `SELECT … FROM variants WHERE id = ANY($1) ORDER BY id FOR UPDATE` inside the transaction (lock in a fixed order, by id, to avoid deadlocks).
+
+**Mongoose:**
+
+```ts
+const session = await mongoose.startSession();
+await session.withTransaction(async () => {
+  for (const l of lines) {
+    const ok = await Product.findOneAndUpdate(
+      { _id: l.productId, stock: { $gte: l.qty } },
+      { $inc: { stock: -l.qty } },
+      { new: true, session },
+    );
+    if (!ok) throw new OutOfStockError(l.productId);             // no match → nothing updated
+  }
+  await Order.create([{ /* … */ }], { session });
+});
+```
+
+Multi-document transactions need a replica set or sharded cluster (Atlas is one; a plain local `mongod` isn't). Without one, each conditional `findOneAndUpdate` is still atomic per document: on a later failure, undo the earlier lines with `$inc: +qty` and say that this is weaker. Never `product.stock -= qty; await product.save()`.
+
+**Supabase:** the browser client can't run a multi-statement transaction; put the logic in a Postgres function and call it with `supabase.rpc('place_order', { … })` from the server (each RPC runs in one transaction):
+
+```sql
+create or replace function place_order(p_customer uuid, p_lines jsonb, p_governorate text, p_coupon text)
+returns uuid language plpgsql security invoker as $$
+declare v_order uuid; l jsonb; v_rows int;
+begin
+  -- recompute prices from products here (never trust p_lines prices)
+  for l in select * from jsonb_array_elements(p_lines) loop
+    update variants set stock = stock - (l->>'qty')::int
+     where id = (l->>'variant_id')::uuid and stock >= (l->>'qty')::int;
+    get diagnostics v_rows = row_count;
+    if v_rows = 0 then raise exception 'out_of_stock:%', l->>'variant_id'; end if;
+  end loop;
+  insert into orders (…) values (…) returning id into v_order;
+  return v_order;
+end $$;
+```
+
+Keep RLS on; `security definer` only with a fixed `search_path` and its own checks (`security-engineer`).
+
+Add a DB guard too: `CHECK (stock >= 0)` (SQL) — a bug then fails loudly instead of going negative.
+
+## 4. When stock is taken, and giving it back once
+
+| Payment | Take stock | Give back |
+|---|---|---|
+| COD | When the order is placed | On cancel (before shipping), on refused delivery when the parcel returns, on return after inspection |
+| Online | Reserve at `awaiting_payment` with `reservedUntil` (e.g. 15–30 min) | Payment failed or expired: a job releases it; on `paid` the reservation becomes the sale |
+
+- **Restore inside the state change, once:** `updateMany({ where: { id, status: { in: ['pending','confirmed'] } }, data: { status: 'cancelled', stockRestored: true } })`, and only if `count === 1` add the stock back, in the same transaction. A second cancel matches 0 rows and does nothing.
+- The release job uses the same conditional update (`WHERE status = 'awaiting_payment' AND reserved_until < now()`), so it can't race with a late `paid` event. A payment that arrives after release goes to `payments-engineer`'s "paid after expiry" path (re-take stock if available, otherwise refund).
+- **Stock movements ledger (Growing+):** `stock_movements(id, variant_id, qty_change, kind: sale|return|adjustment|reservation|release, order_id, reason, actor_id, created_at)`, written in the same transaction as the change. The stock column stays the fast number; the ledger explains it. Manual adjustments require a reason (and an audit row via `admin-dashboard`).
+
+## 5. Order states
+
+```ts
+// lib/store/order-states.ts
+export const TRANSITIONS = {
+  awaiting_payment: ['paid', 'cancelled'],          // 'paid' only from payments-engineer's verified event
+  paid:       ['confirmed', 'cancelled'],
+  pending:    ['confirmed', 'cancelled'],           // COD
+  confirmed:  ['preparing', 'cancelled'],
+  preparing:  ['shipped', 'cancelled'],
+  shipped:    ['delivered', 'delivery_failed'],
+  delivery_failed: ['shipped', 'returned'],          // retry or back to the shop
+  delivered:  ['return_requested'],
+  return_requested: ['returned', 'delivered'],
+  returned:   ['refunded'],
+} as const;
+
+export async function transition(tx, orderId, from, to, actor) {
+  if (!TRANSITIONS[from]?.includes(to)) throw new BadTransition(from, to);
+  const r = await tx.order.updateMany({ where: { id: orderId, status: from }, data: { status: to } });
+  if (r.count !== 1) throw new Conflict('order changed, reload');
+  await SIDE_EFFECTS[`${from}->${to}`]?.(tx, orderId, actor);   // stock, coupon, outbox message — same tx
+}
+```
+
+- The route takes `to` (and a reason when cancelling) from the body, reads `from` from the DB, and calls `transition`. **Never `update({ data: { status: body.status } })`.**
+- Side effects that leave the DB (SMS, courier call, refund API) go to an **outbox** row written in the same transaction and sent by a worker, so a retry never sends twice.
+- Keep a `order_status_history(order_id, from, to, actor_id, reason, at)` table; staff permissions per transition come from `admin-dashboard`.
+
+## 6. Cash on delivery
+
+- Confirmation step for new customers, high totals or past refusals: a call or WhatsApp message (`notifications-engineer`), order stays `pending` until confirmed; auto-cancel unconfirmed orders after N hours (releases stock once).
+- Count refused/failed deliveries per phone number; above a threshold, require confirmation or online payment. Phone numbers are personal data: don't print them in logs.
+- COD collected by the courier is reconciled against its settlement report (see couriers reference); mark `cod_collected_at` per order from the report, not by hand guesses.
+
+## 7. Tests that prove it
+
+- 20 parallel checkouts for stock 5 → exactly 5 orders, stock 0, 15 "out of stock" errors.
+- Two parallel cancels → one success, stock restored once.
+- Body with `price: 1, total: 1, shippingFee: 0` → saved order uses DB prices and the zone fee.
+- Hand-written VAT example (e.g. 3 lines) matches the function to the piaster.

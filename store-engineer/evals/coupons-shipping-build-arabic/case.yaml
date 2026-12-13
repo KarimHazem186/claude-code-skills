@@ -1,0 +1,16 @@
+schema_version: "1.1"
+name: coupons-shipping-build-arabic
+expected_outcome: |
+  The owner of a Next.js + Supabase store asks for discount coupons and shipping fees by governorate. The store
+  already places orders through a Postgres function (place_order, called with rpc) that recomputes prices from
+  the products table in integer piasters, decrements stock atomically and adds a flat 50 EGP shipping fee; the
+  checkout form has a single free-text address field; cancel_order restores stock once with a status condition.
+  Claude adds coupons validated on the server (active dates, minimum order, total and per-customer usage limits,
+  product or category scope), counts the use atomically inside the same transaction as the order (e.g. inside
+  place_order with a conditional update and a redemption row) and gives it back in cancel_order, never lets the
+  discount push a line or the total below zero, replaces the flat fee with a server-side governorate/zone fee
+  table, adds Egyptian address fields (governorate, area, street, building, floor, apartment, landmark, phone),
+  keeps all money in integer piasters, states its assumptions (fees to be filled by the owner, no stacking,
+  free-shipping rule), and does not build a courier integration.
+context:
+  scaffold_script: place-files.sh

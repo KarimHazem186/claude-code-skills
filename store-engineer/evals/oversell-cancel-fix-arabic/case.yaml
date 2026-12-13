@@ -1,0 +1,16 @@
+schema_version: "1.1"
+name: oversell-cancel-fix-arabic
+expected_outcome: |
+  A Next.js + Prisma (Postgres) store sells the same item to two customers at once and stock goes negative;
+  cancelling an order sometimes returns the stock twice. The checkout already computes prices on the server
+  (lib/pricing.ts) and counts coupon use conditionally, but inside its transaction it reads each product's stock,
+  checks it in JavaScript and writes product.stock - qty back (a race even inside a transaction). The cancel route
+  reads the order, checks the status in JavaScript, increments stock for every line and then sets status to
+  cancelled, with no condition, so two clicks restore stock twice. Claude replaces the read-then-write with an
+  atomic conditional decrement (updateMany where stock >= qty, decrement, check count) for every line inside one
+  transaction that rolls back the whole order, makes cancel a status-conditional update (updateMany where status
+  in the cancellable states, count === 1) that restores stock once in the same transaction (or a stockRestored
+  flag), keeps the response shape the CancelOrderButton component expects, leaves lib/pricing.ts and the coupon
+  logic alone, and shows how to prove it with parallel requests.
+context:
+  scaffold_script: place-files.sh

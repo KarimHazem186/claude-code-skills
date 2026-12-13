@@ -1,0 +1,58 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id     String  @id @default(cuid())
+  email  String  @unique
+  role   String  @default("customer") // customer | staff | owner
+  orders Order[]
+}
+
+model Product {
+  id     String      @id @default(cuid())
+  name   String
+  sku    String      @unique
+  price  Int         // piasters
+  stock  Int
+  items  OrderItem[]
+}
+
+model Coupon {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  percent   Int
+  maxUses   Int
+  usedCount Int      @default(0)
+  startsAt  DateTime
+  endsAt    DateTime
+}
+
+model Order {
+  id          String      @id @default(cuid())
+  userId      String
+  user        User        @relation(fields: [userId], references: [id])
+  status      String      @default("pending") // pending | confirmed | shipped | delivered | cancelled | refunded
+  governorate String
+  shippingFee Int
+  vat         Int
+  total       Int
+  couponCode  String?
+  items       OrderItem[]
+  createdAt   DateTime    @default(now())
+}
+
+model OrderItem {
+  id        String  @id @default(cuid())
+  orderId   String
+  order     Order   @relation(fields: [orderId], references: [id])
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+  unitPrice Int
+  quantity  Int
+}

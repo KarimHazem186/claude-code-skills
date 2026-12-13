@@ -1,0 +1,45 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Category {
+  id       String    @id @default(cuid())
+  name     String    @unique
+  products Product[]
+}
+
+model Product {
+  id         String      @id @default(cuid())
+  sku        String      @unique
+  name       String
+  price      Int         // piasters
+  stock      Int         @default(0)
+  active     Boolean     @default(true)
+  categoryId String?
+  category   Category?   @relation(fields: [categoryId], references: [id])
+  items      OrderItem[]
+  updatedAt  DateTime    @updatedAt
+}
+
+model Order {
+  id        String      @id @default(cuid())
+  status    String      @default("pending")
+  total     Int
+  items     OrderItem[]
+  createdAt DateTime    @default(now())
+}
+
+model OrderItem {
+  id        String  @id @default(cuid())
+  orderId   String
+  order     Order   @relation(fields: [orderId], references: [id])
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+  unitPrice Int
+  quantity  Int
+}

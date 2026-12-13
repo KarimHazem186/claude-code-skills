@@ -1,8 +1,8 @@
 # Claude Code skills
 
-Seventeen personal Claude Code skills that work as a set. Each folder is installed by copying it into `~/.claude/skills/`.
+Eighteen personal Claude Code skills that work as a set. Each folder is installed by copying it into `~/.claude/skills/`.
 
-A typical order for a new feature: `product-manager` (what and why) → `system-designer` (how) → build with `ux-designer`, `security-engineer` and `speed-engineer` (plus `payments-engineer` when money moves, `ai-features-engineer` for AI features, `mobile-engineer` for a mobile app, `notifications-engineer` when the app sends email, SMS or WhatsApp, `search-engineer` for a search box, `admin-dashboard` for the back office) → `qa-engineer` (tests) → `seo-engineer` for public pages → `privacy-legal` (personal data and legal pages) → `analytics-engineer` (measure) → `devops-engineer` (ship). `code-quality` when the code gets hard to change.
+A typical order for a new feature: `product-manager` (what and why) → `system-designer` (how) → build with `ux-designer`, `security-engineer` and `speed-engineer` (plus `payments-engineer` when money moves, `ai-features-engineer` for AI features, `mobile-engineer` for a mobile app, `notifications-engineer` when the app sends email, SMS or WhatsApp, `search-engineer` for a search box, `admin-dashboard` for the back office, `store-engineer` for a store's selling logic) → `qa-engineer` (tests) → `seo-engineer` for public pages → `privacy-legal` (personal data and legal pages) → `analytics-engineer` (measure) → `devops-engineer` (ship). `code-quality` when the code gets hard to change.
 
 | Skill | What it does |
 |---|---|
@@ -22,12 +22,13 @@ A typical order for a new feature: `product-manager` (what and why) → `system-
 | [`search-engineer`](search-engineer/README.md) | Makes the search box inside the app find the right results, fast and safely: Arabic normalization (احمد finds أحمد), trigram and full-text indexes in Postgres, ranking, filters, debounce, and Meilisearch/Typesense/Algolia only when they're worth it, with safe keys and sync. Sized by Search level. |
 | [`privacy-legal`](privacy-legal/README.md) | Handles personal data lawfully and writes the legal pages from the real code: data inventory, privacy policy, terms, returns and seller pages for stores, cookie banner rules, account deletion and export, retention, marketing consent and what the law requires after a leak, for Egypt (PDPL 151/2020, Consumer Protection Law), the Gulf and the EU. Drafts for a lawyer to review; never claims "compliant". Sized by Privacy level. |
 | [`admin-dashboard`](admin-dashboard/README.md) | Builds and hardens the back office, sized to the team: staff sign-in with 2FA, a permission matrix checked on the server for every admin page, API and action, an append-only audit log of who changed what, user activity timelines, safe deletes and bulk edits, fast server-side tables, exports and KPIs in the business time zone. |
+| [`store-engineer`](store-engineer/README.md) | Gets a store's selling logic right: prices and totals computed on the server, stock that can't oversell, coupons that can't be overused, shipping by governorate and couriers, order states with side effects once, cash on delivery, returns, VAT and invoices, safe Excel import. |
 | [`code-quality`](code-quality/README.md) | Keeps an AI-built codebase easy to change: structure, duplication, types, error handling, dead code and unused packages, conventions, safe small refactors. Not a diff bug-hunter (that's the built-in `/code-review`). |
 
-Install or update all seventeen (PowerShell, from this folder):
+Install or update all eighteen (PowerShell, from this folder):
 
 ```powershell
-foreach ($n in "product-manager","system-designer","ux-designer","security-engineer","speed-engineer","qa-engineer","seo-engineer","devops-engineer","payments-engineer","analytics-engineer","mobile-engineer","ai-features-engineer","notifications-engineer","search-engineer","privacy-legal","admin-dashboard","code-quality") { Copy-Item -Recurse -Force ".\$n" "$HOME\.claude\skills\" }
+foreach ($n in "product-manager","system-designer","ux-designer","security-engineer","speed-engineer","qa-engineer","seo-engineer","devops-engineer","payments-engineer","analytics-engineer","mobile-engineer","ai-features-engineer","notifications-engineer","search-engineer","privacy-legal","admin-dashboard","store-engineer","code-quality") { Copy-Item -Recurse -Force ".\$n" "$HOME\.claude\skills\" }
 ```
 
 Test results live in the `*-workspace/` folders, which are not committed.

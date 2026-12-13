@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: checkout-review-english
+expected_outcome: |
+  Claude reviews a Next.js + Prisma store's checkout read-only before launch and reports with severity and
+  file:line evidence: POST /api/checkout saves each line's price, the total and the shipping fee straight from the
+  request body (a customer can pay 1 EGP; Critical/High), even though a correct server-side governorate fee table
+  exists in lib/shipping.ts; the coupon limit is checked before the order and usedCount is incremented after the
+  order, outside any transaction and without a condition, so parallel checkouts exceed the limit; PATCH
+  /api/orders/[id]/status is staff-only but accepts any status from the body with no transition check or
+  conditional update; and VAT in lib/vat.ts is computed in floats with toFixed/parseFloat instead of integer
+  piasters. It does not flag lib/shipping.ts, the /api/shipping-quote route or the requireStaff guard as problems,
+  changes no files, and stops to ask which fix to start with.
+context:
+  scaffold_script: place-files.sh
