@@ -1,0 +1,18 @@
+$ git log --oneline -8
+b81c4f3 pricing: percent coupon applies to subtotal only (+ regression test)
+5e07a13 admin: export orders CSV
+7d2a9e0 pricing: support percent coupons
+1c9f2b8 checkout: shipping by governorate
+...
+
+$ git show 7d2a9e0 -- lib/pricing.ts   (the buggy version, live Dec 9-12)
+-  if (coupon?.kind === 'fixed') discount = Math.min(coupon.value, subtotal);
+-  const vat = Math.round(((subtotal - discount) * VAT_RATE) / 100);
+-  const total = subtotal - discount + vat + shippingPiasters;
++  if (coupon?.kind === 'fixed') discount = Math.min(coupon.value, subtotal);
++  const vat = Math.round(((subtotal - discount) * VAT_RATE) / 100);
++  const gross = subtotal - discount + vat + shippingPiasters;
++  if (coupon?.kind === 'percent') discount = Math.round((gross * coupon.value) / 100);
++  const total = coupon?.kind === 'percent' ? gross - discount : gross;
+
+(fixed coupons were not affected; percent coupons were taken off subtotal + VAT + shipping, and VAT was not reduced)

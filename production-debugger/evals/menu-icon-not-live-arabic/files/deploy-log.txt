@@ -1,0 +1,13 @@
+GitHub Actions - workflow "deploy" - run #41 - triggered by push to main
+2026-12-11 18:02:11Z  Deploy over SSH
+2026-12-11 18:02:14Z  From github.com:myshop/myshop
+2026-12-11 18:02:14Z     2d81c55..4b7e019  main -> origin/main
+2026-12-11 18:02:15Z  Updating 2d81c55..4b7e019
+2026-12-11 18:03:40Z  > myshop@ build
+2026-12-11 18:03:40Z  > next build
+2026-12-11 18:04:52Z  ✓ Compiled successfully
+2026-12-11 18:05:05Z  [PM2] Applying action reloadProcessId on app [myshop](ids: [ 0 ])
+2026-12-11 18:05:06Z  [PM2] [myshop](0) ✓
+2026-12-11 18:05:06Z  deployed 4b7e019
+2026-12-11 18:05:06Z  Job succeeded
+(no runs since)

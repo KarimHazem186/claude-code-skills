@@ -1,0 +1,73 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum PaymentMethod {
+  cod
+  card
+}
+
+enum OrderStatus {
+  pending
+  confirmed
+  shipped
+  delivered
+  cancelled
+}
+
+enum PaymentStatus {
+  unpaid
+  paid
+  refunded
+  partially_refunded
+}
+
+model Customer {
+  id     String  @id @default(cuid())
+  name   String
+  email  String  @unique
+  phone  String
+  orders Order[]
+}
+
+model Coupon {
+  id       String  @id @default(cuid())
+  code     String  @unique
+  kind     String  // 'percent' | 'fixed'
+  value    Int     // percent (e.g. 10) or piasters
+  orders   Order[]
+}
+
+model Order {
+  id                String        @id @default(cuid())
+  number            Int           @unique @default(autoincrement())
+  customerId        String
+  customer          Customer      @relation(fields: [customerId], references: [id])
+  couponId          String?
+  coupon            Coupon?       @relation(fields: [couponId], references: [id])
+  subtotalPiasters  Int
+  discountPiasters  Int           @default(0)
+  shippingPiasters  Int
+  vatPiasters       Int
+  totalPiasters     Int
+  paymentMethod     PaymentMethod
+  paymentStatus     PaymentStatus @default(unpaid)
+  status            OrderStatus   @default(pending)
+  createdAt         DateTime      @default(now())
+  lines             OrderLine[]
+}
+
+model OrderLine {
+  id                String @id @default(cuid())
+  orderId           String
+  order             Order  @relation(fields: [orderId], references: [id])
+  productId         String
+  nameSnapshot      String
+  unitPricePiasters Int
+  qty               Int
+}

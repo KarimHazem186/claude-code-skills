@@ -1,0 +1,10 @@
+[
+  { "id": "p101", "name_en": "Turkish coffee 250g", "name_ar": "قَهْوَة تركي ٢٥٠ جرام", "category": "coffee", "price_piasters": 21000, "active": true },
+  { "id": "p102", "name_en": "Espresso beans", "name_ar": "بن إسبريسو", "category": "coffee", "price_piasters": 34000, "active": true },
+  { "id": "p103", "name_en": null, "name_ar": "قهوه فرنساوي", "category": "coffee", "price_piasters": 19500, "active": true },
+  { "id": "p104", "name_en": "Green tea", "name_ar": null, "category": "tea", "price_piasters": 6500, "active": true },
+  { "id": "p105", "name_en": "Coffee mug", "name_ar": "مَج قهوة", "category": "kitchen", "price_piasters": 12000, "active": true },
+  { "id": "p106", "name_en": "Sugar 1kg", "name_ar": "سكر ١ كيلو", "category": null, "price_piasters": 3500, "active": true },
+  { "id": "p107", "name_en": "Instant coffee", "name_ar": "نسكافيه أصلي", "category": "coffee", "price_piasters": 9000, "active": false },
+  { "id": "p108", "name_en": "Rice 5kg", "name_ar": "أرز ٥ كيلو", "category": "grocery", "price_piasters": 21500, "active": true }
+]

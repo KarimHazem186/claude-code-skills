@@ -1,0 +1,28 @@
+0|myshop  | 2026-12-12T19:41:02.118Z  ▲ Next.js 15.1.0 - Local: http://localhost:3000
+0|myshop  | 2026-12-12T19:41:02.120Z  ✓ Ready in 412ms
+0|myshop  | 2026-12-12T19:52:37.904Z  POST /api/checkout user=mona.ali@example.com phone=01012345678 cart=c_8812
+0|myshop  | 2026-12-12T19:52:38.011Z  checkout failed {
+0|myshop  |   orderId: 'ord_20431',
+0|myshop  |   err: TypeError [ERR_INVALID_ARG_TYPE]: The "key" argument must be of type string or an instance of ArrayBuffer, Buffer, TypedArray, DataView, KeyObject, or CryptoKey. Received undefined
+0|myshop  |       at new Hmac (node:internal/crypto/hash:146:9)
+0|myshop  |       at Object.createHmac (node:crypto:168:10)
+0|myshop  |       at signCheckout (/srv/myshop/.next/server/chunks/lib_paymob_ts.js:1:412)
+0|myshop  |       at createPaymentKey (/srv/myshop/.next/server/chunks/lib_paymob_ts.js:1:690)
+0|myshop  |       at POST (/srv/myshop/.next/server/app/api/checkout/route.js:1:1290) {
+0|myshop  |     code: 'ERR_INVALID_ARG_TYPE'
+0|myshop  |   }
+0|myshop  | }
+0|myshop  | 2026-12-12T19:52:38.013Z  POST /api/checkout 500 in 109ms
+0|myshop  | 2026-12-12T20:03:15.552Z  GET /api/me 200 authorization=Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1XzQ0MSJ9.c2lnbmF0dXJlX2V4YW1wbGU
+0|myshop  | 2026-12-12T20:03:19.230Z  POST /api/checkout user=omar.s@example.com phone=01198765432 cart=c_8820
+0|myshop  | 2026-12-12T20:03:19.301Z  checkout failed {
+0|myshop  |   orderId: 'ord_20432',
+0|myshop  |   err: TypeError [ERR_INVALID_ARG_TYPE]: The "key" argument must be of type string or an instance of ArrayBuffer, Buffer, TypedArray, DataView, KeyObject, or CryptoKey. Received undefined
+0|myshop  |       at Object.createHmac (node:crypto:168:10)
+0|myshop  |       at signCheckout (/srv/myshop/.next/server/chunks/lib_paymob_ts.js:1:412)
+0|myshop  | }
+0|myshop  | 2026-12-12T20:03:19.302Z  POST /api/checkout 500 in 71ms
+0|myshop  | 2026-12-13T08:15:44.870Z  GET /ar/products 200 in 38ms
+0|myshop  | 2026-12-13T08:16:02.417Z  POST /api/checkout user=nour.h@example.com phone=01234567890 cart=c_8851
+0|myshop  | 2026-12-13T08:16:02.488Z  checkout failed { orderId: 'ord_20433', err: TypeError [ERR_INVALID_ARG_TYPE]: The "key" argument must be of type string ... Received undefined }
+0|myshop  | 2026-12-13T08:16:02.489Z  POST /api/checkout 500 in 72ms

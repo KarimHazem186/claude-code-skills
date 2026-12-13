@@ -1,0 +1,15 @@
+$ git status -sb
+## main...origin/main [ahead 1]
+
+$ git log --oneline -5
+9f3c2a1 (HEAD -> main) fix menu icon color in Arabic header
+4b7e019 (origin/main) add Arabic translations for checkout
+2d81c55 product page: show stock badge
+7a0e3f2 header: RTL support
+c19b8d4 initial shop
+
+$ git show --stat 9f3c2a1
+commit 9f3c2a1
+    fix menu icon color in Arabic header
+ components/Header.tsx | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)

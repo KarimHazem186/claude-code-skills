@@ -1,0 +1,5 @@
+DATABASE_URL=postgresql://shop:localpass@localhost:5432/myshop
+PAYMOB_API_KEY=test_api_key_local_7731
+PAYMOB_HMAC_SECRET=test_hmac_local_9f2c41aa
+PAYMOB_INTEGRATION_ID=123456
+NEXT_PUBLIC_SITE_URL=http://localhost:3000

@@ -1,0 +1,31 @@
+$ git log --oneline -6
+e41d7b2 (HEAD -> main, origin/main) payments: tidy env names, add .env.example   <- deployed 2026-12-12 21:40 Cairo time
+a93f0c6 cart: show delivery estimate
+5c2e8d1 checkout: Paymob payment key
+...
+
+$ git show e41d7b2
+commit e41d7b2
+Date:   Fri Dec 12 21:31:07 2026 +0200
+
+    payments: tidy env names, add .env.example
+
+diff --git a/lib/paymob.ts b/lib/paymob.ts
+--- a/lib/paymob.ts
++++ b/lib/paymob.ts
+@@ -1,6 +1,6 @@
+ import crypto from 'node:crypto';
+ 
+-const HMAC_SECRET = process.env.PAYMOB_HMAC;
++const HMAC_SECRET = process.env.PAYMOB_HMAC_SECRET;
+ 
+diff --git a/.env.example b/.env.example
+new file mode 100644
+--- /dev/null
++++ b/.env.example
+@@ -0,0 +1,5 @@
++DATABASE_URL=
++PAYMOB_API_KEY=
++PAYMOB_HMAC_SECRET=
++PAYMOB_INTEGRATION_ID=
++NEXT_PUBLIC_SITE_URL=

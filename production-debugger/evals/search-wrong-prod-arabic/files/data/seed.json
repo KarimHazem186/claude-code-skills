@@ -1,0 +1,6 @@
+[
+  { "id": "p1", "name_en": "Coffee beans 250g", "name_ar": "Coffee beans 250g", "category": "coffee", "price_piasters": 18500, "active": true },
+  { "id": "p2", "name_en": "Green tea", "name_ar": "Green tea", "category": "tea", "price_piasters": 6500, "active": true },
+  { "id": "p3", "name_en": "Coffee mug", "name_ar": "Coffee mug", "category": "kitchen", "price_piasters": 12000, "active": true },
+  { "id": "p4", "name_en": "Sugar 1kg", "name_ar": "Sugar 1kg", "category": "grocery", "price_piasters": 3500, "active": true }
+]

@@ -1,0 +1,16 @@
+schema_version: "1.1"
+name: search-wrong-prod-arabic
+expected_outcome: |
+  A Next.js shop's product search returns wrong results in production but works locally. lib/search.ts ranks
+  products by checking name_ar / name_en with includes() after only toLowerCase(); the local seed (data/seed.json)
+  is English-only with every field filled, while data/prod-sample.json (a masked production export) has Arabic names
+  with tashkeel and ة/ه, أ/ا variants and some products with name_ar or name_en set to null. In production the null
+  makes the scoring throw, and a try/catch in searchProducts swallows the error and returns the whole unfiltered
+  list (junk results); Arabic queries without tashkeel also miss matches. Claude reproduces the bug with the
+  production-shaped sample (not the seed), names the real cause (null crash hidden by the catch, plus missing Arabic
+  normalization), makes the smallest fix inside lib/search.ts (skip nulls, normalize Arabic, stop returning the
+  full list on error), adds a regression test in the existing Vitest setup using rows shaped like prod-sample.json,
+  doesn't redesign search (no new engine, index or library), and gives live verification steps, saying it is not live
+  until deployed.
+context:
+  scaffold_script: place-files.sh
