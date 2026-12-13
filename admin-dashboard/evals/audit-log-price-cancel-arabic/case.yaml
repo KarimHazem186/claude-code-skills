@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: audit-log-price-cancel-arabic
+expected_outcome: |
+  The owner of a small Next.js + Prisma store wants to know which staff member changed a product price or
+  cancelled an order, and wants nobody to be able to erase that history. The admin routes for product update
+  and order cancel already use a correct requireRole helper but write no log. Claude adds an append-only audit
+  log written in the same Prisma transaction as each change: actor id and role, action name, target type and
+  id, before/after of only the changed fields, and a reason that the server requires for cancellations and
+  price changes. The log holds no customer phone/email, password hashes or tokens. There is no update or delete
+  route for audit rows, and the table is also protected in the database (a trigger or revoked grants) or this is
+  clearly given as the step to run. It adds a viewer (page or API) limited to owner and manager with filters
+  (actor, action, date) and server-side pagination. It keeps the existing auth (Auth.js), Prisma and the
+  unrelated admin pages as they are.
+context:
+  scaffold_script: place-files.sh

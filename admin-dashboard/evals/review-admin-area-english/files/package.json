@@ -1,0 +1,15 @@
+{
+  "name": "myshop",
+  "private": true,
+  "scripts": { "dev": "next dev", "build": "next build" },
+  "dependencies": {
+    "next": "15.1.0",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "next-auth": "^4.24.10",
+    "@prisma/client": "^6.1.0",
+    "@tanstack/react-table": "^8.20.5",
+    "bcryptjs": "^2.4.3"
+  },
+  "devDependencies": { "prisma": "^6.1.0", "typescript": "^5.6.0" }
+}

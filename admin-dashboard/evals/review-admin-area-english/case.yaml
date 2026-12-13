@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: review-admin-area-english
+expected_outcome: |
+  Claude reviews a Next.js + NextAuth + Prisma store's admin area read-only before launch and reports with
+  severity and file:line evidence: the admin layout checks the role only in a client component (useSession +
+  router.push), so pages, data and APIs are not protected by it; PATCH /api/admin/users/[id] checks only that
+  someone is signed in and spreads the request body into prisma.user.update, so any signed-in user can set
+  role to "admin" (role escalation, Critical); /api/admin/export returns every customer with passwordHash and
+  resetToken because findMany has no select; the orders admin page loads every order through a server action
+  with no limit and paginates in the browser; and admin pages have no noindex. It does not flag the
+  /api/admin/orders route (requireRole helper, capped server-side pagination, select) or the requireRole
+  helper itself as problems, changes no files, and stops to ask which fix to start with.
+context:
+  scaffold_script: place-files.sh

@@ -1,0 +1,114 @@
+# Guards, the permission matrix, role rules and staff sign-in
+
+Read this before adding or reviewing any admin page, route handler, server action or Express/Nest admin route, before writing roles or a permission matrix, before changing who can do what, and before touching the staff login. Framework APIs change: the patterns below were checked against current docs in December 2026, and anything marked "check current docs" must be confirmed for the project's version before you rely on it. Never invent an API.
+
+---
+
+## 1. Where checks must live (Next.js App Router)
+
+Next.js has many entry points, and each one is reachable on its own:
+
+| Entry point | Reachable how | Check needed |
+|---|---|---|
+| `page.tsx` (Server Component) | Direct URL, prefetch, RSC payload | Guard before loading data |
+| `layout.tsx` | Doesn't re-render on client navigation; doesn't stop child segments from rendering | **Not a security boundary.** Fine for showing the user's name |
+| `route.ts` (Route Handler) | Any HTTP client | Guard at the top of every exported method |
+| `"use server"` actions | Any HTTP POST with the action id; the button being hidden changes nothing | Guard at the top of every action |
+| `proxy.ts` (called `middleware.ts` before Next.js 16; check current docs) | Runs on matched routes | Optimistic redirect only; matchers miss routes, and a 2025 Next.js advisory showed middleware could be bypassed on unpatched versions |
+| `"use client"` components | The user's browser | **Never** a security check; UI only |
+
+The Next.js docs say to treat route handlers and server actions like public API endpoints and to keep checks close to the data (a data access layer). So:
+
+```ts
+// lib/auth/guard.ts — server only
+import 'server-only'
+import { cache } from 'react'
+import { can, type Permission } from './permissions'
+
+export class AuthError extends Error { constructor(public status: 401 | 403) { super(String(status)) } }
+
+// getStaff(): read the session on the server, then load the CURRENT role from the DB
+// (or a claim you know is fresh). Return { id, role, branchId, sessionVersion } or null.
+export const getStaff = cache(async () => { /* auth() / supabase.auth.getUser() / your session */ })
+
+export async function requirePermission(permission: Permission) {
+  const staff = await getStaff()
+  if (!staff) throw new AuthError(401)
+  if (!can(staff.role, permission)) throw new AuthError(403)
+  return staff // the actor: always from here, never from the request
+}
+```
+
+- **Route handler:** `try { const staff = await requirePermission('orders.refund') } catch (e) { return e instanceof AuthError ? new Response(null, { status: e.status }) : … }`.
+- **Server action:** same call on the first line; return a typed error instead of throwing to the UI.
+- **Page:** call it before loading data; on 401 `redirect('/staff/login')`, on 403 `notFound()` (so non-staff don't learn the page exists) or a "no access" page for staff.
+- React `cache` only dedupes within one render; route handlers and actions run the guard each time, which is what you want.
+- **Express/Nest:** one middleware/guard (`requirePermission('orders.refund')`, a Nest `@Permissions()` decorator + guard) on every admin router, mounted per route, plus a test that lists admin routes without it.
+
+## 2. Never trust the request for identity or role
+
+- The actor (`staffId`, `role`, `branchId`) comes from the session only. Ignore `role`, `isAdmin`, `userId`, `x-user-role` from body, query or headers.
+- **No mass assignment:** whitelist the fields an endpoint may change (`z.object({ name, phone }).strict()` or pick), never `data: { ...req.body }` / `findByIdAndUpdate(id, req.body)`. A role change is its own endpoint with its own permission (`staff.changeRole`) and the role rules below.
+- Return only the columns the screen needs (Prisma `select`/`omit`, Supabase `select('id,name')`, Mongoose `.select('-passwordHash')`); never send password hashes, reset tokens or OTPs to the client.
+
+## 3. The permission matrix
+
+One file, roles from real jobs, permissions named `area.action`. Show it to the owner as a table: in Plan mode, or when the jobs are unknown, ask before building; when the user named the jobs (or in Fix mode), build with this default, mark the table "assumed, confirm or change", and adjust afterwards.
+
+```ts
+// lib/auth/permissions.ts
+export const ROLES = ['owner', 'manager', 'cashier', 'kitchen', 'delivery'] as const
+export type Role = typeof ROLES[number]
+const MATRIX = {
+  'orders.view':      ['owner', 'manager', 'cashier', 'kitchen', 'delivery'],
+  'orders.create':    ['owner', 'manager', 'cashier'],
+  'orders.cancel':    ['owner', 'manager'],
+  'orders.refund':    ['owner', 'manager'],
+  'orders.updateStatus': ['owner', 'manager', 'kitchen', 'delivery'],
+  'menu.editPrices':  ['owner', 'manager'],
+  'stock.adjust':     ['owner', 'manager'],
+  'staff.manage':     ['owner'],
+  'settings.edit':    ['owner'],
+  'audit.view':       ['owner', 'manager'],
+  'customers.export': ['owner'],
+} as const satisfies Record<string, readonly Role[]>
+export type Permission = keyof typeof MATRIX
+export const can = (role: Role, p: Permission) => (MATRIX[p] as readonly Role[]).includes(role)
+```
+
+How to show it to the owner (one table, ✅/—, roles as columns, actions in plain words in their language). Use the same `can()` in the UI to hide buttons and menu items; the server check stays.
+
+Scoping beyond role (Operations level): a manager of branch A sees only branch A → every query filters by `staff.branchId` from the session, not from the URL. A multi-tenant SaaS (many companies, per-resource sharing, ABAC) → `system-designer` for the model.
+
+## 4. Role rules (Team level and up)
+
+Enforce in the role-change endpoint, in one transaction, and log the change in the audit log:
+
+1. Nobody changes their own role (`target.id === actor.id` → 403).
+2. Only an owner grants or removes `owner`.
+3. The last owner can't be demoted, disabled or deleted (count owners inside the transaction; refuse if it would reach 0).
+4. A manager can't grant a role above their own.
+5. After a role change or removal, **end that person's sessions**: database sessions → delete their rows; JWT sessions → bump a `sessionVersion`/`tokenVersion` column the guard compares, because a JWT keeps the old role until it expires (Auth.js with the JWT strategy needs a new sign-in to pick up a role change; check current docs). Supabase: role claims from the custom access token hook update only when a new token is issued, so also sign the user out (admin API) and keep the guard reading the role from the DB for money actions.
+6. Removing staff = disable (keep the row for the audit log), never delete.
+
+## 5. Library notes (check current docs for your version)
+
+- **Auth.js / NextAuth v5:** put `role` on the session through the `jwt` and `session` callbacks (JWT strategy) or the `session` callback with a database adapter; read it on the server with `auth()`. `useSession()` in the client is for UI only.
+- **Supabase:** keep roles in a `user_roles` table with RLS on and no policies for `anon`/`authenticated` (otherwise users can grant themselves roles). Add a `user_role` claim with a Custom Access Token Hook; RLS policies call an `authorize('orders.refund')` function that reads `auth.jwt() ->> 'user_role'`. **Never store roles in `user_metadata`** (users can edit it). The service-role key bypasses RLS: server only, and then `auth.uid()` is null, so pass the actor explicitly to audit writes. RLS design → `security-engineer`.
+- **Prisma:** the role column is an enum; role checks happen in your guard, not in the schema. Prisma 7 removed `$use` middleware (client extensions replace it).
+- **Mongoose:** `role: { type: String, enum: ROLES, default: 'staff' }`; never `findByIdAndUpdate(id, req.body)`; use `select: false` on `passwordHash` in the schema.
+
+## 6. Staff sign-in
+
+The mechanics are `security-engineer`'s; make sure the admin uses them:
+
+- A separate staff login route (`/staff/login`), not linked from the public site, that only accepts staff accounts. Customers who sign in at the normal login never get admin access because of a URL.
+- **Second factor for owner and manager**: an authenticator app (TOTP) or an email code, whatever the auth library supports (Supabase MFA, Clerk, Better Auth plugins, Auth.js with a provider; check current docs). Money actions require a session that passed 2FA (Supabase: assurance level `aal2`).
+- Lockout or growing delay after repeated failures, a rate limit on the staff login route, a generic error message.
+- Staff sessions shorter than customers' (e.g. 8–12 hours, idle timeout), "sign out everywhere" on role change, password reset or removal.
+- No shared logins ("cashier@" used by three people): every person their own account, or the audit log means nothing.
+- **Seeds:** the first owner comes from env vars (`OWNER_EMAIL`, a one-time invite link) or a placeholder `owner@example.com` with a forced reset; never a real email or a password like `admin123` in code.
+
+## 7. Tests to hand to qa-engineer
+
+Customer session → every admin API 403 · signed out → 401 · cashier → refund/settings 403 · body with `role: "owner"` → role unchanged · self role change → 403 · demote the last owner → refused · removed staff's old session → rejected · each admin route file calls the guard (a simple test that greps route files).

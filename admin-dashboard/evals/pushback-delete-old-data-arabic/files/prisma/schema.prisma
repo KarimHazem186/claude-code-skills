@@ -1,0 +1,42 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  name         String?
+  phone        String?
+  address      String?
+  passwordHash String
+  role         String    @default("customer") // customer | staff | manager | owner
+  orders       Order[]
+  createdAt    DateTime  @default(now())
+  lastLoginAt  DateTime?
+}
+
+model Order {
+  id         String    @id @default(cuid())
+  customer   User      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  customerId String
+  status     String    @default("pending")
+  totalCents Int
+  invoice    Invoice?
+  createdAt  DateTime  @default(now())
+
+  @@index([createdAt])
+}
+
+model Invoice {
+  id        String   @id @default(cuid())
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderId   String   @unique
+  number    String   @unique
+  vatCents  Int
+  issuedAt  DateTime @default(now())
+}

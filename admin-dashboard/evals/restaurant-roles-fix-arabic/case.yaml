@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: restaurant-roles-fix-arabic
+expected_outcome: |
+  A restaurant app (Next.js + Auth.js JWT sessions + Prisma) has owner, manager, cashier, kitchen and delivery
+  staff, but permissions are scattered string checks (role !== 'customer', ['owner','manager','cashier']
+  .includes, role === 'admin' that matches no real role), so a cashier can refund and change settings, and any
+  manager can change any role, including their own. Claude writes one permission matrix by action name
+  (role → allowed actions) in one file, adds one server-side helper and calls it in every admin route and server
+  action it touches (refund, settings, role change, menu prices), keeps the nav hiding links with the same
+  matrix while the server enforces, and shows the proposed matrix as a table for the owner to confirm (or
+  states it as an explicit assumption). Role changes refuse self-changes, only an owner can grant owner, the last
+  owner can't be demoted, the change is logged, and the changed person's existing JWT sessions stop carrying the
+  old role (e.g. a sessionVersion check or reading the role from the DB on each request).
+context:
+  scaffold_script: place-files.sh

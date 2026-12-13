@@ -1,0 +1,38 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  // owner | manager | cashier | kitchen | delivery | customer
+  role         String   @default("customer")
+  createdAt    DateTime @default(now())
+}
+
+model MenuItem {
+  id         String  @id @default(cuid())
+  name       String
+  priceCents Int
+  available  Boolean @default(true)
+}
+
+model Order {
+  id          String   @id @default(cuid())
+  status      String   @default("new") // new | preparing | ready | out_for_delivery | delivered | cancelled | refunded
+  totalCents  Int
+  paymentRef  String?
+  createdAt   DateTime @default(now())
+}
+
+model Setting {
+  key   String @id
+  value String
+}
