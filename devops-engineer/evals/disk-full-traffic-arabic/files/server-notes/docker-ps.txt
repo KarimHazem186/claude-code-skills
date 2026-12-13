@@ -1,0 +1,3 @@
+$ docker ps --format '{{.ID}}  {{.Image}}  {{.Names}}'
+8f3c1d2a9b0e  ghcr.io/example/myshop:2025-12-01  myshop-app-1
+b27e90f4c1aa  postgres:16                         myshop-db-1

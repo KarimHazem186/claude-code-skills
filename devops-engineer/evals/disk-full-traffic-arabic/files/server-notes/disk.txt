@@ -1,0 +1,21 @@
+$ df -h /
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/sda1        40G   39G  1.1G  98% /
+
+$ sudo du -xh / --max-depth=3 2>/dev/null | sort -h | tail -8
+1.2G  /usr/lib
+1.9G  /var/lib/docker/overlay2
+2.3G  /var/log/journal
+3.1G  /var/lib/docker/volumes
+4.0G  /var/log
+19G   /var/lib/docker/containers
+24G   /var/lib/docker
+39G   /
+
+$ sudo ls -lh /var/lib/docker/containers/*/*-json.log
+-rw-r----- 1 root root  18G Dec 12 09:14 /var/lib/docker/containers/8f3c1d.../8f3c1d...-json.log
+-rw-r----- 1 root root 410M Dec 12 09:14 /var/lib/docker/containers/b27e90.../b27e90...-json.log
+
+$ ls -lh /var/log/nginx/
+-rw-r----- 1 www-data adm 1.4G Dec 12 09:14 myshop.access.log
+-rw-r----- 1 www-data adm  12M Dec 12 09:10 error.log

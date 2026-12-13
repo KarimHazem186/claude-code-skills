@@ -155,3 +155,24 @@ If they want one:
 | Observability stacks | Prometheus + Grafana + Loki + Tempo, Elastic stack, Datadog, New Relic, Dynatrace, Splunk | Many services; SLOs |
 
 Each one adds something to learn, patch and pay for. Name the trigger ("more than ~10 services", "3 teams deploying independently", "auditors require it") before recommending it.
+
+---
+
+## 9. Self-hosted automation (n8n and similar)
+
+When the owner runs n8n (or Node-RED, Huginn, Activepieces) on their server to automate emails, sheets, Telegram, deploy or server tasks:
+
+| Topic | Do |
+|---|---|
+| The encryption key | n8n encrypts saved credentials with `N8N_ENCRYPTION_KEY` (or a generated key in `~/.n8n/config`). Back it up **with** the database and set it explicitly in the environment; restoring the database without it means every saved credential must be re-entered |
+| Database | SQLite is fine to try; Postgres for anything the business depends on, included in the nightly backup and the restore test |
+| Exposure | Behind the reverse proxy with HTTPS and n8n's own owner login; set `WEBHOOK_URL` to the public URL. The editor is never open without login; restrict it by IP or VPN if possible |
+| Webhooks | Every production webhook checks something the caller must know (header auth, an HMAC signature, or a secret path plus a header). A webhook that triggers SSH, shell commands, Docker or database writes gives whoever can call it that power: auth on the webhook, and the SSH credential is a dedicated user allowed only the exact commands needed (`sudoers` with fixed commands), never root |
+| Credentials | Stored in n8n's credential store, never pasted into Code/HTTP nodes or workflow JSON (exported JSON gets shared). Least privilege per service; rotate if a workflow export leaked |
+| Imported templates | Read every node before activating a downloaded template: what it calls, what credentials it uses, and whether it sends data to a third-party service |
+| Executions | Turn on pruning (`EXECUTIONS_DATA_PRUNE=true`, `EXECUTIONS_DATA_MAX_AGE=168` hours, or a count limit): saved executions hold customer data and grow the database without end |
+| Failures | One error workflow that alerts (Telegram/email) when any workflow fails; plus a heartbeat for important scheduled workflows, because a workflow that silently stops running never produces a failed execution |
+| Repeats | Workflows that send messages or create orders must not double on retry: check an ID first (idempotency), and set retries with backoff on HTTP nodes |
+| Updates | Pin the image version, update regularly (read the release notes; automation tools get critical security fixes), back up before upgrading |
+
+The same rules apply to Zapier/Make: the webhook URL is a secret, connected accounts are least-privilege, and personal data in run history follows the retention rules.
