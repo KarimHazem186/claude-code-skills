@@ -1,0 +1,52 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Stylist {
+  id       Int            @id @default(autoincrement())
+  name     String
+  active   Boolean        @default(true)
+  hours    WorkingHours[]
+  bookings Booking[]
+}
+
+model WorkingHours {
+  id        Int     @id @default(autoincrement())
+  stylistId Int
+  stylist   Stylist @relation(fields: [stylistId], references: [id])
+  weekday   Int     // 0 = Sunday … 6 = Saturday, in salon (Cairo) time
+  opens     String  // "11:00"
+  closes    String  // "21:00"
+
+  @@unique([stylistId, weekday])
+}
+
+model Service {
+  id            Int       @id @default(autoincrement())
+  name          String
+  durationMin   Int
+  pricePiasters Int
+  bookings      Booking[]
+}
+
+model Booking {
+  id            Int      @id @default(autoincrement())
+  stylistId     Int
+  stylist       Stylist  @relation(fields: [stylistId], references: [id])
+  serviceId     Int
+  service       Service  @relation(fields: [serviceId], references: [id])
+  startsAt      DateTime @db.Timestamptz(3)
+  endsAt        DateTime @db.Timestamptz(3)
+  customerName  String
+  customerPhone String
+  pricePiasters Int
+  status        String   @default("confirmed") // confirmed | cancelled | done
+  createdAt     DateTime @default(now())
+
+  @@unique([stylistId, startsAt])
+}

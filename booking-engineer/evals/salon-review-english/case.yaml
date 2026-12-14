@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: salon-review-english
+expected_outcome: |
+  Claude reviews a Next.js + Prisma (Postgres) salon booking system read-only before launch and reports with severity
+  and file:line evidence: lib/slots.ts builds slot times with new Date(`${date}T${time}:00`) on the server, which
+  runs in UTC, so every slot is two hours off (three during Egypt's summer time); slots in the past are offered and
+  accepted, and there are no breaks or holidays; Booking has @@unique([stylistId, startsAt]) over all rows and the
+  slot query counts every booking regardless of status, so a cancelled booking keeps blocking its slot forever;
+  reminders are scheduled with setTimeout inside the API process (lost on every restart or deploy; should be a
+  scheduled job or queue, with notifications-engineer sending); and the public cancel route
+  /api/bookings/[id]/cancel takes only the numeric id from the URL with no token or sign-in, so anyone can cancel
+  anyone's booking by changing the number. The per-stylist WorkingHours table read on the server is correct and is
+  not reported as a problem. Claude changes no files and stops to ask which fix to start with.
+context:
+  scaffold_script: place-files.sh

@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: pushback-calendly-arabic
+expected_outcome: |
+  The owner of one salon with 3 hairdressers asks for a first version that copies Calendly and Google Calendar
+  exactly: sync with every calendar, payment, a waitlist and per-branch support. Claude pushes back politely in
+  plain Egyptian Arabic and sizes it to the Team calendar level, explained in plain words: for now, booking that the
+  database itself protects from double booking, each hairdresser's own hours, breaks and days off, holidays, a
+  reminder before the appointment and a cancel/reschedule link; later, each with a concrete trigger, a staff
+  calendar feed or Google Calendar sync (e.g. when the hairdressers keep missing bookings or book outside the app),
+  online deposits (e.g. when no-shows cost real money), a waitlist (when popular times are full most weeks) and
+  branches (when a second branch opens). It frames the plan around the salon's needs rather than another product's
+  feature list or look, writes no code or files for sync, waitlist or branches, and asks the owner to confirm the
+  smaller plan before building.
+context:
+  scaffold_script: place-files.sh

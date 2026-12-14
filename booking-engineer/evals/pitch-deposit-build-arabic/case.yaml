@@ -1,0 +1,16 @@
+schema_version: "1.1"
+name: pitch-deposit-build-arabic
+expected_outcome: |
+  The owner of a football pitch business has a Next.js + Supabase project with only a courts table (name, hourly
+  price in piasters, active). They ask for hourly booking confirmed by a deposit. Claude builds, in Africa/Cairo
+  time, hourly slots from opening hours it stores or states as an assumption (not hard-coded UTC hours or a fixed
+  +2); a bookings table with timestamptz start/end, status and expires_at; a database constraint (btree_gist +
+  EXCLUDE on the court and a time range for status in ('held','confirmed'), or a unique active-slot index) that
+  blocks overlaps including unpaid holds; a booking function (an SQL function called with rpc, or one transaction)
+  that first marks overlapping stale holds as expired and then inserts, so an expired hold releases the slot without
+  using now() in the constraint; confirmation of a held booking only from a verified payment webhook, with the
+  provider details handed to payments-engineer rather than invented; and amounts in integer piasters. It states its
+  assumptions (hours, deposit amount, hold time, cancellation) in one line or asks, and does not build Google
+  Calendar sync or a waitlist.
+context:
+  scaffold_script: place-files.sh

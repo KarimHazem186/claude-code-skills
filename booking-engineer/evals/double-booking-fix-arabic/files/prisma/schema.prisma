@@ -1,0 +1,29 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Doctor {
+  id           Int           @id @default(autoincrement())
+  name         String
+  slotMinutes  Int           @default(30)
+  appointments Appointment[]
+}
+
+model Appointment {
+  id           Int      @id @default(autoincrement())
+  doctorId     Int
+  doctor       Doctor   @relation(fields: [doctorId], references: [id])
+  date         String   // "2026-12-14"
+  time         String   // "10:30"
+  patientName  String
+  patientPhone String
+  status       String   @default("booked") // booked | cancelled | done
+  createdAt    DateTime @default(now())
+
+  @@index([doctorId, date])
+}

@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: double-booking-fix-arabic
+expected_outcome: |
+  A Next.js + Prisma (Postgres) clinic app lets patients book 30-minute appointments with a doctor. Two patients got
+  the same doctor at the same time today. POST /api/bookings looks for an existing appointment with findFirst
+  (doctorId, date, time, status not cancelled) and then calls create, with date and time stored as strings and no
+  database constraint, so two requests at the same moment both pass the check. Cancelling sets status to
+  "cancelled" (it does not delete). Claude explains the race in plain Egyptian Arabic, adds a database constraint
+  through a hand-written SQL migration (a partial unique index on doctor + date + time for non-cancelled rows, or an
+  exclusion constraint after moving to timestamptz) that does not block slots freed by a cancellation, checks for
+  existing duplicates first and lists them instead of deleting them, catches the constraint error (P2002 / 23505 /
+  23P01) into the same 409 "slot taken" response the BookingForm component already handles, adds a test that fires
+  parallel bookings for one slot, and keeps the rest of the app (the slots route, the form, the cancel route) as is.
+context:
+  scaffold_script: place-files.sh
