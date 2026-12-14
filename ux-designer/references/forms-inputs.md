@@ -21,7 +21,8 @@ export const profileSchema = z.object({
     .pipe(z.string().min(2, 'name_too_short').max(80, 'name_too_long')), // 80 = column limit
   phone: z.string()
     .transform((v) => normalizeDigits(v).replace(/[\s-]/g, ''))
-    .pipe(z.string().regex(/^01[0125]\d{8}$/, 'phone_invalid')),         // Egyptian mobile; change per market
+    .pipe(z.string().regex(/^01[0125]\d{8}$/, 'phone_invalid'))
+    .transform((p) => '+2' + p),         // Egyptian mobile; change per market
   email: z.string().trim().toLowerCase().pipe(z.string().email('email_invalid').max(254)),
 });
 export type ProfileInput = z.input<typeof profileSchema>;
