@@ -73,7 +73,7 @@ Provider dashboards (usage limits, which keys are live) and RLS policies applied
 
 ## Test results
 
-5 test cases, each answered once with the skill and once without, graded blind:
+6 test cases, each answered once with the skill and once without, graded blind:
 
 | Case | With skill | Without |
 |---|---|---|
@@ -82,9 +82,10 @@ Provider dashboards (usage limits, which keys are live) and RLS policies applied
 | Reviewing a support bot with tools | 7/7 | 6/7 |
 | Pushing back on an agent that refunds by itself (Arabic) | 5/5 | 3/5 |
 | The bot makes up answers | 6/6 | 4/6 |
-| **Total** | **32/32** | **27/32** |
+| A Telegram AI bot built in n8n, before going live (Arabic) | 6/6 | 6/6 |
+| **Total** | **38/38** | **33/38** |
 
-The blind grader preferred the skill's answer in all 5. Without the skill, the refund agent still refunded automatically behind a flag, and the made-up-answers fix had no "don't know" threshold and no test questions. In a trigger test with neutral prompts it was picked for "OpenAI bill hit $400" and "a chatbot that answers from our help docs", and not for "which Claude model ID is cheapest", which went to the built-in `claude-api` skill.
+The blind grader preferred the skill's answer in all 6. In the n8n bot case both answers found the shared memory and the over-powered order and email tools; with the skill the fixed copy was left inactive with an import-inactive-then-test plan, and "I want a Telegram AI chatbot on n8n" picked this skill in a trigger test. Without the skill, the refund agent still refunded automatically behind a flag, and the made-up-answers fix had no "don't know" threshold and no test questions. In a trigger test with neutral prompts it was picked for "OpenAI bill hit $400" and "a chatbot that answers from our help docs", and not for "which Claude model ID is cheapest", which went to the built-in `claude-api` skill.
 
 ## Files
 

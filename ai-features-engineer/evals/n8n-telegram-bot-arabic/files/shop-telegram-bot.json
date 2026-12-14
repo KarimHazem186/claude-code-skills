@@ -1,0 +1,222 @@
+{
+ "name": "Nour shop Telegram bot",
+ "nodes": [
+  {
+   "name": "Telegram Trigger",
+   "type": "n8n-nodes-base.telegramTrigger",
+   "typeVersion": 1.1,
+   "position": [
+    0,
+    0
+   ],
+   "parameters": {
+    "updates": [
+     "*"
+    ]
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "1",
+     "name": "Telegram account"
+    }
+   }
+  },
+  {
+   "name": "Shop Agent",
+   "type": "@n8n/n8n-nodes-langchain.agent",
+   "typeVersion": 1.7,
+   "position": [
+    250,
+    0
+   ],
+   "parameters": {
+    "promptType": "define",
+    "text": "={{ $json.message.text }}",
+    "options": {
+     "systemMessage": "You are the assistant for Nour Fashion, a clothes shop in Cairo. Answer customers about products, prices and orders. If a customer wants to cancel or change an order, do it with the tools and email the warehouse. Be friendly."
+    }
+   }
+  },
+  {
+   "name": "OpenAI Chat Model",
+   "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+   "typeVersion": 1,
+   "position": [
+    150,
+    200
+   ],
+   "parameters": {
+    "model": "gpt-3.5-turbo",
+    "options": {
+     "temperature": 0.9
+    }
+   },
+   "credentials": {
+    "openAiApi": {
+     "id": "2",
+     "name": "OpenAi account"
+    }
+   }
+  },
+  {
+   "name": "Memory",
+   "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+   "typeVersion": 1.3,
+   "position": [
+    300,
+    200
+   ],
+   "parameters": {
+    "sessionIdType": "customKey",
+    "sessionKey": "shop-bot",
+    "contextWindowLength": 30
+   }
+  },
+  {
+   "name": "Orders Sheet",
+   "type": "n8n-nodes-base.googleSheetsTool",
+   "typeVersion": 4.5,
+   "position": [
+    450,
+    200
+   ],
+   "parameters": {
+    "operation": "update",
+    "documentId": {
+     "__rl": true,
+     "value": "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789",
+     "mode": "id"
+    },
+    "sheetName": {
+     "__rl": true,
+     "value": "Orders",
+     "mode": "name"
+    },
+    "columns": {
+     "mappingMode": "autoMapInputData"
+    },
+    "options": {}
+   },
+   "credentials": {
+    "googleSheetsOAuth2Api": {
+     "id": "3",
+     "name": "Google Sheets account"
+    }
+   }
+  },
+  {
+   "name": "Email Warehouse",
+   "type": "n8n-nodes-base.gmailTool",
+   "typeVersion": 2.1,
+   "position": [
+    600,
+    200
+   ],
+   "parameters": {
+    "sendTo": "={{ $fromAI('to') }}",
+    "subject": "={{ $fromAI('subject') }}",
+    "message": "={{ $fromAI('message') }}",
+    "options": {}
+   },
+   "credentials": {
+    "gmailOAuth2": {
+     "id": "4",
+     "name": "Gmail account"
+    }
+   }
+  },
+  {
+   "name": "Reply",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "position": [
+    500,
+    0
+   ],
+   "parameters": {
+    "chatId": "={{ $('Telegram Trigger').item.json.message.chat.id }}",
+    "text": "={{ $json.output }}",
+    "additionalFields": {
+     "parse_mode": "Markdown"
+    }
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "1",
+     "name": "Telegram account"
+    }
+   }
+  }
+ ],
+ "connections": {
+  "Telegram Trigger": {
+   "main": [
+    [
+     {
+      "node": "Shop Agent",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Shop Agent": {
+   "main": [
+    [
+     {
+      "node": "Reply",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "OpenAI Chat Model": {
+   "ai_languageModel": [
+    [
+     {
+      "node": "Shop Agent",
+      "type": "ai_languageModel",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Memory": {
+   "ai_memory": [
+    [
+     {
+      "node": "Shop Agent",
+      "type": "ai_memory",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Orders Sheet": {
+   "ai_tool": [
+    [
+     {
+      "node": "Shop Agent",
+      "type": "ai_tool",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Email Warehouse": {
+   "ai_tool": [
+    [
+     {
+      "node": "Shop Agent",
+      "type": "ai_tool",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1"
+ }
+}
