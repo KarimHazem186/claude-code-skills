@@ -21,7 +21,7 @@ const root = path.resolve(args.find((a) => !a.startsWith('--')) ?? '.');
 const MAX = Number((args.find((a) => a.startsWith('--max=')) ?? '--max=15').split('=')[1]) || 15;
 const SKIP = new Set(['node_modules', '.git', '.next', '.nuxt', 'dist', 'build', 'out', 'coverage', '.vercel', '.turbo', '.svelte-kit', 'vendor', '.venv', 'venv', '__pycache__', '.output', '.expo', 'storybook-static', '.cache']);
 
-const LARGE_FILE = 400, HUGE_FILE = 800, LONG_FN = 100, DUP_WINDOW = 6;
+const LARGE_FILE = 400, HUGE_FILE = 800, LONG_FN = 60, DUP_WINDOW = 6;
 
 // ------------------------------------------------------------------ files
 const files = [];

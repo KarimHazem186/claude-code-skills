@@ -11,11 +11,15 @@ Read this before writing SEO code in Build or Fix mode. Next.js App Router first
 export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://example.com'; // no trailing slash
 // Block only what is explicitly NOT production. If no variable is set, the site stays crawlable,
 // so a forgotten env var on a new host can never hide the live site from Google.
-// On Vercel, VERCEL_ENV is 'production' | 'preview' | 'development'. Elsewhere set SITE_ENV=staging on test copies.
-const ENV = process.env.VERCEL_ENV ?? process.env.SITE_ENV ?? 'production';
+// SITE_ENV (set by you, e.g. SITE_ENV=staging on test copies) wins; otherwise Vercel's VERCEL_ENV
+// ('production' | 'preview' | 'development'; a separate staging project on Vercel still says 'production'); unset = production.
+const ENV = process.env.SITE_ENV ?? process.env.VERCEL_ENV ?? 'production';
 export const IS_PROD = !['preview', 'development', 'staging'].includes(ENV);
 export const LOCALES = ['ar', 'en'] as const;
 export const DEFAULT_LOCALE = 'ar';
+// shared Open Graph fields: a page's own openGraph replaces the layout's, so pages spread this in too
+export const baseOpenGraph = (locale: string, brand: string) =>
+  ({ siteName: brand, locale: locale === 'ar' ? 'ar_EG' : 'en_US', type: 'website' as const });
 ```
 
 Everything that allows or blocks crawling reads `IS_PROD`. Never hardcode `Disallow: /` or `index: false` "until launch".
@@ -52,25 +56,25 @@ or a header in `next.config` / middleware: `X-Robots-Tag: noindex` when not prod
 ```ts
 // app/sitemap.ts
 import type { MetadataRoute } from 'next';
-import { SITE_URL, LOCALES } from '@/lib/site';
+import { SITE_URL, LOCALES, DEFAULT_LOCALE } from '@/lib/site';
 import { getPublishedProducts } from '@/lib/products';
 
 export const revalidate = 3600; // rebuild hourly
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const products = await getPublishedProducts({ select: ['slug', 'updatedAt'] }); // only published, not deleted
+  const products = await getPublishedProducts({ select: ['slug', 'updatedAt', 'availableLocales'] }); // only published, not deleted
   const staticPaths = ['', '/about', '/contact', '/products'];
 
-  const entry = (path: string, lastModified?: Date) =>
-    LOCALES.map((l) => ({
-      url: `${SITE_URL}/${l}${path}`,
-      lastModified,
-      alternates: { languages: { ...Object.fromEntries(LOCALES.map((x) => [x, `${SITE_URL}/${x}${path}`])), 'x-default': `${SITE_URL}/ar${path}` } },
-    }));
+  // url + alternates only for the locales that really exist; x-default = default locale if present, else the first one
+  const entry = (path: string, locales: readonly string[] = LOCALES, lastModified?: Date) => {
+    const xDefault = locales.includes(DEFAULT_LOCALE) ? DEFAULT_LOCALE : locales[0];
+    const languages = { ...Object.fromEntries(locales.map((x) => [x, `${SITE_URL}/${x}${path}`])), 'x-default': `${SITE_URL}/${xDefault}${path}` };
+    return locales.map((l) => ({ url: `${SITE_URL}/${l}${path}`, lastModified, alternates: { languages } }));
+  };
 
   return [
     ...staticPaths.flatMap((p) => entry(p)),
-    ...products.flatMap((p) => entry(`/products/${p.slug}`, p.updatedAt)),
+    ...products.flatMap((p) => entry(`/products/${p.slug}`, p.availableLocales, p.updatedAt)),
   ];
 }
 ```
@@ -87,7 +91,7 @@ Root layout (defaults + template):
 ```tsx
 // app/[locale]/layout.tsx
 import type { Metadata } from 'next';
-import { SITE_URL, IS_PROD } from '@/lib/site';
+import { SITE_URL, IS_PROD, baseOpenGraph } from '@/lib/site';
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: 'ar' | 'en' }> }): Promise<Metadata> {
   const { locale } = await params;
@@ -97,7 +101,7 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: '
     title: { default: t.seo.homeTitle, template: `%s | ${t.seo.brand}` },
     description: t.seo.homeDescription,
     robots: IS_PROD ? undefined : { index: false, follow: false },
-    openGraph: { siteName: t.seo.brand, locale: locale === 'ar' ? 'ar_EG' : 'en_US', type: 'website' },
+    openGraph: baseOpenGraph(locale, t.seo.brand),
     twitter: { card: 'summary_large_image' },
   };
 }
@@ -120,6 +124,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { cache } from 'react';
 import { getProductBySlug } from '@/lib/products';
+import { baseOpenGraph } from '@/lib/site';
 
 const load = cache(getProductBySlug); // one DB call shared by metadata and the page
 
@@ -127,15 +132,17 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { locale, slug } = await params;
   const p = await load(slug, locale);
   if (!p) return {};
+  const t = await getMessages(locale);               // the project's i18n loader
   const path = `/products/${slug}`;
   return {
     title: p.name,                                   // template adds " | Brand"
     description: p.summary.slice(0, 155),
     alternates: {
       canonical: `/${locale}${path}`,                // self canonical, per locale
-      languages: { ...p.availableLocales.reduce((a, l) => ({ ...a, [l]: `/${l}${path}` }), {}), 'x-default': `/ar${path}` },
+      languages: { ...p.availableLocales.reduce((a, l) => ({ ...a, [l]: `/${l}${path}` }), {}), 'x-default': `/${p.availableLocales.includes('ar') ? 'ar' : p.availableLocales[0]}${path}` },
     },
-    openGraph: { title: p.name, description: p.summary, images: [{ url: p.imageUrl, width: 1200, height: 630 }], type: 'website' },
+    // a child openGraph/twitter object replaces the parent's whole object: repeat the shared fields
+    openGraph: { ...baseOpenGraph(locale, t.seo.brand), title: p.name, description: p.summary, images: [{ url: p.imageUrl, width: 1200, height: 630 }] },
   };
 }
 

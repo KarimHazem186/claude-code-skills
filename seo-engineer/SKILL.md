@@ -175,7 +175,7 @@ Short rules here; code recipes, structured data examples and the migration/Searc
 **Why:** it helps Google understand the page and can earn rich results (price, stock, breadcrumbs, article date). Wrong or fake markup earns nothing or a manual penalty.
 
 **Do:** (examples and eligibility notes in [references/structured-data.md](references/structured-data.md))
-- **JSON-LD in a `<script type="application/ld+json">`**, built with `JSON.stringify` from the same data the page shows (escape `<` to `<`).
+- **JSON-LD in a `<script type="application/ld+json">`**, built with `JSON.stringify` from the same data the page shows (escape `<` as `\u003c`: `JSON.stringify(data).replace(/</g, '\\u003c')`).
 - By page type: `Organization` + `WebSite` (home), `Product` + `Offer` (price, currency `EGP`, availability), `BreadcrumbList`, `Article`/`BlogPosting` (headline, dates, author), `LocalBusiness` (real address, phone, hours).
 - **Only mark up what the visitor can see.** No `aggregateRating`/`review` unless real reviews are shown on that page; no ratings on your own Organization/LocalBusiness; no hidden FAQ. FAQ and HowTo rich results are now heavily limited (check Google's current docs); don't add them just for SEO.
 - Validate every type with Google's Rich Results Test and the Schema.org validator before launch.

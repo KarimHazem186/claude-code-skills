@@ -11,7 +11,7 @@ AI usually builds checkout the dangerous way: the browser sends the total, the "
 | **1. Provider and methods** | Paymob / Kashier / Fawry for EGP, cards + mobile wallets + Fawry reference + installments, Stripe only for a company abroad, Paddle / Lemon Squeezy as merchant of record, COD and manual InstaPay/wallet transfers as real methods |
 | **2. Amounts and money math** | Total computed on the server from the database, integer piasters/cents or Decimal, currency stored with every amount, one rounding rule, VAT and fees shown clearly |
 | **3. Checkout and confirmation** | Order created `pending` on the server, hosted page or iframe for the card, success page shows status only, no double charge on double click, stock reserved and released |
-| **4. Webhooks and callbacks** | Raw-body signature (Stripe, Kashier, Paddle, Lemon Squeezy) or field-list HMAC (Paymob), constant-time compare, idempotency on the provider transaction id, retries and out-of-order events, raw event log, 2xx fast |
+| **4. Webhooks and callbacks** | Raw-body signature (Stripe, Paddle, Lemon Squeezy) or field-list signature (Paymob; Kashier via `signatureKeys`), constant-time compare, idempotency on the provider transaction id, retries and out-of-order events, raw event log, 2xx fast |
 | **5. Order and payment states** | An explicit state machine (pending, paid, fulfilled, failed, expired, cancelled, refunded, partially refunded, awaiting COD / transfer review), conditional updates |
 | **6. Refunds and cancellations** | Authorized role only, once per request, never more than paid, recorded with who and why |
 | **7. Subscriptions, reconciliation, payouts** | Access from webhook state, trials, failed renewals and dunning, cancel at period end, plan changes; pending orders queried then expired; daily reconciliation; payouts only through a provider |
@@ -64,7 +64,7 @@ It finds:
 - orders marked paid (or a plan upgraded) on a success/return page, in client code, or in a GET redirect handler
 - webhook/callback routes without signature or HMAC verification, HMAC keyed with an API key instead of the webhook/HMAC secret, `===` signature compares
 - webhooks without idempotency on the provider transaction/event id
-- JSON parsed before a raw-body signature check (Stripe, Kashier, Paddle, Lemon Squeezy), Pages Router webhooks without `bodyParser: false`
+- JSON parsed before a raw-body signature check (Stripe, Paddle, Lemon Squeezy), Pages Router webhooks without `bodyParser: false`
 - `Float` / `double precision` / `real` money columns, order/payment tables without a currency
 - secret-looking payment variables with a `NEXT_PUBLIC_` prefix or read in client code, hardcoded live secret keys
 - card numbers/CVV in logs, in your own forms or in the database schema

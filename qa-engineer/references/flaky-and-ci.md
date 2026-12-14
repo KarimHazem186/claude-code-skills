@@ -57,7 +57,7 @@ If a fix needs time: move the test to a quarantine tag (`test.fixme` with a comm
 - Test env vars from CI secrets scoped to the test environment (test keys only).
 - Playwright: start the app in one place only: `webServer` in `playwright.config` (preferred) **or** a background `npm run start &` step, not both (with `reuseExistingServer: !process.env.CI` the second start fails on a busy port).
 - Playwright: `npx playwright install --with-deps chromium` (cache browsers), upload `playwright-report/` and traces as artifacts on failure.
-- `forbidOnly` in Playwright config (CI fails if `.only` is left in); the equivalent check for Vitest/Jest is `test-check.mjs` or a lint rule (`eslint-plugin-vitest`/`eslint-plugin-jest` `no-focused-tests`).
+- `forbidOnly` in Playwright config (CI fails if `.only` is left in); the equivalent check for Vitest/Jest is `test-check.mjs` or a lint rule (`@vitest/eslint-plugin` (formerly `eslint-plugin-vitest`) / `eslint-plugin-jest`, rule `no-focused-tests`).
 
 ---
 

@@ -35,7 +35,7 @@ invoices(id, number text unique, year int, seq int, order_id, kind: invoice|cred
 invoice_counters(year int primary key, last_seq int not null)
 ```
 
-- **Number without gaps per year**: in the same transaction that issues the invoice, `UPDATE invoice_counters SET last_seq = last_seq + 1 WHERE year = $1 RETURNING last_seq` (row lock serializes issuers). Don't use a DB sequence (sequences skip numbers on rollback).
+- **Number without gaps per year**: in the same transaction that issues the invoice, `INSERT INTO invoice_counters (year, last_seq) VALUES ($1, 1) ON CONFLICT (year) DO UPDATE SET last_seq = invoice_counters.last_seq + 1 RETURNING last_seq` (creates the row for a new year; the row lock serializes issuers). Don't use a DB sequence (sequences skip numbers on rollback).
 - Issue when the shop's accountant says (usually at payment for online, at delivery for COD); the snapshot holds seller name, address and tax registration number, buyer name/phone (B2B: tax number), lines (name, SKU, qty, unit price, discount, VAT rate, VAT, total), totals.
 - **Never update an issued invoice** (no update route; protect it in the DB like the audit log). Corrections and returns → a credit note referencing the invoice, with negative lines.
 - PDF rendering in Arabic needs an Arabic font and RTL; keep the PDF reproducible from the snapshot.
@@ -67,7 +67,7 @@ So: tell the user **"whether and when this applies depends on your tax registrat
 **Never one blind run.** Steps:
 
 1. **Upload → parse** (`exceljs`/`xlsx` or `csv-parse`/`papaparse`, already in the project if possible) on the server; map columns (SKU, name, price, stock, category…) and show the mapping.
-2. **Validate each row:** SKU present and unique within the file; price and stock are numbers ≥ 0 after converting Arabic-Indic digits (`٠١٢٣٤٥٦٧٨٩` → `0-9`), Persian digits, `٫`/`,` separators and stray spaces; category exists (or listed to create); text trimmed.
+2. **Validate each row:** SKU present and unique within the file; price and stock are numbers ≥ 0 after converting Arabic-Indic digits (`٠١٢٣٤٥٦٧٨٩` → `0-9`), Persian digits, converting `٫` to `.` (decimal point), removing `٬`, `,` and spaces as thousands separators, and rejecting a value that still has more than one `.`; category exists (or listed to create); text trimmed.
 3. **Dry run report:** will create N, update M (show price changes, especially drops over e.g. 30%), skip K unchanged, errors E with row numbers. Nothing is written.
 4. **Backup** (DB snapshot or export of affected products) before applying on production; run on staging/a copy first.
 5. **Apply in batches** (e.g. 200 rows per transaction), **upsert by SKU** (Prisma `upsert({ where: { sku } })`, SQL `on conflict (sku) do update`, Mongo `bulkWrite` with `updateOne … upsert: true`), so re-running gives the same result.

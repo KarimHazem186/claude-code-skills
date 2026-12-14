@@ -161,8 +161,12 @@ for (const f of composeFiles) {
   const src = read(f), r = rel(f), lines = src.split('\n');
   lines.forEach((l, i) => {
     const n = `${r}:${i + 1}`;
-    const port = l.match(/^\s*-\s*["']?(?:(\d+\.\d+\.\d+\.\d+):)?(\d+):(\d+)/);
-    if (port && ['5432', '3306', '27017', '6379', '9200', '5672', '15672', '8080'].includes(port[3]) && port[1] !== '127.0.0.1')
+    // list items (- "5432:5432") and inline lists (ports: ["5432:5432", "80:80"])
+    const inline = l.match(/^\s*ports:\s*\[([^\]]*)\]/);
+    const ports = inline
+      ? [...inline[1].matchAll(/["']?(?:(\d+\.\d+\.\d+\.\d+):)?(\d+):(\d+)/g)]
+      : [l.match(/^\s*-\s*["']?(?:(\d+\.\d+\.\d+\.\d+):)?(\d+):(\d+)/)].filter(Boolean);
+    if (ports.some((port) => ['5432', '3306', '27017', '6379', '9200', '5672', '15672', '8080'].includes(port[3]) && port[1] !== '127.0.0.1'))
       add('db-port-public', 'Critical', 'A database/cache/admin port is published on all interfaces: Docker bypasses ufw, so it is open to the internet. Remove the port or bind to 127.0.0.1.', n, l);
     if (/^\s*image:\s*\S+:latest\s*$/.test(l) || /^\s*image:\s*[^:\s]+\s*$/.test(l)) add('compose-image-latest', 'Low', 'Image without a fixed tag: a restart can pull a different version and rollbacks are unclear. Use a version or the git SHA.', n, l);
     const kv = l.match(/^\s*-?\s*([A-Z][A-Z0-9_]*)\s*[:=]\s*["']?([^"'\s$#{][^"'\s]*)["']?\s*$/);

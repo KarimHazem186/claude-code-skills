@@ -113,7 +113,8 @@ export async function POST(req: Request) {
 
   const { message } = z.object({ message: z.string().min(1).max(2000) }).parse(await req.json());
   const queryEmbedding = await embed(message);                // same model as ingestion
-  const { data: chunks } = await supabase.rpc('match_document_chunks', { query_embedding: queryEmbedding, match_count: 5 });
+  const { data: chunks, error } = await supabase.rpc('match_document_chunks', { query_embedding: queryEmbedding, match_count: 5 });
+  if (error) { console.error('retrieval_failed', { code: error.code }); return new Response('Search failed', { status: 500 }); } // don't hide an outage as "I don't know"
 
   if (!chunks?.length) return Response.json({ answer: NO_ANSWER_TEXT, sources: [] }); // no model call at all
 

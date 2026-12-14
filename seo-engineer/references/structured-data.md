@@ -37,7 +37,7 @@ export function JsonLd({ data }: { data: Record<string, unknown> }) {
 ## 3. Examples
 
 ```ts
-const product = {
+const productLd = {
   '@context': 'https://schema.org',
   '@type': 'Product',
   name: p.name,
@@ -48,7 +48,7 @@ const product = {
   offers: {
     '@type': 'Offer',
     url: `${SITE_URL}/${locale}/products/${p.slug}`,
-    price: p.price.toFixed(2),
+    price: (p.priceCents / 100).toFixed(2), // stored in piasters; must equal the price shown on the page. A Decimal/numeric column: use its string value directly
     priceCurrency: 'EGP',
     availability: p.stock > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
     itemCondition: 'https://schema.org/NewCondition',
@@ -57,13 +57,13 @@ const product = {
   ...(p.reviewCount > 0 && { aggregateRating: { '@type': 'AggregateRating', ratingValue: p.ratingAvg, reviewCount: p.reviewCount } }),
 };
 
-const breadcrumbs = {
+const breadcrumbsLd = {
   '@context': 'https://schema.org',
   '@type': 'BreadcrumbList',
   itemListElement: trail.map((t, i) => ({ '@type': 'ListItem', position: i + 1, name: t.name, item: `${SITE_URL}${t.path}` })),
 };
 
-const post = {
+const blogPostingLd = {
   '@context': 'https://schema.org',
   '@type': 'BlogPosting',
   headline: post.title,
@@ -75,7 +75,7 @@ const post = {
   mainEntityOfPage: `${SITE_URL}/${locale}/blog/${post.slug}`,
 };
 
-const localBusiness = {
+const localBusinessLd = {
   '@context': 'https://schema.org',
   '@type': 'HomeAndConstructionBusiness',
   name: 'Brand',

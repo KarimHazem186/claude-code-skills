@@ -50,7 +50,7 @@ Don't create a generic `<DataTable>` or `useEverything()` for one page. Extract 
 1. Start at the boundary: the API route body, the fetch response, `JSON.parse`. Add a zod schema; infer the type (`z.infer<typeof Schema>`).
 2. Let the types flow inward; most inner `any`s disappear.
 3. Replace `as Foo` with a schema parse or a type guard. Replace `x!` with a real check where `x` can be missing.
-4. Turning on `strict` in an old project: enable it, count errors per folder (`tsc --noEmit | grep -c`), fix folder by folder. Optionally a second `tsconfig.strict.json` that includes only the cleaned folders and runs in CI until all are done. Never "fix" errors with `@ts-ignore`.
+4. Turning on `strict` in an old project: enable it, count errors per folder (`npx tsc --noEmit | grep 'error TS' | sed -E 's/\([0-9]+,[0-9]+\): error TS.*//' | xargs -n1 dirname | sort | uniq -c | sort -rn`; total: `npx tsc --noEmit | grep -c 'error TS'`), fix folder by folder. Optionally a second `tsconfig.strict.json` that includes only the cleaned folders and runs in CI until all are done. Never "fix" errors with `@ts-ignore`.
 
 ## 6. Fixing error handling
 

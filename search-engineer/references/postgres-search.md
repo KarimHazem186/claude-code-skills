@@ -178,7 +178,7 @@ $$;
 - The `'\'` literals assume `standard_conforming_strings = on` (the default).
 - Remove `deleted_at` if the table has no soft delete; add any other visibility rule the app uses (`status = 'active'`, `stock > 0` if hidden when out of stock).
 - `security definer` would skip RLS: only if truly needed, and then the function must filter by `auth.uid()`/tenant itself.
-- **Check the plan as the app's role.** With a select policy that has a real condition, `ilike`/`%`/`@@` are not leakproof, so the planner can't use the trigram or full-text index for `anon`/`authenticated` and scans the whole table (PostgreSQL 16, tested; `using (true)` is not affected). Run `set role anon; explain select ...; reset role;`. If it shows `Seq Scan` on a big table, switch the function to `security definer set search_path = public`, keep every visibility/tenant filter in its `where`, return only public columns, `revoke execute ... from public` and grant to `anon, authenticated`, and flag it for a security review.
+- **Check the plan as the app's role.** With a select policy that has a real condition, `ilike`/`%`/`@@` are not leakproof, so the planner can't use the trigram or full-text index for `anon`/`authenticated` and scans the whole table (PostgreSQL 16, tested; `using (true)` is not affected). Run `set role anon; explain select ...; reset role;`. If it shows `Seq Scan` on a big table, switch the function to `security definer set search_path = public, extensions` (on Supabase `similarity()` lives in `extensions`; or `''` with every name schema-qualified), keep every visibility/tenant filter in its `where`, return only public columns, `revoke execute ... from public` and grant to `anon, authenticated`, and flag it for a security review.
 - A `language sql` function can be inlined and planned without the real query text; if `EXPLAIN ANALYZE` of the call is much slower than the bare query, use `language plpgsql` (normalizes the query once) or add `set plan_cache_mode = force_custom_plan`.
 - Large offsets get slow: past a few pages use keyset pagination (pass the last `(rank, id)` or `(price_cents, id)`), or "load more" with a cap.
 
@@ -217,6 +217,7 @@ function escapeLike(s: string) {
 }
 ```
 
+- PostgREST treats `*` as `%` in `like`/`ilike` values, so `escapeLike` alone doesn't stop a typed `*` from acting as a wildcard: replace `*` with a space before building the pattern, or use the RPC, where the value goes straight to SQL.
 - **Never** `.or(\`name.ilike.%${q}%,email.ilike.%${q}%\`)`: `.or()` filters are "used as-is" in PostgREST syntax and Supabase says to sanitize them. Commas, dots and parentheses in the text break the query or add conditions on other columns. Searching several columns → a generated `search_text` column (one `.ilike`) or an RPC.
 - `.textSearch('fts', q, { type: 'websearch', config: 'simple' })` passes the text as a value; `type: 'websearch'` avoids tsquery syntax errors.
 - Counts: `select('…', { count: 'exact' })` runs a full `count(*)`. In a search box, don't count, or use `count: 'estimated'`/`'planned'`, or fetch 21 rows to show "more".

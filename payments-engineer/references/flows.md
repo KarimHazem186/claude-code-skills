@@ -26,7 +26,7 @@ model Order {
   status        OrderStatus @default(pending)
   totalCents    Int         // integer piasters/cents, computed on the server
   currency      String      @default("EGP")
-  method        String      // card | wallet | fawry_ref | cod | transfer
+  method        String      // card | wallet | cod | transfer (a Fawry reference: `pending` until its expiry, providers.md)
   expiresAt     DateTime?   // stock reservation / payment deadline
   items         OrderItem[]
   payments      Payment[]
@@ -77,7 +77,7 @@ model PaymentEvent {         // every webhook/callback delivery, raw
   provider    String
   providerEventId String? // tx id or event id
   verified    Boolean
-  result      String   // processed | duplicate | rejected | ignored | error
+  result      String   // received (until processed) | processed | duplicate | rejected | ignored | error
   payload     Json     // never contains full card numbers (providers send masked PAN)
   receivedAt  DateTime @default(now())
   @@index([provider, providerEventId])   // a log of every delivery; dedupe happens on Payment.providerTxId (unique)
@@ -97,7 +97,8 @@ const NEXT: Record<OrderStatus, OrderStatus[]> = {
   paid: ['fulfilled', 'partially_refunded', 'refunded'],
   fulfilled: ['partially_refunded', 'refunded'],
   partially_refunded: ['partially_refunded', 'refunded'],
-  failed: [], expired: [], cancelled: [], refunded: [],
+  expired: ['paid'],  // only for a late verified payment, after stock is re-reserved (section 4)
+  failed: [], cancelled: [], refunded: [],
 };
 
 // Conditional update: only one worker can move the order out of `from`.
@@ -147,7 +148,7 @@ export async function startCheckout(raw: unknown) {
       data: {
         userId: user.id, totalCents, currency: 'EGP', method,
         status: method === 'cod' ? 'awaiting_cod' : method === 'transfer' ? 'awaiting_transfer_review' : 'pending',
-        expiresAt: new Date(Date.now() + 30 * 60_000),
+        expiresAt: new Date(Date.now() + 60 * 60_000), // at least the provider's payment-session lifetime (Paymob: about an hour, check docs)
         items: { create: lines },
         payments: { create: { provider: method === 'cod' || method === 'transfer' ? 'manual' : 'paymob', idempotencyKey, amountCents: totalCents, currency: 'EGP', status: 'initiated' } },
       },
@@ -193,7 +194,9 @@ export async function POST(req: Request) {
   const verified = !!hmac && safeEqualHex(expected, hmac);
 
   const txId = String(obj.id ?? '');
-  await db.paymentEvent.create({ data: { provider: 'paymob', providerEventId: txId, verified, result: verified ? 'received' : 'rejected', payload: body } });
+  const ev = await db.paymentEvent.create({ data: { provider: 'paymob', providerEventId: txId, verified,
+    result: verified ? 'received' : 'rejected',
+    payload: verified ? body : { id: txId, reason: 'bad hmac' } } }); // rejected: a few fields only, junk can't fill the DB
   if (!verified) return new Response('bad hmac', { status: 401 });
 
   const orderId = String(obj.order?.merchant_order_id ?? obj.special_reference ?? ''); // where your reference comes back: check docs
@@ -209,13 +212,19 @@ export async function POST(req: Request) {
     if (!payment) return 'no_open_payment';
     if (obj.success === true && obj.pending === false && !obj.is_refunded && !obj.is_voided) {
       await tx.payment.update({ where: { id: payment.id }, data: { providerTxId: txId, status: 'succeeded' } });
-      await transition(tx, orderId, 'pending', 'paid');            // false if already moved: fine
+      // false = the order already left `pending` (expired/cancelled while the customer was still paying):
+      // money was taken, so never swallow it. Alert; then re-reserve stock and move expired → paid,
+      // or refund through the provider with the admin's yes.
+      if (!(await transition(tx, orderId, 'pending', 'paid'))) return 'paid_after_close';
     } else if (obj.success === false && obj.pending === false) {
-      await tx.payment.update({ where: { id: payment.id }, data: { providerTxId: txId, status: 'failed' } });
-      await transition(tx, orderId, 'pending', 'failed');          // release stock in the same tx
+      // A declined attempt: record it as its own Payment row and leave the order `pending` with its open
+      // payment, so a retry on the hosted page can still succeed. The expiry job (section 8) decides.
+      await tx.payment.create({ data: { orderId, provider: 'paymob', providerTxId: txId, idempotencyKey: `paymob:${txId}`,
+        amountCents: obj.amount_cents, currency: obj.currency, status: 'failed' } });
     }
     return 'processed';
   });
+  await db.paymentEvent.update({ where: { id: ev.id }, data: { result: outcome === 'processed' || outcome === 'duplicate' ? outcome : 'error' } });
   if (outcome !== 'processed' && outcome !== 'duplicate') await alertOps('paymob callback', { txId, orderId, outcome }); // devops-engineer wires alerts
   return new Response('ok');                                         // 2xx fast; emails/fulfilment run after, from a job
 }
@@ -223,7 +232,9 @@ export async function POST(req: Request) {
 
 Refund/void callbacks for the same transaction also arrive here (with `is_refunded`/`is_voided`): handle them by updating the Refund row and the order state, keyed by the provider's ids.
 
-## 5. Webhook, kind B: header signature over the raw body (Stripe, Kashier, Paddle, Lemon Squeezy)
+## 5. Webhook, kind B: header signature over the raw body (Stripe, Paddle, Lemon Squeezy)
+
+Kashier is not this kind: it signs a string built from the keys listed in the payload's `signatureKeys` (a field-list scheme like Paymob's, section 4), sent in the `x-kashier-signature` header. Take the exact string format from Kashier's current docs.
 
 When the provider has an official SDK verify function (Stripe `constructEvent`, Paddle's SDK, svix-style helpers), use it: some signatures include a timestamp or several parts (Paddle's header carries `ts` and `h1`), so a plain HMAC like the sketch below won't match. Check the provider's current docs for the exact scheme.
 
@@ -236,6 +247,13 @@ export async function POST(req: Request) {
   const event = JSON.parse(raw);
   const txId = String(event.data?.id ?? '');         // the provider's transaction/order id: field name per provider docs
   await db.paymentEvent.create({ data: { provider: 'lemonsqueezy', providerEventId: txId, verified: true, result: 'received', payload: event } });
+  // Subscription events: data.id is the SUBSCRIPTION id and repeats across subscription_created,
+  // subscription_updated, ... so don't dedupe them on Payment.providerTxId. Dedupe on a provider event id,
+  // or on (event name + data.id + updated_at/period), stored with a unique key in its own table
+  // (subscriptions-and-reconciliation.md), not in Payment.
+  // Order events: dedupe on the order/transaction id.
+  const eventName = String(event.meta?.event_name ?? ''); // field name per provider docs
+  if (eventName.startsWith('subscription_')) return handleSubscriptionEvent(event); // its own dedupe key + state machine
   const dup = await db.payment.findUnique({ where: { providerTxId: txId } });
   if (dup) return new Response('duplicate');         // repeat delivery: no-op (the unique constraint also guards races)
   // ...then the same steps as above: check amount/currency against the order, transition(), 2xx.
@@ -272,7 +290,11 @@ export async function refundOrder(input: { orderId: string; amountCents: number;
 
   const refund = await db.$transaction(async (tx) => {
     const payment = await tx.payment.findFirstOrThrow({ where: { orderId: input.orderId, status: { in: ['succeeded', 'partially_refunded'] } } });
-    const remaining = payment.amountCents - payment.refundedCents;
+    // Lock the payment row so two refunds (two admins, or a new requestId) can't both pass the check,
+    // and count refunds still waiting for the provider, not only confirmed ones.
+    await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${payment.id} FOR UPDATE`; // table name as mapped
+    const { _sum } = await tx.refund.aggregate({ where: { paymentId: payment.id, status: { in: ['requested', 'succeeded'] } }, _sum: { amountCents: true } });
+    const remaining = payment.amountCents - (_sum.amountCents ?? 0);
     if (input.amountCents <= 0 || input.amountCents > remaining) throw new Error('REFUND_EXCEEDS_PAID');
     return tx.refund.create({ data: { paymentId: payment.id, requestId: input.requestId, amountCents: input.amountCents, reason: input.reason, createdByUserId: admin.id, status: 'requested' } });
   });
@@ -286,7 +308,7 @@ export async function refundOrder(input: { orderId: string; amountCents: number;
 
 ## 8. Expiry job (pending orders without a webhook)
 
-Every 5–15 minutes (cron, Vercel Cron, a worker): for orders `pending` older than the timeout, **query the provider server-side** by your reference; apply `paid`/`failed` via the same code path as the webhook; if the provider has no successful transaction, `expired` + release stock. Log every change. Details in subscriptions-and-reconciliation.md.
+Every 5–15 minutes (cron, Vercel Cron, a worker): for orders `pending` past their `expiresAt` (never shorter than the provider's payment-session lifetime), **query the provider server-side** by your reference; apply `paid`/`failed` via the same code path as the webhook; if the provider has no successful transaction, `expired` + release stock. Log every change. Details in subscriptions-and-reconciliation.md.
 
 ## 9. Money cases `qa-engineer` must test
 

@@ -40,7 +40,7 @@ insert into coupon_redemptions (coupon_id, order_id, customer_key) values (…);
 
 Per-customer limit: count redemptions for that `customer_key` inside the same transaction with a lock, or a unique index `(coupon_id, customer_key)` when the limit is 1. Prisma: `updateMany({ where: { id, used: { lt: max } }, data: { used: { increment: 1 } } })` and check `count`. Mongoose: `findOneAndUpdate({ _id, $expr: { $lt: ['$used', '$maxUses'] } }, { $inc: { used: 1 } }, { session })`.
 
-**Give back on cancel**: inside the cancel transition (which already runs once): `used = used - 1` and delete or mark the redemption.
+**Give back on cancel**: inside the cancel transition (which already runs once): `used = used - 1` and delete the redemption (or, if you mark it with `cancelled_at`, make the unique index partial: `create unique index … on coupon_redemptions (coupon_id, customer_key) where cancelled_at is null`, or the customer can never use it again).
 
 **Discount math**: percent on in-scope lines, capped by `max_discount`; fixed spread across in-scope lines in proportion to their totals (store each line's `discountShare` so refunds are exact); never below zero per line; free shipping sets shipping to 0 as its own rule (not a fixed discount equal to the fee). Offers (automatic, e.g. "2nd item 50%") apply before coupons unless the owner says otherwise.
 

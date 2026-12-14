@@ -82,7 +82,7 @@ Test the same schema the server uses: valid, each field invalid, min/max boundar
 ```ts
 import request from 'supertest';
 import { app } from '../src/app';
-import { resetDb, makeUser, makeOrder, tokenFor } from './helpers';
+import { resetDb, makeUser, makeOrder, makeProduct, getProduct, tokenFor } from './helpers';
 
 beforeEach(resetDb);
 
@@ -221,9 +221,12 @@ export const makeUser = (o: Partial<User> = {}) => db.user.create({ data: { emai
 - Each test creates what it needs; unique emails/ids so parallel tests don't collide.
 - **Production guard** in global setup:
 ```ts
-const url = process.env.DATABASE_URL ?? '';
-if (!/localhost|127\.0\.0\.1|_test|test-/.test(url)) throw new Error('Refusing to run tests: DATABASE_URL is not a test database');
+const u = new URL(process.env.DATABASE_URL ?? '');   // throws if unset: also a refusal
+const okHost = ['localhost', '127.0.0.1', 'db', 'postgres'].includes(u.hostname);
+const okName = /(^|_)test($|_)/.test(u.pathname.slice(1));
+if (!okHost && !okName) throw new Error('Refusing to run tests: DATABASE_URL is not a test database');
 ```
+  A tunnel to production on localhost still counts as production: never point tests at one.
 - Reset options: `supabase db reset` (local), `prisma migrate reset --force` (test DB only), a transaction per test rolled back in `afterEach`, or truncate tables in `beforeEach`.
 - `.env.test` holds only test values (Stripe `sk_test_`, Supabase local keys) and is committed only if it has no real secrets; otherwise `.env.test.example`.
 

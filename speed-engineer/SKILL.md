@@ -186,7 +186,7 @@ if (cursor) {
   // The cursor comes from the browser: validate it before it goes into the filter string,
   // or a crafted value can add its own filters. Keep the timestamp string as-is
   // (re-formatting with toISOString() drops microseconds and skips rows).
-  const ISO_TS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/
+  const ISO_TS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})?$/   // zone optional: plain `timestamp` columns come back without one (prefer `timestamptz`)
   const id = Number(cursor.id)
   if (!ISO_TS.test(cursor.created_at) || !Number.isSafeInteger(id)) throw new Error('Invalid cursor')
   // values are quoted because timestamps contain ':' and '+'
@@ -217,8 +217,9 @@ Make sure an index matches the order (`(created_at desc, id desc)`, or with the 
   - Server: `sharp`. Browser before upload: canvas or a compression library. Or the storage provider's transforms (Supabase Storage image transformations require a paid plan — check before relying on them), Cloudinary, etc. Pick what fits the stack and the budget answer from Step 2; **ask before adding a dependency or a paid service**.
 - **Serve the size that is displayed** with `srcset` so each screen gets a sharp version that isn't bigger than needed. The original is only for download or zoom, never for lists. Storing originals costs more storage: mention it to the user if they're on a free tier.
 - Use the framework's image component when available (Next.js `next/image` with a correct `sizes` prop), otherwise `srcset` + `sizes`.
+- Next.js 16+: `next/image` only serves the qualities listed in `images.qualities` (default `[75]`) and silently rounds any other `quality` to the closest one. For quality 85–90, add them (e.g. `qualities: [75, 85, 90]`) in `next.config` and pass `quality={85}`.
 - Always set `width` and `height` (or aspect-ratio) so the layout doesn't jump.
-- `loading="lazy"` for images below the fold. **Do not lazy-load the main above-the-fold image** (the LCP image) — mark it high priority instead (`priority` in Next.js / `fetchpriority="high"`).
+- `loading="lazy"` for images below the fold. **Do not lazy-load the main above-the-fold image** (the LCP image) — mark it high priority instead (Next.js 15 and older: `priority`; Next.js 16+: `preload` or `loading="eager"`, since `priority` is deprecated there; plain HTML: `fetchpriority="high"`).
 - Validate uploads: allowed types (jpg/png/webp/…), max upload size (e.g. 10 MB).
 
 **Don't:** generate five sizes for an app with three avatars (tier S with "barely any images"), or add an image CDN when the framework's built-in optimizer is enough.

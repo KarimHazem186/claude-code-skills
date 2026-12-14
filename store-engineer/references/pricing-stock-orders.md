@@ -18,6 +18,8 @@ Read this before writing or reviewing checkout, cart totals, anything that chang
 type LineInput = { variantId: string; qty: number };          // the ONLY things the client sends (+ coupon code, address)
 
 export async function computeTotals(db, lines: LineInput[], opts: { couponCode?: string; governorate: string; customerId?: string }) {
+  // merge duplicate lines for the same variant first (one line per variant, quantities added)
+  lines = Object.values(lines.reduce((m, l) => { (m[l.variantId] ??= { ...l, qty: 0 }).qty += l.qty; return m; }, {} as Record<string, LineInput>));
   const ids = lines.map((l) => l.variantId);
   const variants = await db.variant.findMany({ where: { id: { in: ids }, active: true }, include: { product: true } });
   // every requested id must exist and be active; qty 1..MAX_PER_LINE
@@ -29,7 +31,7 @@ export async function computeTotals(db, lines: LineInput[], opts: { couponCode?:
 }
 ```
 
-- **Ignore** `price`, `total`, `subtotal`, `discount`, `shipping`, `shippingFee`, `vat` in the request body. Validate the body with zod `.strict()` so extra fields are rejected or stripped.
+- **Ignore** `price`, `total`, `subtotal`, `discount`, `shipping`, `shippingFee`, `vat` in the request body. Validate the body with a zod object listing only ids, quantities, coupon code and address (zod's default strips unknown keys, so `price`/`total` are dropped); use `.strict()` only after every caller stops sending them.
 - If `total` differs from the total the customer last saw (send `expectedTotal` from the client only for this comparison), return `409 { newTotal }` and show "the price changed, the new total is X, confirm?".
 - The VAT-inclusive formula (`price * 14 / 114`) only applies when shown prices include VAT; when VAT is added on top it is `price * 14 / 100`. The rate comes from config, not scattered literals.
 
@@ -38,8 +40,11 @@ export async function computeTotals(db, lines: LineInput[], opts: { couponCode?:
 **Prisma (Postgres/MySQL)** — conditional update and count, all in one interactive transaction:
 
 ```ts
+// lock rows in a fixed order (by id) so two orders with the same variants can't deadlock;
+// computeTotals merges duplicate lines for the same variant
+const sorted = [...totals.lines].sort((a, b) => a.variantId.localeCompare(b.variantId));
 await prisma.$transaction(async (tx) => {
-  for (const l of totals.lines) {
+  for (const l of sorted) {
     const r = await tx.variant.updateMany({
       where: { id: l.variantId, stock: { gte: l.qty } },
       data: { stock: { decrement: l.qty } },
@@ -59,7 +64,7 @@ await prisma.$transaction(async (tx) => {
 ```ts
 const session = await mongoose.startSession();
 await session.withTransaction(async () => {
-  for (const l of lines) {
+  for (const l of [...lines].sort((a, b) => String(a.productId).localeCompare(String(b.productId)))) { // fixed order
     const ok = await Product.findOneAndUpdate(
       { _id: l.productId, stock: { $gte: l.qty } },
       { $inc: { stock: -l.qty } },
@@ -76,23 +81,26 @@ Multi-document transactions need a replica set or sharded cluster (Atlas is one;
 **Supabase:** the browser client can't run a multi-statement transaction; put the logic in a Postgres function and call it with `supabase.rpc('place_order', { … })` from the server (each RPC runs in one transaction):
 
 ```sql
-create or replace function place_order(p_customer uuid, p_lines jsonb, p_governorate text, p_coupon text)
-returns uuid language plpgsql security invoker as $$
-declare v_order uuid; l jsonb; v_rows int;
+create or replace function public.place_order(p_lines jsonb, p_governorate text, p_coupon text)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare v_order uuid; v_customer uuid := auth.uid(); l jsonb; v_rows int;
 begin
-  -- recompute prices from products here (never trust p_lines prices)
-  for l in select * from jsonb_array_elements(p_lines) loop
-    update variants set stock = stock - (l->>'qty')::int
+  if v_customer is null then raise exception 'not_signed_in'; end if;  -- the customer comes from the session, never a parameter
+  -- recompute prices from public.products here (never trust p_lines prices)
+  for l in select value from jsonb_array_elements(p_lines) order by value->>'variant_id' loop  -- fixed order: no deadlocks
+    update public.variants set stock = stock - (l->>'qty')::int
      where id = (l->>'variant_id')::uuid and stock >= (l->>'qty')::int;
     get diagnostics v_rows = row_count;
     if v_rows = 0 then raise exception 'out_of_stock:%', l->>'variant_id'; end if;
   end loop;
-  insert into orders (…) values (…) returning id into v_order;
+  insert into public.orders (customer_id, …) values (v_customer, …) returning id into v_order;
   return v_order;
 end $$;
+revoke execute on function public.place_order(jsonb, text, text) from public, anon;
+grant execute on function public.place_order(jsonb, text, text) to authenticated;
 ```
 
-Keep RLS on; `security definer` only with a fixed `search_path` and its own checks (`security-engineer`).
+Keep RLS on with **no** customer UPDATE policy on `variants` and no direct INSERT policy on `orders`: the function is the only way in. `security definer` with an empty `search_path` and schema-qualified names; call it with the user's session client so `auth.uid()` is set (more on definer functions: `security-engineer`).
 
 Add a DB guard too: `CHECK (stock >= 0)` (SQL) — a bug then fails loudly instead of going negative.
 
@@ -103,7 +111,7 @@ Add a DB guard too: `CHECK (stock >= 0)` (SQL) — a bug then fails loudly inste
 | COD | When the order is placed | On cancel (before shipping), on refused delivery when the parcel returns, on return after inspection |
 | Online | Reserve at `awaiting_payment` with `reservedUntil` (e.g. 15–30 min) | Payment failed or expired: a job releases it; on `paid` the reservation becomes the sale |
 
-- **Restore inside the state change, once:** `updateMany({ where: { id, status: { in: ['pending','confirmed'] } }, data: { status: 'cancelled', stockRestored: true } })`, and only if `count === 1` add the stock back, in the same transaction. A second cancel matches 0 rows and does nothing.
+- **Restore inside the state change, once:** `const CANCELLABLE = Object.keys(TRANSITIONS).filter((s) => TRANSITIONS[s].includes('cancelled'))`, then `updateMany({ where: { id, status: { in: CANCELLABLE } }, data: { status: 'cancelled', stockRestored: true } })`, and only if `count === 1` give the stock back, in the same transaction. A second cancel matches 0 rows and does nothing. `awaiting_payment → cancelled` releases the reservation; the other states restore the sold stock.
 - The release job uses the same conditional update (`WHERE status = 'awaiting_payment' AND reserved_until < now()`), so it can't race with a late `paid` event. A payment that arrives after release goes to `payments-engineer`'s "paid after expiry" path (re-take stock if available, otherwise refund).
 - **Stock movements ledger (Growing+):** `stock_movements(id, variant_id, qty_change, kind: sale|return|adjustment|reservation|release, order_id, reason, actor_id, created_at)`, written in the same transaction as the change. The stock column stays the fast number; the ledger explains it. Manual adjustments require a reason (and an audit row via `admin-dashboard`).
 

@@ -44,7 +44,7 @@ What the public docs describe (verify each against the current Paymob developer 
 
 - Customers can pay with a **reference number** at Fawry outlets, ATMs and apps, or online with cards/wallets depending on the integration.
 - Requests and status queries are signed with SHA-256 over concatenated fields plus your secure key; the exact concatenation differs per call (charge, status, refund). **Take the exact strings from Fawry's current developer docs or your integration pack; don't copy them from blog posts.**
-- **Reference payments are asynchronous:** the order sits in `awaiting_payment` until Fawry notifies you (server notification) or your server queries the status. Give the reference an expiry and expire the order after it.
+- **Reference payments are asynchronous:** the order stays `pending` (with `expiresAt` = the reference expiry) until Fawry notifies you (server notification) or your server queries the status. Expire the order after the reference expires.
 
 ## 5. Abroad
 

@@ -11,7 +11,7 @@ Lane: login/auth logic and session security belong to `security-engineer`. This 
 | Setting | Default | Why |
 |---|---|---|
 | Code | 6 digits from `crypto.randomInt(100000, 1000000)` | `Math.random` is predictable |
-| Storage | SHA-256 (or HMAC with a server secret) of the code, with `expires_at`, `attempts`, `consumed_at` | A DB leak doesn't hand out working codes |
+| Storage | HMAC-SHA256 with a server-only secret (`OTP_HMAC_SECRET`) over `phone:code`, with `expires_at`, `attempts`, `consumed_at`. A plain SHA-256 of a 6-digit code is reversed in under a second | A DB leak doesn't hand out working codes |
 | Expiry | 5–10 minutes | Short window to guess or reuse |
 | Attempts | ≈5 wrong tries, then the code is dead | Stops guessing 1,000,000 combinations |
 | Resend cooldown | ≈60 s, growing after each resend | Stops "resend" spam |
@@ -27,7 +27,7 @@ if (!ALLOWED.test(phone)) return json({ error: 'unsupported_number' }, 400);
 await limitOrThrow([`otp:phone:${phone}`, 3, '1h'], [`otp:ip:${ip}`, 10, '1h'], ['otp:global', DAILY_CAP, '1d']);
 await cooldownOrThrow(`otp:cooldown:${phone}`, 60);
 const code = crypto.randomInt(100000, 1000000).toString();
-await db.otp.create({ data: { phone, codeHash: sha256(code), expiresAt: inMinutes(5) } });
+await db.otp.create({ data: { phone, codeHash: hmacSha256(process.env.OTP_HMAC_SECRET, `${phone}:${code}`), expiresAt: inMinutes(5) } });
 try { await sendSms(phone, `كود التفعيل: ${code}`); } catch { return json({ error: 'send_failed' }, 502); }
 console.info('otp_sent', { phone: mask(phone) });
 ```
@@ -42,7 +42,7 @@ Verify: look up the latest unconsumed, unexpired code for the number, increment 
 
 What happens: bots hit the "send code" endpoint with numbers in ranges the attacker profits from; every SMS is billed to you.
 
-1. **Stop the bleeding:** disable the endpoint or set the global daily cap to a low number now; in the provider dashboard turn on geo permissions (only countries you serve) and its fraud/pumping protection if it has one (names differ: check the provider's docs). Rotate the key if it could have leaked.
+1. **Stop the bleeding:** propose disabling the endpoint or a low global daily cap and apply it as soon as the user says yes (it can block all logins); in the provider dashboard (the user's step) turn on geo permissions (only countries you serve) and its fraud/pumping protection if it has one (names differ: check the provider's docs). Rotate the key if it could have leaked.
 2. **Find the pattern:** provider usage by destination country and number prefix, your logs by IP and time.
 3. **Fix:** country allow-list, per-number/IP/global caps, cooldown, hashed codes, no codes in logs, CAPTCHA on the form if attacks continue, email or WhatsApp as the default channel where SMS is expensive.
 4. **Watch:** a spend alert in the provider, and an alert when the global cap is hit.

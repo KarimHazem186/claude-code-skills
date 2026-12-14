@@ -23,7 +23,7 @@ Build it from what the code really does, then write every page from it. A page w
 | Name, phone, address | `profiles`, `addresses` (Supabase, region from the dashboard) | Deliver orders | Contract | Shipping company; Paymob (billing) | Account life + see orders | Account deletion job |
 | Email | `auth.users`; Resend contacts | Login, order emails, newsletter (if opted in) | Contract / consent | Resend (US, check region) | Account life | Delete user + Resend contact |
 | Order history, invoices | `orders`, `order_items` | Accounting and tax | Legal obligation | Paymob (payment status) | Period set by law/accountant | Anonymized on account deletion |
-| Usage events | PostHog | Improve the product | Consent (EU) / disclosed choice | PostHog (EU or US cloud, check project) | Per PostHog setting | Delete person in PostHog |
+| Usage events | PostHog | Improve the product | Consent (opt-in banner; EU and Egypt) | PostHog (EU or US cloud, check project) | Per PostHog setting | Delete person in PostHog |
 
 Rules:
 - **Country column is required.** Find the region in the provider's dashboard or docs ("check the project's region"); if you can't see it, write "unknown: check in the dashboard" rather than guessing. Data hosted outside Egypt triggers the PDPL cross-border question.

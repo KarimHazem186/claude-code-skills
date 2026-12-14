@@ -182,10 +182,10 @@ for (const c of appCode) {
 for (const c of appCode) {
   if (isClient(c.src)) continue;
   const perUser = PER_USER.test(c.src);
-  const rv = c.src.match(/export\s+const\s+revalidate\s*=\s*([\d_*\s]+)\s*;?/);
+  const rv = c.src.match(/export\s+const\s+revalidate\s*=\s*(false|[\d_*\s]+?)\s*(;|\/[\/*]|$)/m);
   if (rv) {
     let n = NaN; try { n = Number(Function(`"use strict";return (${rv[1].replace(/_/g, '')})`)()); } catch {}
-    if (n >= 3600 || rv[1].trim() === 'false')
+    if (rv[1] === 'false' || n >= 3600)
       add('next-long-revalidate', 'Low', `A route is cached for ${n >= 3600 ? Math.round(n / 3600) + ' hour(s)' : 'ever'} (export const revalidate). After a fix or a data change, users keep seeing the old page until it expires, unless the write path calls revalidatePath/revalidateTag.`, `${c.r}:${lineOf(c.src, rv.index)}`, `revalidate = ${rv[1].trim()}`);
   }
   const fs1 = c.src.match(/export\s+const\s+dynamic\s*=\s*['"`]force-static['"`]/);
@@ -212,11 +212,12 @@ for (const f of files.filter((x) => /\.(conf|nginx)$/i.test(x) || /(^|[\\/])(ngi
   for (const m of src.matchAll(/location\s+([^{]+)\{([^{}]*)\}/g)) {
     const loc = m[1].trim(); const body = m[2];
     if (ASSET_SRC.test(loc)) continue;
-    const exp = body.match(/expires\s+(max|\d+[dhmy]|\d{4,})\s*;/);
+    const exp = body.match(/expires\s+(max|epoch|off|-?\d+)(ms|s|m|h|d|w|M|y)?\s*;/); // nginx: m = minutes, M = months
     const cc = body.match(/add_header\s+Cache-Control\s+(['"]?)([^;'"]+)\1/i);
-    const expLong = exp && (exp[1] === 'max' || /\d+[dmy]/.test(exp[1]) || /^\d+h$/.test(exp[1]) && parseInt(exp[1]) >= 1);
+    const EXP_SECONDS = { ms: 0.001, s: 1, '': 1, m: 60, h: 3600, d: 86400, w: 604800, M: 2592000, y: 31536000 };
+    const expLong = exp && (exp[1] === 'max' || (/^\d+$/.test(exp[1]) && Number(exp[1]) * EXP_SECONDS[exp[2] ?? ''] >= 3600));
     if (expLong || (cc && longCache(cc[2])))
-      add('html-long-cache', 'Medium', 'nginx caches a page location for a long time (expires / Cache-Control). Users keep the old HTML after a deploy. Long caching only for hashed static assets.', `${rel(f)}:${lineOf(src, m.index)}`, `location ${loc} → ${exp ? 'expires ' + exp[1] : cc[2].slice(0, 40)}`);
+      add('html-long-cache', 'Medium', 'nginx caches a page location for a long time (expires / Cache-Control). Users keep the old HTML after a deploy. Long caching only for hashed static assets.', `${rel(f)}:${lineOf(src, m.index)}`, `location ${loc} → ${expLong ? 'expires ' + exp[1] + (exp[2] ?? '') : cc[2].slice(0, 40)}`);
   }
 }
 

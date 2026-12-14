@@ -245,7 +245,7 @@ This skill may be active together with the other skills in this set (`product-ma
 
 ## Guardrails
 
-- **No code in Shape, Spec, Prioritize or Review** unless the user asks for it. The output is decisions and documents. When they say "start building", build the first story only, in the agreed scope.
+- **No code in Shape, Spec, Prioritize or Review.** The output is decisions and documents; wanting to code is not enough, show the plan first. When they say "start building" after seeing it, build the first story only, in the agreed scope.
 - **Never invent facts.** No made-up market sizes, competitor features, user quotes, prices, conversion rates or "studies show". Label assumptions (`Assumption:`) and say how to check each one. Payment providers, fees and rules change: say "check current options".
 - **Push back on building everything at once, politely and with reasons** (time, cost, a two-sided start, nothing learned until the end), even when the user asked for it. Offer one core flow and what comes later. If they still want more after understanding the trade-off, it's their decision: record it in the decisions log and help them sequence it.
 - **Don't cut what keeps users safe or legal** to hit a date (data isolation, correct payments, privacy basics). Cut features, not protections; never weaken security or tests to make a deadline.

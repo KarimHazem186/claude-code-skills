@@ -62,11 +62,13 @@ If logs contain request bodies, tokens or full user objects, list that as a next
 git bisect start <bad-sha> <good-sha>
 # test each commit by hand: git bisect good / git bisect bad
 # or automatically with a command that exits 0 = good, non-zero = bad:
+# keep the new repro test UNTRACKED while bisecting: untracked files stay in place across checkouts
+# (a committed one disappears on older commits, the run fails and every commit looks "bad")
 git bisect run npx vitest run tests/regression/search-null.test.ts
 git bisect reset   # always, to return to where you were
 ```
 
-Rules: commit or stash work first (`git status` clean); a test command that fails for unrelated reasons (missing env, build broken) gives a wrong answer: use `git bisect skip` for those commits; never bisect on the production server.
+Rules: commit or stash your other changes; leave only the untracked repro test (or copy it outside the repo and run it from a small script); commit it after `git bisect reset`. A test command that fails for unrelated reasons (missing env, build broken, missing file) gives a wrong answer: `git bisect skip` those commits by hand, or have the run script `exit 125` for them so bisect skips them; never bisect on the production server.
 
 ## 5. Stating the cause
 

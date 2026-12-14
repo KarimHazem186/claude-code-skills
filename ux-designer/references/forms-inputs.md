@@ -28,6 +28,8 @@ export const profileSchema = z.object({
 export type ProfileInput = z.input<typeof profileSchema>;
 ```
 
+Zod 4: prefer `z.email('email_invalid')` and `z.flattenError(parsed.error).fieldErrors`; the forms here are the Zod 3 spelling and still work.
+
 - **Error messages are keys** (`'phone_invalid'`), not sentences. The UI translates them: `t(\`errors.${issue.message}\`)`. With next-intl or i18next you can also set a zod error map per locale; keys are simpler and work everywhere.
 - The **server** parses the same schema and returns field errors, never throws the raw zod error to the client:
 

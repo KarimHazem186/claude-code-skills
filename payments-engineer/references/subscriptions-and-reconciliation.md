@@ -61,7 +61,7 @@ Every event goes through the same pipeline as order webhooks: verify, store raw,
 
 ```
 every 10 minutes:
-  for order in orders where status = 'pending' and createdAt < now - TIMEOUT (e.g. 30–60 min; longer for Fawry reference, per its expiry):
+  for order in orders where status = 'pending' and expiresAt < now:   // expiresAt >= the provider's payment-session lifetime (Paymob: about an hour, check docs); Fawry reference: its expiry
     tx = provider.findTransactionByReference(order.id)      // server-to-server status query; check docs
     if tx succeeded and amount/currency match → same "mark paid" path as the webhook
     elif tx failed or none → transition(pending → expired), release stock

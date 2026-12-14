@@ -49,14 +49,24 @@ export default tseslint.config(
       '@typescript-eslint/no-explicit-any': 'error',
       'no-empty': ['error', { allowEmptyCatch: false }],
       'no-console': ['warn', { allow: ['warn', 'error'] }],
-      // Strict level: forbid data access from UI
+    },
+  },
+  { files: ['src/server/**', '**/server/**', 'prisma/**', 'scripts/**'], rules: { 'no-console': 'off' } },
+);
+```
+
+Strict level only: forbid data access from UI. Add these two objects to the array above; adjust the file list to where this project keeps data access, and run `npm run lint` before committing the rule.
+
+```js
+  {
+    rules: {
       'no-restricted-imports': ['error', { patterns: [
-        { group: ['@prisma/client', '@/lib/db'], message: 'Data access only in src/server/** or */server/*' },
+        { group: ['@prisma/client', '@/lib/db'], message: 'Data access only in lib/db, server/ folders, route handlers and server actions' },
       ] }],
     },
   },
-  { files: ['src/server/**', '**/server/**', 'prisma/**', 'scripts/**'], rules: { 'no-restricted-imports': 'off', 'no-console': 'off' } },
-);
+  { files: ['lib/db.*', 'src/lib/db.*', 'src/server/**', '**/server/**', '**/app/**/route.ts', '**/app/**/actions.ts', 'prisma/**', 'scripts/**'],
+    rules: { 'no-restricted-imports': 'off' } },
 ```
 
 `no-floating-promises` needs type-aware linting (`parserOptions.projectService`); turn it on at Standard if lint time stays acceptable.

@@ -66,10 +66,10 @@ Never "correct" money silently: an order total that changes after the customer p
 ```markdown
 ## Incident: <one line>  (YYYY-MM-DD)
 - Incident level: Broken (checkout total wrong for orders with a coupon)
-- Impact: 37 orders between Dec 9 10:00 and Dec 12 16:30 (Cairo time), customers overcharged 1,240 EGP in total
+- Impact: 37 orders between Dec 9 12:00 and Dec 12 18:30 Cairo time (10:00–16:30 UTC), customers overcharged 1,240 EGP in total
 - Cause: commit a1b2c3d applied the coupon discount after VAT instead of before; local seed had no coupons
 - Fix: commit d4e5f6a (computeTotals order of operations) + regression test tests/coupon-total.test.ts
-- Verified: test fails on a1b2c3d, passes on d4e5f6a; live order with coupon SAVE10 shows the right total (Dec 12 17:05)
+- Verified: test fails on a1b2c3d, passes on d4e5f6a; live order with coupon SAVE10 shows the right total (Dec 12 19:05 Cairo time)
 - Cleanup: 37 orders listed; refunds of the difference via the payment provider (owner approved Dec 13); 0 left
 - Prevention: the regression test runs in CI; an alert when order total ≠ recomputed total
 ```

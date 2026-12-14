@@ -168,6 +168,7 @@ for (const f of markupFiles) {
       let m;
       while ((m = textNode.exec(l))) {
         const t = m[1].trim();
+        if (/^[,&|]/.test(t)) continue; // closing '>' of a TypeScript generic (Foo<A>, B), not JSX text
         if (!t || /^(&\w+;|[\d\s.,:%+\-/×]+)$/.test(t) || /(&&|\|\||;|=>|\(|\)|=)/.test(t)) continue;
         add('hardcoded-text', 'Medium', 'User-visible text written in the code: it won\'t be translated. Move it to the message files and use t().', f, n, t);
       }
@@ -221,12 +222,12 @@ for (const [group, list] of Object.entries(groups)) {
     if (RTL_LANGS.test(p.lang) && /^ar/.test(p.lang)) {
       for (const [k, v] of Object.entries(p.keys)) {
         if (typeof v === 'string' && /\{\s*\w+\s*,\s*plural\s*,/.test(v) && !(/\bfew\s*\{/.test(v) && /\bmany\s*\{/.test(v)))
-          add('arabic-plural-incomplete', 'Medium', 'Arabic ICU plural without "few" and "many" forms: 3–10 and 11–99 will use the wrong word.', p.file, 1, `${k}: ${v}`);
+          add('arabic-plural-incomplete', 'Medium', 'Arabic ICU plural without "few" and "many" forms: numbers whose last two digits are 3–10 or 11–99 will use the wrong word.', p.file, 1, `${k}: ${v}`);
       }
       const suffixBases = new Set(Object.keys(p.keys).filter((k) => PLURAL_SUFFIX.test(k)).map(base));
       for (const b of suffixBases) {
         const need = ['two', 'few', 'many', 'other'].filter((s) => !(`${b}_${s}` in p.keys));
-        if (need.length) add('arabic-plural-incomplete', 'Medium', 'Arabic i18next plural missing forms: 2, 3–10 and 11–99 will use the wrong word.', p.file, 1, `${b}: missing _${need.join(', _')}`);
+        if (need.length) add('arabic-plural-incomplete', 'Medium', 'Arabic i18next plural missing forms: 2 and numbers whose last two digits are 3–10 or 11–99 will use the wrong word.', p.file, 1, `${b}: missing _${need.join(', _')}`);
       }
     }
     for (const [k, v] of Object.entries(p.keys)) if (v === '' || v === null) add('empty-translation', 'Medium', 'Empty translation: the UI will show nothing here.', p.file, 1, `${p.lang}: ${k}`);

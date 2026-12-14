@@ -125,7 +125,7 @@ Short rules here. RAG schema and SQL in [references/rag.md](references/rag.md); 
 - **Always set an output cap, a timeout (abort signal) and a retry limit;** cap conversation history (last N turns or a running summary) and retrieved context size.
 - **Agents: a maximum number of steps/tool calls per task** and a cost ceiling per task.
 - **Batch and background work** (summarize 10,000 orders) goes through a queue with a budget, not a `for` loop in a request (`system-designer` for the queue).
-- **Cost estimate in plain numbers:** requests/day × (input tokens + output tokens) × price per million tokens ÷ 1,000,000 × 30. Give the formula with the user's numbers and **"check current pricing"**; never quote a price from memory.
+- **Cost estimate in plain numbers:** requests/day × 30 × (avg input tokens × input price + avg output tokens × output price) ÷ 1,000,000 (prices per million tokens; output usually costs several times more). Give the formula with the user's numbers and **"check current pricing"**; never quote a price from memory.
 
 **Verify:** every model call has an output cap and timeout; the user has a monthly estimate with the formula; a spend alert exists.
 
@@ -226,7 +226,7 @@ Short rules here. RAG schema and SQL in [references/rag.md](references/rag.md); 
 
 ### Fix
 - **Bill exploded:** find who/what called it (provider usage page by key, your logs) → key exposed? rotate first (user's step) → move calls server-side → add auth, rate limit, output cap, budget, step caps → set a provider usage limit/alert.
-- **Other customers' data:** stop the feature or the search path now → add the tenant filter from the session / fix RLS or the `security definer` function → test cross-tenant retrieval → tell `security-engineer`; affected users may need to be informed (check legal requirements).
+- **Other customers' data:** propose switching off the feature or the search path now and do it as soon as the user says yes → add the tenant filter from the session / fix RLS or the `security definer` function → test cross-tenant retrieval → tell `security-engineer`; affected users may need to be informed (check legal requirements).
 - **Makes things up:** check retrieval first (are the right chunks found?) → grounding prompt, similarity threshold, "don't know", citations → build the eval set from the bad answers and run it.
 - **Slow:** stream; smaller model for simple steps; trim context and history; cache repeated answers/embeddings; check vector index and query (`speed-engineer` for general speed).
 - **Prompt injection:** remove the permission that made it harmful (tool, data in context, raw rendering) before rewording the prompt; add the attack to the eval set.

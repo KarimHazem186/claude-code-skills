@@ -28,12 +28,13 @@ import { can, type Permission } from './permissions'
 export class AuthError extends Error { constructor(public status: 401 | 403) { super(String(status)) } }
 
 // getStaff(): read the session on the server, then load the CURRENT role from the DB
-// (or a claim you know is fresh). Return { id, role, branchId, sessionVersion } or null.
+// (or a claim you know is fresh). Return { id, role, branchId, disabled } or null; return null when the
+// session's sessionVersion ≠ the DB's sessionVersion (role changed or staff removed).
 export const getStaff = cache(async () => { /* auth() / supabase.auth.getUser() / your session */ })
 
 export async function requirePermission(permission: Permission) {
   const staff = await getStaff()
-  if (!staff) throw new AuthError(401)
+  if (!staff || staff.disabled) throw new AuthError(401)
   if (!can(staff.role, permission)) throw new AuthError(403)
   return staff // the actor: always from here, never from the request
 }
@@ -71,6 +72,7 @@ const MATRIX = {
   'settings.edit':    ['owner'],
   'audit.view':       ['owner', 'manager'],
   'customers.export': ['owner'],
+  'users.timeline':   ['owner', 'manager'],
 } as const satisfies Record<string, readonly Role[]>
 export type Permission = keyof typeof MATRIX
 export const can = (role: Role, p: Permission) => (MATRIX[p] as readonly Role[]).includes(role)
@@ -96,7 +98,7 @@ Enforce in the role-change endpoint, in one transaction, and log the change in t
 - **Auth.js / NextAuth v5:** put `role` on the session through the `jwt` and `session` callbacks (JWT strategy) or the `session` callback with a database adapter; read it on the server with `auth()`. `useSession()` in the client is for UI only.
 - **Supabase:** keep roles in a `user_roles` table with RLS on and no policies for `anon`/`authenticated` (otherwise users can grant themselves roles). Add a `user_role` claim with a Custom Access Token Hook; RLS policies call an `authorize('orders.refund')` function that reads `auth.jwt() ->> 'user_role'`. **Never store roles in `user_metadata`** (users can edit it). The service-role key bypasses RLS: server only, and then `auth.uid()` is null, so pass the actor explicitly to audit writes. RLS design → `security-engineer`.
 - **Prisma:** the role column is an enum; role checks happen in your guard, not in the schema. Prisma 7 removed `$use` middleware (client extensions replace it).
-- **Mongoose:** `role: { type: String, enum: ROLES, default: 'staff' }`; never `findByIdAndUpdate(id, req.body)`; use `select: false` on `passwordHash` in the schema.
+- **Mongoose:** `role: { type: String, enum: ROLES, required: true }`; never `findByIdAndUpdate(id, req.body)`; use `select: false` on `passwordHash` in the schema.
 
 ## 6. Staff sign-in
 

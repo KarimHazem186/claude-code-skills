@@ -22,7 +22,7 @@ Usual causes, most common first:
 | Cause | Fix (with the owner's yes) |
 |---|---|
 | Docker container logs with no size limit (`*-json.log` of several GB) | Add `logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }` to each service in compose, or the same in `/etc/docker/daemon.json` (applies only to containers created **after** the change, so recreate them). To free space now: `truncate -s 0` that one log file, never `rm` it while the container runs |
-| Old images and build cache | `docker image prune -a` (removes images no container uses: make sure the rollback image is tagged and kept), `docker builder prune` |
+| Old images and build cache | `docker image prune` (dangling only) and `docker builder prune`. To remove old app images, delete this app's tags older than the last N deploys (as `deploy-docker.sh` does). Never `docker image prune -a` on a server that keeps rollback images: it removes every image no container uses, tagged or not |
 | PM2 logs | `pm2 install pm2-logrotate` (default 10 MB × 30 files; set `pm2 set pm2-logrotate:max_size 10M`, `retain 14`) |
 | systemd journal | `SystemMaxUse=500M` in `/etc/systemd/journald.conf`, then `systemctl restart systemd-journald`; free now with `journalctl --vacuum-size=500M` |
 | nginx logs | Ubuntu/Debian rotate `/var/log/nginx/*.log` daily with logrotate already; check `/etc/logrotate.d/nginx` exists. Logs written somewhere else need their own rule |
@@ -77,11 +77,13 @@ Quick answers on the server (add `zcat -f /var/log/nginx/myapp.access.log*` inst
 ```bash
 LOG=/var/log/nginx/myapp.access.log
 awk '{print $1}' $LOG | sort | uniq -c | sort -rn | head -20          # top IPs
-awk '{print $7}' $LOG | sort | uniq -c | sort -rn | head -20          # top paths ($7 = path in the timed/combined formats)
-awk '{print $9}' $LOG | sort | uniq -c | sort -rn                     # status codes
-awk '$9 ~ /^5/' $LOG | tail -50                                       # recent 5xx
-awk '$9 == 404 {print $7}' $LOG | sort | uniq -c | sort -rn | head    # broken links or scanners
-grep -o 'rt=[0-9.]*' $LOG | cut -d= -f2 | sort -n | tail -5           # slowest requests (timed format)
+# timed format (section 2): $5 = path, $7 = status
+awk '{print $5}' $LOG | sort | uniq -c | sort -rn | head -20          # top paths
+awk '{print $7}' $LOG | sort | uniq -c | sort -rn                     # status codes
+awk '$7 ~ /^5/' $LOG | tail -50                                       # recent 5xx
+awk '$7 == 404 {print $5}' $LOG | sort | uniq -c | sort -rn | head    # broken links or scanners
+grep -oE '(^| )rt=[0-9.]+' $LOG | cut -d= -f2 | sort -n | tail -5     # slowest requests (rt=, not urt=)
+# default combined format: $7 = path, $9 = status (use $7 where these lines use $5, and $9 where they use $7)
 awk -F'"' '{print $6}' $LOG | sort | uniq -c | sort -rn | head        # top user agents
 ```
 

@@ -48,8 +48,11 @@ The result should look like this:
 .claude/skills/speed-engineer/
 ├── SKILL.md
 ├── README.md
+├── references/
+│   └── stacks.md
 ├── scripts/
-│   └── find-missing-indexes.sql
+│   ├── find-missing-indexes.sql
+│   └── (MySQL, SQL Server and MongoDB versions)
 └── evals/          (test prompts, optional)
 ```
 

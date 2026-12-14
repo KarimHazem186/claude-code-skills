@@ -57,13 +57,24 @@ create table messages_sent (
   entity_id text not null,             -- order id
   channel text not null,               -- 'email' | 'sms' | 'whatsapp' | 'push'
   provider_message_id text,
-  status text not null default 'queued', -- queued | sent | failed | suppressed
+  status text not null default 'queued', -- queued | sending | sent | failed | suppressed
+  attempts int not null default 1,
   created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
   unique (message_type, entity_id, channel)
 );
 ```
 
-- Insert the row first (`on conflict do nothing`); if nothing was inserted, it was already sent or is being sent: stop.
+- **Claim the row before sending**, so retries still work:
+  ```sql
+  insert into messages_sent (message_type, entity_id, channel, status) values ($1, $2, $3, 'sending')
+  on conflict (message_type, entity_id, channel) do update
+    set status = 'sending', attempts = messages_sent.attempts + 1, updated_at = now()
+    where messages_sent.status = 'failed'
+       or (messages_sent.status in ('queued', 'sending') and messages_sent.updated_at < now() - interval '10 minutes')
+  returning id;
+  ```
+  No row returned → already sent or another worker is on it: stop. After the provider call set `status = 'sent'` (with `provider_message_id`), or `'failed'` on error so the queue's retry can claim it again.
 - Also pass an idempotency key to the provider where supported (Resend accepts one per send; others differ: check current docs), e.g. `order-confirmation/<orderId>`.
 - Webhooks from payment providers and queues are delivered more than once by design; the unique row is what saves you.
 
@@ -91,8 +102,10 @@ Never claim a provider's free tier, price or regional availability as fact witho
 | Production | Live keys, real domain | Live keys, fraud protection on |
 
 ```ts
-// decide "live" from the platform's own production flag, so forgetting an env var can't silently stop real sends
-const live = process.env.VERCEL_ENV ? process.env.VERCEL_ENV === 'production' : process.env.NODE_ENV === 'production';
+// decide "live" from the platform's production flag; elsewhere require APP_ENV, because staging builds also run with NODE_ENV=production
+const live = process.env.VERCEL_ENV
+  ? process.env.VERCEL_ENV === 'production'
+  : (process.env.APP_ENV ?? (() => { throw new Error('APP_ENV is required (production | staging | development)'); })()) === 'production';
 if (!live && !ALLOWED_TEST_RECIPIENTS.includes(to)) {
   console.info('message_blocked_non_live', { type }); return { skipped: true };
 }

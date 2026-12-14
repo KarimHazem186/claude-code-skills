@@ -159,7 +159,7 @@ Short rules here; code patterns are in [references/patterns.md](references/patte
 **Do:** (causes and fixes table in [references/flaky-and-ci.md](references/flaky-and-ci.md))
 - Usual causes: sleeps and race conditions, shared data between tests, real time/random/timezone, order dependence, real external services, animations, too many workers on one DB.
 - **Retries and longer timeouts are not a fix.** Retries in CI are allowed only to collect a trace; a test that passes on retry is flaky and gets fixed (or quarantined with an owner and a date, and the user told).
-- Reproduce: `--repeat-each=20` (Playwright), `--retry=0`, run with `--workers=1` vs many, run the single test in a loop.
+- Reproduce: `--repeat-each=20` (Playwright), `--retries=0`, run with `--workers=1` vs many, run the single test in a loop.
 
 **Verify:** the fixed test passes 20–50 repeats in a row locally, and the cause is named.
 

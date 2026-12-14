@@ -143,7 +143,8 @@ server {
 }
 
 server {
-  listen 443 ssl http2;
+  listen 443 ssl http2;     # works on every nginx (Ubuntu 24.04 ships 1.24); on nginx >= 1.25.1 write
+                            # "listen 443 ssl;" + "http2 on;" instead (the old form prints a deprecation warning)
   server_name example.com;
   ssl_certificate     /etc/letsencrypt/live/example.com/fullchain.pem;
   ssl_certificate_key /etc/letsencrypt/live/example.com/privkey.pem;
@@ -186,8 +187,8 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7          # same majors as templates/github-actions-deploy-vps.yml; check for newer ones
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc        # or node-version: 22
           cache: npm
@@ -219,36 +220,36 @@ jobs:
     runs-on: ubuntu-latest
     environment: production                 # secrets scoped to this environment; can require approval
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           push: true
-          tags: ghcr.io/${{ github.repository }}:${{ github.sha }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      # Needs the DB reachable from GitHub (managed DBs usually are, with SSL). If the DB is only
-      # reachable from the server, run this step on the server instead, from an image that has the CLI.
-      - name: Run migrations
-        run: npx prisma migrate deploy        # or drizzle-kit migrate / supabase db push / your tool
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          tags: ghcr.io/${{ github.repository }}:${{ github.sha }}   # repository name must be lowercase
+      # Plain restart: a few seconds of 502s per deploy (Starter only). For zero downtime use
+      # deploy-docker.sh (push-to-deploy.md 3b). Server: `docker login ghcr.io` once with a read-only
+      # token, or make the package public.
+      # Migrations run on the server from the new image, so the production DATABASE_URL stays in the
+      # server's .env, not in GitHub. (Exception, if they must run from CI: a migration-only DB user as a
+      # `production` environment secret with required reviewers.) The image needs the migrate CLI and the
+      # migration files: the Next.js standalone image in section 1 has neither, so copy them in or use a migrate image.
       - name: Deploy on the server
         uses: appleboy/ssh-action@v1          # pin to a commit SHA for sensitive pipelines
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: deploy
           key: ${{ secrets.DEPLOY_SSH_KEY }}  # a deploy-only key, not the owner's personal key
+          fingerprint: ${{ secrets.DEPLOY_HOST_FINGERPRINT }}  # pins the server's host key (without it the host key isn't checked);
+          # value: on the server, `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`; input name and format per the
+          # action's current README. Or use the template's known_hosts + StrictHostKeyChecking=yes steps instead.
           script: |
             cd /srv/app
             APP_TAG=${{ github.sha }} docker compose pull app
+            APP_TAG=${{ github.sha }} docker compose run --rm --no-deps -T app npx prisma migrate deploy   # or your migrate tool
             APP_TAG=${{ github.sha }} docker compose up -d app
             echo "APP_TAG=${{ github.sha }}" > .last_tag
             docker image prune -f
@@ -280,7 +281,7 @@ deploy:
 
 ## 7. VPS first-time setup (Ubuntu LTS)
 
-The user creates the server and adds **their SSH public key** in the provider's dashboard. Run as root once, then use the normal user:
+The user creates the server and adds **their SSH public key** in the provider's dashboard. Run as root once, then use the admin user:
 
 ```bash
 # 1. updates + automatic security updates
@@ -288,10 +289,13 @@ apt update && apt -y upgrade
 apt -y install unattended-upgrades ufw fail2ban
 dpkg-reconfigure -f noninteractive unattended-upgrades
 
-# 2. a normal user with sudo, same SSH key as root
-adduser --disabled-password --gecos "" deploy
-usermod -aG sudo deploy
-rsync --archive --chown=deploy:deploy ~/.ssh /home/deploy
+# 2. an admin user for the owner (with a password, so sudo works), same SSH key as root
+adduser admin                                   # asks for a password: the owner types it
+usermod -aG sudo admin
+rsync --archive --chown=admin:admin ~/.ssh /home/admin
+#    the user CI logs in as gets NO sudo group, only the narrow sudoers rules from
+#    templates/setup-push-to-deploy.sh (which also creates it), or by hand:
+adduser --disabled-password --gecos "" deploy   # then put the CI deploy key in /home/deploy/.ssh/authorized_keys
 
 # 3. firewall: only SSH, HTTP, HTTPS
 ufw allow OpenSSH
@@ -303,16 +307,16 @@ ufw --force enable
 #    then: usermod -aG docker deploy
 ```
 
-Then **open a second terminal and confirm `ssh deploy@SERVER` works** before hardening SSH:
+Then **open a second terminal and confirm `ssh admin@SERVER` works and `sudo -v` accepts the password** before hardening SSH:
 
 ```bash
-# /etc/ssh/sshd_config.d/hardening.conf
+# /etc/ssh/sshd_config.d/00-hardening.conf   (00- so it loads before a provider's 50-cloud-init.conf: sshd keeps the first value it reads)
 PasswordAuthentication no
 PermitRootLogin no
 KbdInteractiveAuthentication no
 ```
 
-`systemctl reload ssh` (service name `ssh` on Ubuntu, `sshd` on others). Keep the provider's web console as a way back in.
+Check the result with `sudo sshd -T | grep -Ei 'passwordauthentication|permitrootlogin|kbdinteractive'` (all `no`), then `systemctl reload ssh` (service name `ssh` on Ubuntu, `sshd` on others). Keep the provider's web console as a way back in.
 
 Small servers: add 1–2 GB swap. Turn on the provider's automatic snapshots/backups. Set the timezone to UTC and keep `systemd-timesyncd` on.
 

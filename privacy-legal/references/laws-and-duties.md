@@ -56,7 +56,7 @@ Sources: A&O Shearman, "Egypt Personal Data Protection Law: grace period ends an
 - **No right of return** (reported as Article 41): service fully used within the period; goods made to order or to the customer's specs; recordings, software or publications with opened packaging; goods damaged by the customer's misuse; cases where withdrawal conflicts with the product's nature or trade custom, or is abusive, as set by the executive regulations.
 - **Not covered by the remote-contract rules** (reported): banking and financial services, capital-market services, flight, train and hotel bookings.
 - **General in-store right (Article 17):** exchange or return within 14 days with a refund, product in its original condition, with the receipt. A longer period for **defective** goods is reported by some sources (30 days); **not verified, don't write a number for defects without checking**.
-- **Fines** for breaching the remote-contract rules are reported as EGP 10,000–500,000 or the value of the product; don't put them in user-facing pages.
+- **Fines** for breaching the remote-contract rules are reported as EGP 10,000–500,000 or the value of the product; don't put them in replies or user-facing pages; say "fines that can reach hundreds of thousands of pounds (verify the current text)".
 
 The store's own policy may be **more generous** than the law (e.g. free return shipping), never less.
 

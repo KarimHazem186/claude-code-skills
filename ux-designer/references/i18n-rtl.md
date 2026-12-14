@@ -60,7 +60,7 @@ Ask before adding one, and before changing URLs to include the locale (it affect
 
 ## 3. Plurals
 
-Arabic has **6 plural categories** (CLDR): `zero`, `one`, `two`, `few` (3–10), `many` (11–99), `other` (100+, and fractions). English has 2. Any code like `count === 1 ? 'item' : 'items'` or `${count} منتجات` is wrong for Arabic.
+Arabic has **6 plural categories** (CLDR): `zero`, `one`, `two`, `few` (3–10, and 103–110, 203–210…: n % 100 in 3–10), `many` (11–99, and 111–199…: n % 100 in 11–99), `other` (100–102, 200–202, 1000…, and fractions). English has 2. Any code like `count === 1 ? 'item' : 'items'` or `${count} منتجات` is wrong for Arabic.
 
 - ICU (next-intl, react-intl, vue-i18n with ICU): `{count, plural, zero {…} one {…} two {…} few {…} many {…} other {…}}`. `=0` matches exactly 0 in any language.
 - i18next: keys `items_zero`, `items_one`, `items_two`, `items_few`, `items_many`, `items_other`, called with `t('items', { count })`.

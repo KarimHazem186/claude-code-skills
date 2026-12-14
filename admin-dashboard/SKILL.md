@@ -66,7 +66,7 @@ Pick the most useful 4 from this pool:
 7. **Exports** — "Who may export customer lists?" Options: Owner only · Owner + manager · No customer exports, orders only
 8. **Audit log keeping** — "How long should the change history be kept?" Options: 1 year · 3 years · As long as invoices · Let privacy-legal decide
 
-If the user can't be asked or doesn't know: state the assumed answers in one line and continue. Assume **owner + a few staff, roles owner/manager/staff, refunds and cancels by owner and manager with a reason, authenticator-app 2FA for owner/manager, Africa/Cairo, Arabic + English working on a phone, customer exports owner-only and logged, audit log kept as long as invoices (privacy-legal to confirm), Admin level Owner (Team when there are 3+ staff or 2+ job types)**.
+If the user can't be asked or doesn't know: state the assumed answers in one line and continue. Assume **owner + a few staff, roles owner/manager/cashier (the default matrix; add the job roles named), refunds and cancels by owner and manager with a reason, authenticator-app 2FA for owner/manager, Africa/Cairo, Arabic + English working on a phone, customer exports owner-only and logged, audit log kept as long as invoices (privacy-legal to confirm), Admin level Owner (Team when there are 3+ staff or 2+ job types)**.
 
 Offer to save the answers (don't write `CLAUDE.md` silently):
 
@@ -140,7 +140,7 @@ Short rules here. Guards, the permission matrix, role rules, staff sign-in and f
 
 **Why:** after an attack or a complaint the owner needs to see what this account did, in order.
 
-**Do:** per customer or staff member: sign-ins, failed sign-ins, IPs/devices seen, lockouts, password/2FA changes, orders, and admin actions on or by them, **merged from the security log and the audit log, newest first, paginated**, visible to owner/manager/support only; IPs shown, but no tokens or full card data.
+**Do:** per customer or staff member: sign-ins, failed sign-ins, IPs/devices seen, lockouts, password/2FA changes, orders, and admin actions on or by them, **merged from the security log and the audit log, newest first, paginated**, visible to owner/manager only (`users.timeline`); IPs shown, but no tokens or full card data.
 
 **Verify:** a test user's timeline shows a failed login, a successful one and an admin refund in order; a cashier gets 403.
 

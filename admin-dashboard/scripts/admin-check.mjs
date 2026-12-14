@@ -97,7 +97,7 @@ const DATA_ACCESS = /\b(prisma|db|tx|knex|sql|pool|supabase|client)\s*\.\s*\w+|\
 
 const adminFiles = code.filter((c) => ADMIN_PATH.test(c.r) && !LOGIN_PATH.test(c.r));
 // Express/Nest: admin routers protected where they're mounted, e.g. app.use('/admin', requireAdmin, adminRouter)
-const mountGuarded = code.some((c) => /\.use\s*\(\s*['"`]\/(api\/)?(admin|staff|dashboard|backoffice)[^'"`]*['"`]\s*,\s*(?!require\s*\()[\w.]*(require|auth|admin|guard|protect|ensure|verify|check)\w*\s*[,)]/i.test(c.src));
+const mountGuarded = code.some((c) => /\.use\s*\(\s*['"`]\/(api\/)?(admin|staff|dashboard|backoffice)[^'"`]*['"`]\s*,\s*(?!require\s*\()[\w.]*(require|auth|guard|protect|ensure|verify|check|authorize|isAdmin|isStaff)\w*(\s*\([^)]*\))?\s*,/i.test(c.src));
 // layouts with a server-side guard, by directory (pages under them get partial credit)
 const guardedLayoutDirs = code.filter((c) => isLayout(c.r) && !isClient(c.src) && hasGuard(c.src)).map((c) => path.posix.dirname(c.r));
 const underGuardedLayout = (r) => guardedLayoutDirs.some((d) => r.startsWith(d + '/'));

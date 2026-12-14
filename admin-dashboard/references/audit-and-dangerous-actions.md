@@ -41,9 +41,12 @@ If the change commits and the audit write fails (or the reverse), the log lies. 
 **Prisma (interactive transaction):**
 ```ts
 await prisma.$transaction(async (tx) => {
-  const before = await tx.order.findUniqueOrThrow({ where: { id }, select: { status: true, total: true } })
-  if (before.status === 'cancelled') throw new Error('already cancelled') // idempotent: stock restored once
-  const after = await tx.order.update({ where: { id }, data: { status: 'cancelled', cancelledAt: new Date() }, select: { status: true } })
+  const before = await tx.order.findUniqueOrThrow({ where: { id }, select: { status: true, total: true } }) // for the diff only
+  // CANCELLABLE = the states a cancel is allowed from, e.g. ['pending', 'confirmed']
+  // the conditional update is the guard: of two parallel cancels only one matches, so stock is restored once
+  const r = await tx.order.updateMany({ where: { id, status: { in: CANCELLABLE } }, data: { status: 'cancelled', cancelledAt: new Date() } })
+  if (r.count !== 1) throw new Error('already cancelled')
+  const after = { status: 'cancelled' }
   // restore stock here, inside the same transaction
   await tx.auditLog.create({ data: {
     actorId: staff.id, actorRole: staff.role, action: 'order.cancel', targetType: 'order', targetId: id,
@@ -65,12 +68,15 @@ A Prisma client extension can't know the actor or the reason, so prefer an expli
   ```sql
   revoke update, delete, truncate on audit_logs from authenticated, anon;  -- Supabase roles; adapt to your app role
   create or replace function audit_logs_no_change() returns trigger language plpgsql as $$
-  begin raise exception 'audit_logs is append-only'; end $$;
+  begin
+    if tg_op = 'DELETE' and current_user = 'audit_retention' then return old; end if;  -- retention job only
+    raise exception 'audit_logs is append-only';
+  end $$;
   create trigger audit_logs_no_update before update or delete on audit_logs
     for each row execute function audit_logs_no_change();
   ```
   With Supabase RLS: enable RLS, a `select` policy for owner/manager only, inserts only through the server/RPC, no update/delete policies.
-- Retention: a scheduled job deletes rows older than the period `privacy-legal` sets, running as a separate DB role that is allowed to (the trigger can check `current_user`). Without a set period, don't delete.
+- Retention: a scheduled job deletes rows older than the period `privacy-legal` sets, running as the separate DB role `audit_retention`, the only role granted `delete` on `audit_logs` (the trigger above lets it through). Without a set period, don't delete.
 - Operations level: periodic export of the log to storage the app can't write to.
 
 ## 4. Audit viewer page
@@ -82,14 +88,14 @@ Owner and manager (`audit.view`). Filters: actor, action, target type/id, date r
 Sources: the security log (sign-in, failed sign-in, lockout, password/2FA change, new device/IP; written by the auth layer, `security-engineer`) + the audit log (actions by and on this user) + orders. Merge newest first:
 
 ```sql
-select created_at, 'security' as kind, event as what, ip from security_events where user_id = $1
+select created_at, 'security' as kind, event::text as what, ip from security_events where user_id = $1
 union all
-select created_at, 'admin', action, ip from audit_logs where actor_id = $1 or (target_type = 'user' and target_id = $1::text)
+select created_at, 'admin', action::text, ip from audit_logs where actor_id = $1 or (target_type = 'user' and target_id = $1::text)
 union all
-select created_at, 'order', status, null from orders where customer_id = $1
+select created_at, 'order', status::text, null::inet from orders where customer_id = $1
 order by created_at desc limit 50 offset $2;   -- or a cursor
 ```
-Indexes on each source by user + time. Visible to owner/manager/support only; shows IPs and device names, never tokens or session ids. After an attack: read the timeline, then hand containment (end sessions, rotate keys, reset passwords) to `security-engineer`.
+Indexes on each source by user + time. Visible to owner/manager only (`users.timeline`); shows IPs and device names, never tokens or session ids. After an attack: read the timeline, then hand containment (end sessions, rotate keys, reset passwords) to `security-engineer`.
 
 ## 6. Dangerous actions
 

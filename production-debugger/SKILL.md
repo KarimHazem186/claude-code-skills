@@ -135,7 +135,7 @@ Short rules here. Prod vs local differences, Next.js caching and the "is the fix
 
 **Why:** "it worked before Tuesday" means the cause is in what changed since Tuesday: code, config, data or dependencies.
 
-**Do:** `git log --oneline <last-good>..<deployed>` and `git diff` on the files in the stack trace; changes to `.env.example`, `next.config`, `package.json`/lockfile, migrations; data or settings changed in the admin. When the culprit isn't obvious and there's a reliable reproduction, **`git bisect`** (`git bisect start <bad> <good>`, then `git bisect run <test command>`, then `git bisect reset`), locally only.
+**Do:** `git log --oneline <last-good>..<deployed>` and `git diff` on the files in the stack trace; changes to `.env.example`, `next.config`, `package.json`/lockfile, migrations; data or settings changed in the admin. When the culprit isn't obvious and there's a reliable reproduction, **`git bisect`** (`git bisect start <bad> <good>`, then `git bisect run <test command>` with the new repro test left untracked so older commits still have it, then `git bisect reset`), locally only.
 
 **Verify:** you can name the commit or change that introduced the bug, or say why it predates the deploy.
 

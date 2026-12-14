@@ -67,12 +67,15 @@ if (updated.count === 1) {
 ```tsx
 'use client'
 import posthog from 'posthog-js'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 
 export function IdentifyUser({ user }: { user: { id: string; plan: string } | null }) {
+  const prev = useRef<string | null>(null)
   useEffect(() => {
     if (user) posthog.identify(user.id, { plan: user.plan })   // internal id, non-personal traits
-    else posthog.reset()                                       // on logout / no session
+    else if (prev.current) posthog.reset()                     // was logged in, now logged out (never for anonymous visitors:
+                                                               // that would cut their pre-signup events from the funnel)
+    prev.current = user?.id ?? null
   }, [user?.id])
   return null
 }
@@ -96,7 +99,7 @@ select date_trunc('day', paid_at at time zone 'Africa/Cairo') as day,
 from orders where status in ('paid', 'fulfilled') group by 1 order by 1 desc limit 30;
 
 -- share of signups with a first paid order within 7 days, by signup week
-select date_trunc('week', u.created_at) as week, count(*) as signups,
+select date_trunc('week', u.created_at at time zone 'Africa/Cairo') as week, count(*) as signups,
        count(*) filter (where exists (
          select 1 from orders o where o.user_id = u.id and o.status in ('paid','fulfilled')
            and o.paid_at < u.created_at + interval '7 days')) as ordered_within_7d

@@ -218,7 +218,7 @@ create policy "delete own notes" on public.notes for delete to authenticated usi
 5. Fix one item at a time. After tightening access, say what will stop working for whom.
 
 ### Incident mode
-1. **Contain:** tell the user exactly which key/session to rotate or revoke and where (you can't do it for them in a provider dashboard unless asked). Don't wait for the full analysis.
+1. **Contain:** tell the user exactly which key/session to rotate or revoke and where (rotating or revoking is the user's step in the provider's dashboard; give the exact place and steps). Don't wait for the full analysis.
 2. Find the cause with evidence (code, git history, logs the user shares).
 3. Fix the cause, then check for the same pattern elsewhere.
 4. Say plainly what data may have been exposed and that the user may have duties to notify affected people — that's a legal question you can't settle.

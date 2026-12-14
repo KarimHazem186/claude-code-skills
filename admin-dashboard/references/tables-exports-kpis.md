@@ -8,7 +8,7 @@ Read this before building or reviewing an admin list or data table, an admin sea
 
 **Rule:** the browser receives one page of rows plus a total, never the whole table.
 
-- **Query:** `findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: pageSize, skip: page * pageSize, select: {…shown columns…} })` + `count({ where })` (Prisma); `.select('id,status,total,created_at', { count: 'exact' }).range(from, to)` (Supabase; `count: 'estimated'` for big tables); `.find(filter).sort({ createdAt: -1, _id: -1 }).skip().limit().select()` + `countDocuments` (Mongoose). Cursor pagination (`where createdAt < last`) for very large or infinite lists.
+- **Query:** `findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: pageSize, skip: page * pageSize, select: {…shown columns…} })` + `count({ where })` (Prisma); `.select('id,status,total,created_at', { count: 'exact' }).range(from, to)` (Supabase; `count: 'estimated'` for big tables); `.find(filter).sort({ createdAt: -1, _id: -1 }).skip().limit().select()` + `countDocuments` (Mongoose). Cursor pagination on both sort keys (`where (created_at, id) < ($lastCreatedAt, $lastId)` in SQL; Prisma `cursor: { id }, skip: 1` with the same orderBy) for very large or infinite lists.
 - **Stable sort:** always add the id as a tie-breaker, or rows jump between pages.
 - **Cap the page size on the server** (e.g. max 100) whatever the client sends.
 - **Filters, sort, search and page in the URL** (`?status=paid&from=2026-12-01&page=3`): shareable links, back button works; parse and validate them on the server (allowed sort columns only).
@@ -36,7 +36,7 @@ Read this before building or reviewing an admin list or data table, an admin sea
   from orders
   where status in ('paid', 'delivered')                       -- ONE shared definition of "counts as revenue"
     and created_at >= (date_trunc('day', now() at time zone 'Africa/Cairo') at time zone 'Africa/Cairo')
-    and created_at <  (date_trunc('day', now() at time zone 'Africa/Cairo') at time zone 'Africa/Cairo') + interval '1 day';
+    and created_at <  ((date_trunc('day', now() at time zone 'Africa/Cairo') + interval '1 day') at time zone 'Africa/Cairo');
   ```
   Group by day with `date_trunc('day', created_at at time zone 'Africa/Cairo')`. Mongo: `$dateTrunc` with `timezone: 'Africa/Cairo'`. In JS, don't use `new Date().setHours(0)` on a UTC server.
 - **One definition of revenue** in one function/view, used by the dashboard, the daily report and the export: which statuses count, refunds subtracted once (net) or shown separately, delivery fees and tax in or out, stated on the screen.

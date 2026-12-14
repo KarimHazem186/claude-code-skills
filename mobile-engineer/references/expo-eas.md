@@ -23,18 +23,18 @@ import type { ExpoConfig } from 'expo/config';
 const profile = process.env.APP_VARIANT ?? 'production'; // set per profile in eas.json
 
 const config: ExpoConfig = {
-  name: profile === 'production' ? 'Talabat Express' : `Talabat Express (${profile})`,
-  slug: 'talabat-express',
+  name: profile === 'production' ? 'MyShop Delivery' : `MyShop Delivery (${profile})`,
+  slug: 'myshop-delivery',
   version: '1.2.0',
   runtimeVersion: { policy: 'appVersion' },        // see section 4
   updates: { url: 'https://u.expo.dev/<project-id>' },
   ios: {
-    bundleIdentifier: profile === 'production' ? 'com.example.talabat' : `com.example.talabat.${profile}`,
+    bundleIdentifier: profile === 'production' ? 'com.example.myshop' : `com.example.myshop.${profile}`,
     infoPlist: { NSCameraUsageDescription: 'Used to take a photo of the delivered order as proof of delivery.' },
   },
   android: {
-    package: profile === 'production' ? 'com.example.talabat' : `com.example.talabat.${profile}`,
-    googleServicesFile: './google-services.json', // client config, public by design
+    package: profile === 'production' ? 'com.example.myshop' : `com.example.myshop.${profile}`,
+    googleServicesFile: process.env.GOOGLE_SERVICES_JSON ?? './google-services.json', // client config, public by design
   },
   plugins: [
     'expo-router',
@@ -44,6 +44,8 @@ const config: ExpoConfig = {
 };
 export default config;
 ```
+
+Each package / bundle id must be registered as an app in the Firebase project (one `google-services.json` can hold several clients), or the development and preview builds fail with "No matching client found for package name". Or pick the file per profile: `GOOGLE_SERVICES_JSON` set per profile in eas.json or as an EAS file env var (same for `GoogleService-Info.plist` on iOS).
 
 `eas.json`:
 

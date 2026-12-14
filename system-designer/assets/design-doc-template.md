@@ -32,7 +32,7 @@ What problem this solves and for whom. One paragraph.
 - What these numbers rule out: …
 
 ## 4. Design
-**Tier:** S | M | L — why.
+**Architecture tier:** S | M | L — why.
 
 **Components** (each with the requirement that needs it):
 - …

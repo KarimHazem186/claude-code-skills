@@ -30,8 +30,9 @@ with fk as (
   join pg_namespace n on n.oid = t.relnamespace
   where c.contype = 'f'
     and n.nspname not in ('pg_catalog', 'information_schema', 'pg_toast')
-    -- Supabase: uncomment to check only your own tables
-    -- and n.nspname = 'public'
+    -- Supabase-managed schemas are not yours to index:
+    and n.nspname not in ('auth','storage','realtime','supabase_functions','extensions','graphql','graphql_public','pgsodium','vault','net','cron','supabase_migrations')
+    -- To check only your own tables: and n.nspname = 'public'
 ),
 fk_cols as (
   select

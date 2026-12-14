@@ -140,8 +140,8 @@ Short rules here. Flows and code are in [references/flows.md](references/flows.m
 
 **Do:** (handler skeletons in [references/flows.md](references/flows.md))
 - **Verify authenticity before trusting anything.** Two kinds, follow the provider's docs exactly:
-  - **Header signature over the raw body** (Stripe, Kashier, Paddle, Lemon Squeezy): read the **raw body** (`await req.text()`), verify, then parse. Parsing JSON first and re-stringifying breaks the signature.
-  - **Field-list HMAC** (Paymob): concatenate the documented fields in the documented order, HMAC-SHA512 with the **HMAC secret** (not the API key), compare to the `hmac` query parameter. Parsing the JSON first is fine here.
+  - **Header signature over the raw body** (Stripe, Paddle, Lemon Squeezy): read the **raw body** (`await req.text()`), verify, then parse. Parsing JSON first and re-stringifying breaks the signature.
+  - **Field-list signature** (Paymob; Kashier via `signatureKeys`): Paymob: concatenate the documented fields in the documented order, HMAC-SHA512 with the **HMAC secret** (not the API key), compare to the `hmac` query parameter. Kashier: build the signed string from the keys the payload lists in `signatureKeys` and compare with the `x-kashier-signature` header; take the exact string format from Kashier's current docs. Parsing the JSON first is fine here.
   - Compare with a constant-time function (check lengths first). Secrets come from env, server only.
 - **Idempotent:** store the provider transaction/event id with a **unique constraint**; a repeat delivery returns 2xx and does nothing. Store every verified event with its result for debugging; for rejected deliveries log only a few fields (time, reason, provider id), not the whole payload, so junk requests can't fill the database.
 - **Out of order and retries:** only move forward in the state machine (a late "pending" never overwrites "paid"); check the event's amount and currency match the order before marking paid.

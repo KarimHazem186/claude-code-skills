@@ -138,8 +138,11 @@ MongoDB has no joins by default and no foreign keys, so the rules change shape b
 
 **Pagination:** `.limit(20)` always. Avoid large `.skip(n)` (it walks all skipped documents). Keyset:
 ```js
-const filter = cursor
-  ? { $or: [{ createdAt: { $lt: cursor.createdAt } }, { createdAt: cursor.createdAt, _id: { $lt: cursor._id } }] }
+// The cursor comes from the browser: validate and convert it first (wrong types return empty pages; objects are operator injection)
+const c = cursor && { createdAt: new Date(String(cursor.createdAt)), _id: new ObjectId(String(cursor._id)) }
+if (c && isNaN(c.createdAt)) throw new Error('Invalid cursor')
+const filter = c
+  ? { $or: [{ createdAt: { $lt: c.createdAt } }, { createdAt: c.createdAt, _id: { $lt: c._id } }] }
   : {}
 db.posts.find(filter).sort({ createdAt: -1, _id: -1 }).limit(20)
 ```

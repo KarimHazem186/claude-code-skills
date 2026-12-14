@@ -149,7 +149,8 @@ for (const { r, src: raw } of code) {
     if (!/upsert|onConflict|ON\s+CONFLICT|P2002|duplicate|dedupe|idempot|already\s*processed|providerTxId|provider_tx_id|providerEventId|provider_event_id|event_?id|eventId|transaction_?id|transactionId|\btxId\b|\btx_id\b|paymentEvent|webhookEvent|processed_?events/i.test(src))
       add('webhook-no-idempotency', 'High', 'Webhook doesn\'t look idempotent: no check on the provider transaction/event id. Providers retry and send duplicates, so the same payment can be applied twice (double fulfilment, double credit). Store the provider tx/event id with a unique constraint and make a repeat a no-op.', r);
     // 5. raw body for header-signature providers
-    const headerSig = /stripe-signature|x-kashier-signature|paddle-signature|x-signature|x-hub-signature|webhook-signature|svix-signature|constructEvent/i.test(src);
+    // Kashier is left out on purpose: it signs fields listed in `signatureKeys`, not the raw body.
+    const headerSig = /stripe-signature|paddle-signature|x-signature|x-hub-signature|webhook-signature|svix-signature|constructEvent/i.test(src);
     if (headerSig) {
       const usesRaw = /\.text\(\)|arrayBuffer\(\)|express\.raw|bodyParser\.raw|rawBody|getRawBody|buffer\(req\)|bodyParser\s*:\s*false/i.test(src);
       const m = src.match(/(req|request)\.json\(\)|JSON\.stringify\(\s*(req\.body|body|request\.body)\s*\)/);

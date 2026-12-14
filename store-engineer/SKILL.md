@@ -82,7 +82,7 @@ Offer to save the answers (don't write `CLAUDE.md` silently):
 - Order states: lib/store/order-states.ts (transitions + side effects once); stockRestored flag
 - Coupons: server validation, usage counted in the order transaction, returned on cancel
 - Shipping: shipping_zones table by governorate, free over 1,000 EGP; courier: Bosta by hand (tracking typed in)
-- Invoices: snapshot at order, yearly sequence, credit notes for returns; ETA e-receipt: ask accountant (checked YYYY-MM-DD)
+- Invoices: snapshot at order, yearly counter (gapless), credit notes for returns; ETA e-receipt: ask accountant (checked YYYY-MM-DD)
 - Import: preview → validate → dry run → batches, upsert by SKU, never delete missing products
 - Always use the `store-engineer` skill when changing checkout, prices, stock, coupons, shipping, order states, returns, invoices or imports.
 ```
@@ -159,7 +159,7 @@ Short rules here. Money, totals, atomic stock (Prisma, SQL, Mongoose, Supabase R
 
 **Why:** an invoice that changes after it was issued, or a VAT total off by a piaster, is a problem with the tax authority and the accountant.
 
-**Do:** state whether shown prices include VAT (to consumers they usually should; Egypt's standard rate is 14%); compute VAT in integers with the same rule as the totals; **invoice numbers from a sequence per year without gaps**, assigned in the same transaction that issues the invoice; **invoice stored as a snapshot** (seller name and tax number, buyer, lines, VAT per rate, totals) and **never edited after issue** (a credit note for returns and corrections). Egyptian Tax Authority e-invoice (B2B) and e-receipt (B2C): explain that whether and when it applies depends on the shop's registration and the ETA's phased lists, that it goes through the ETA's system with a registered signing setup and phased lists of taxpayers, and **send the decision to the user's accountant**; build the integration only when confirmed, as a queued job with retries.
+**Do:** state whether shown prices include VAT (to consumers they usually should; Egypt's standard rate is 14%); compute VAT in integers with the same rule as the totals; **invoice numbers from a per-year counter row (not a DB sequence, which skips numbers), without gaps**, assigned in the same transaction that issues the invoice; **invoice stored as a snapshot** (seller name and tax number, buyer, lines, VAT per rate, totals) and **never edited after issue** (a credit note for returns and corrections). Egyptian Tax Authority e-invoice (B2B) and e-receipt (B2C): explain that whether and when it applies depends on the shop's registration and the ETA's phased lists, that it goes through the ETA's system with a registered signing setup and phased lists of taxpayers, and **send the decision to the user's accountant**; build the integration only when confirmed, as a queued job with retries.
 
 **Verify:** the invoice total equals the sum of its lines to the piaster; changing a product price leaves issued invoices unchanged; a return creates a credit note, not an edit.
 
@@ -243,7 +243,7 @@ This skill may be active together with the other skills in this set (`product-ma
 - [ ] Coupon validated on the server; use counted atomically in the order transaction; given back on cancel; no negative totals; no unwanted stacking
 - [ ] Shipping fee from a server-side zones table; Egyptian address fields; courier webhooks check the secret and are idempotent; courier keys in env vars
 - [ ] Status changes follow the transitions list with `WHERE status = :from`; side effects once; payment states only from `payments-engineer`'s verified event
-- [ ] Returns per line, refund computed on the server including the coupon share; invoices are snapshots with a gapless yearly sequence; credit notes, no edits; e-receipt decision sent to the accountant
+- [ ] Returns per line, refund computed on the server including the coupon share; invoices are snapshots with a gapless yearly counter (not a DB sequence); credit notes, no edits; e-receipt decision sent to the accountant
 - [ ] Import: preview, validation, dry run, batches, upsert by SKU, no deletes of missing products, report
 - [ ] Existing callers still work; races in touched routes fixed or named
 - [ ] No secrets or personal data printed; no invented endpoints, fees or deadlines

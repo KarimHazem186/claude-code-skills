@@ -9,7 +9,7 @@ Read this when the user wants to test the app by hand before a release, wants a 
 Do it on **a real phone** and **a laptop**, in **every language the app has**. Tick each line; anything that fails becomes a bug report.
 
 **Before you start**
-- [ ] Use the test/staging site, or production with a test account and a test payment card if the provider has one. Never test with real customers' data.
+- [ ] Use the test/staging site (with the payment provider's test mode and test cards). On production, only do the "After release" checks below; a real payment there is a real charge (refund it afterwards). Never test with real customers' data.
 - [ ] Note the version/date being tested.
 
 **Main flows**
@@ -61,7 +61,7 @@ Do it on **a real phone** and **a laptop**, in **every language the app has**. T
 **Device / browser / language:** iPhone 13, iOS 18, Safari, Arabic
 **Account:** test user tester1@test.local (no passwords in the report)
 **Evidence:** screenshot or short screen recording; time it happened (for the logs)
-**Severity:** High — customers are overcharged
+**Severity:** Critical — customers are overcharged
 ```
 
 Severity in plain words:

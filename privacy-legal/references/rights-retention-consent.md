@@ -30,7 +30,7 @@ Read this before building or reviewing account deletion or data export, answerin
 1. `POST /api/account/delete` (or a server action): authenticated user only, deletes **their own** id (never an id from the body), re-auth checked.
 2. In one transaction: anonymize orders, delete profile/addresses/etc. Then outside the transaction: delete storage objects, call each processor's delete API, delete the auth user last.
 3. Processor calls are **retried** (queue or a `deletion_requests` table with status per step); a failed PostHog call must not leave the account half-deleted silently.
-4. **Log the request** in `deletion_requests` (user id hash, requested_at, completed_at, steps done): the Egyptian regulations expect a register of requests. No personal data in that log.
+4. **Log the request** in `deletion_requests` (user id hash, requested_at, completed_at, steps done): the Egyptian regulations expect a register of requests. Keep the identifiers each pending step needs (email, analytics distinct id, search object id) in that row only until every step has succeeded, then clear them and keep only the hash and step statuses.
 5. Tell the user what was deleted, what was kept and why, and when backups expire.
 6. A grace period ("your account will be deleted in 14 days; log in to cancel") is allowed if stated; the default is to delete now.
 
