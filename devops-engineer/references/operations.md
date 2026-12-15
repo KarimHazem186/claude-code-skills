@@ -1,6 +1,6 @@
 # Operations: monitoring, logs, alerts, backups, recovery, runbook
 
-Read this before setting up monitoring, backups or zero-downtime deploys, and in Review and Incident modes.
+Read this before setting up monitoring, alerts, log or error-tracking limits, backups, file storage cleanup or zero-downtime deploys, and in Review and Incident modes.
 
 ---
 
@@ -34,10 +34,29 @@ Alert on what users feel or what will soon hurt:
 | Queue / jobs | Oldest job waiting > 10 min, or failed jobs piling up |
 | Cost | Monthly forecast above budget; the platform's spend cap or budget alert is set (owner-accounts.md section 3) |
 | Domain, cards, tokens | Anything in the runbook's "things that expire" table is < 30 days away |
+| Log / error volume | Events or log lines per hour above ~3× a normal day's hourly volume (section 2b) |
+| File storage | Bucket size past 80% of the plan, or growing much faster than orders/users (section 10) |
 
 Send to a channel someone watches (phone push, Telegram, Slack, email for low priority). Every alert says what's wrong and links to the runbook step. Remove alerts nobody acts on.
 
 Logs: JSON lines with `time`, `level`, `msg`, `requestId`, `userId` (an ID, not an email), `route`, `durationMs`. No passwords, tokens, card data or full request bodies.
+
+---
+
+## 2b. Log and error-tracking floods (quota and cost)
+
+One bug can send the same error thousands of times a minute: a retry loop, a cron job failing every few seconds, a React render loop in every visitor's browser, a `console.log` left inside a loop over all orders. Two things break: the error tracker's monthly quota runs out (it then drops events, so the next real error is never seen), and log ingestion (Better Stack, Axiom, Datadog, CloudWatch) bills per GB.
+
+| Do | How |
+|---|---|
+| Cap the error tracker | In Sentry (or similar): spike protection on, and a rate limit per project or per client key (DSN). Ignore known noise (`ignoreErrors` for browser-extension and `ResizeObserver loop` errors) and drop events with `beforeSend` when needed. The owner checks the quota page and the alert for "quota nearly used"; setting names and plans change, so check the current docs |
+| Sample, don't log everything | Production log level `info` (not `debug`); errors always logged; high-volume info lines (every request to a hot route, every item in a batch) sampled, e.g. 1 in 10; performance tracing at a low sample rate (`tracesSampleRate` 0.05–0.2, not 1.0) |
+| Never log inside loops | Log one summary line after the loop (`processed 4,210 orders, 3 failed`), with the failed IDs |
+| Stop restart loops | A process that crashes on start and restarts forever logs the same stack trace forever: PM2 `exp_backoff_restart_delay` (or `max_restarts`), Docker already waits longer between restarts by itself (keep `restart: unless-stopped`, so a short crash never leaves the site down for good); in both cases the restart-count or uptime alert is what tells you to fix the cause |
+| Alert on volume | The logging service's usage alert, or a daily check of log size; a jump to several times a normal hour is a bug, not traffic |
+| Cap the bill | Ingestion and retention limits on the log SaaS (or a budget alert on the cloud account, owner-accounts.md section 3). Keep retention at 7–30 days |
+
+When a flood happens: fix or switch off the looping code first (feature flag, pause the cron), then raise the quota only if real errors are being lost.
 
 ---
 
@@ -234,3 +253,45 @@ When the owner runs n8n (or Node-RED, Huginn, Activepieces) on their server to a
 | Updates | Pin the image version, update regularly (read the release notes; automation tools get critical security fixes), back up before upgrading |
 
 The same rules apply to Zapier/Make: the webhook URL is a secret, connected accounts are least-privilege, and personal data in run history follows the retention rules.
+
+---
+
+## 10. Uploaded files: orphans and storage growth
+
+Files pile up in two ways: uploads whose form was never saved (the user picked a photo and left), and files left behind when a product, message, order or account row is deleted. The bill grows every month, and personal files (ID photos, receipts, prescriptions) stay after the record is gone, which privacy law doesn't allow (`privacy-legal`).
+
+1. **Deleting a record deletes its files** in the same server code, after the database delete succeeds. A soft-deleted row keeps its files until the hard delete. Files the business must keep (invoice PDFs of real orders) stay as long as the record must.
+2. **A scheduled cleanup for what slips through** (failed deletes, abandoned uploads), weekly or nightly:
+   - Orphan = no row points to the file **and** it is older than 24 hours (younger files may belong to a form still being filled).
+   - Optional, cleaner: upload to a `tmp/` prefix and move the file to its final path when the form is saved; then everything under `tmp/` older than a day is garbage. On S3/R2 a lifecycle rule on the `tmp/` prefix can do the deleting (check the provider's current docs). On Supabase, adjust the storage folder policy to the new path (`security-engineer`).
+   - **Dry run first:** log the count, total size and 10 sample paths, and get the owner's yes before the first real run. Abort if the run would delete more than ~20% of the bucket: that means a wrong join (a renamed column), not garbage. Bucket versioning or the nightly copy (section 3) is the undo.
+3. **Storage size on the cost alert** (section 2) and in the monthly cost check.
+
+Supabase: list orphans with a read-only query, then delete through the Storage API. Deleting rows from `storage.objects` with SQL is not the way to remove files (check the current Supabase docs).
+
+```sql
+-- Read-only: files in "product-images" older than a day that no product_images row points to
+-- storage_path must hold the object name exactly as in storage.objects.name (no bucket prefix, no URL)
+select o.name, o.created_at, (o.metadata->>'size')::bigint as bytes
+from storage.objects o
+where o.bucket_id = 'product-images'
+  and o.created_at < now() - interval '1 day'
+  and not exists (select 1 from public.product_images p where p.storage_path = o.name)
+order by o.created_at
+limit 1000;
+
+-- Size per bucket, for the cost check
+select bucket_id, count(*) as files, pg_size_pretty(sum((metadata->>'size')::bigint)) as size
+from storage.objects group by bucket_id order by sum((metadata->>'size')::bigint) desc;
+```
+
+```js
+// In the cleanup job (server only, service-role key from the secret store), after the dry run was approved:
+for (let i = 0; i < paths.length; i += 100) {
+  const { error } = await supabase.storage.from('product-images').remove(paths.slice(i, i + 100));
+  if (error) throw error;
+}
+console.log(`deleted ${paths.length} orphaned files`);
+```
+
+Other storage (S3, R2, local disk on a VPS): the same idea; list the keys, compare with the paths in the database, delete in batches, log the counts. Files on a VPS disk also count toward the disk alert.

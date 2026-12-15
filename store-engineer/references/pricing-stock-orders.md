@@ -27,13 +27,37 @@ export async function computeTotals(db, lines: LineInput[], opts: { couponCode?:
   // discount: offers first, then coupon (validated, see coupons reference); never below 0 per line
   // shipping: from the zones table by governorate, free-over rule after discount
   // VAT: prices include VAT? vat = round(lineTotal * 14 / 114) per line (or per order: say which, and use it on the invoice)
-  return { lines: [/* unitPrice, qty, discountShare, vat, lineTotal, name, sku */], subtotal, discount, shipping, vat, total };
+  // shipping VAT: shippingLine(fee, config.shippingVatRate, pricesIncludeVat) below; its own invoice line, 0 until the accountant says it is taxable
+  // total: prices include VAT → subtotal − discount + shipping.lineTotal (VAT is inside, only reported)
+  //        VAT added on top   → subtotal − discount + line VAT + shipping.lineTotal (fee + its VAT)
+  return { lines: [/* unitPrice, qty, discountShare, vat, lineTotal, name, sku */], subtotal, discount, shipping /* { fee, vat, lineTotal } */, vat /* lines + shipping */, total };
 }
 ```
 
 - **Ignore** `price`, `total`, `subtotal`, `discount`, `shipping`, `shippingFee`, `vat` in the request body. Validate the body with a zod object listing only ids, quantities, coupon code and address (zod's default strips unknown keys, so `price`/`total` are dropped); use `.strict()` only after every caller stops sending them.
 - If `total` differs from the total the customer last saw (send `expectedTotal` from the client only for this comparison), return `409 { newTotal }` and show "the price changed, the new total is X, confirm?".
 - The VAT-inclusive formula (`price * 14 / 114`) only applies when shown prices include VAT; when VAT is added on top it is `price * 14 / 100`. The rate comes from config, not scattered literals.
+- **VAT on the delivery fee:** ask the accountant whether the fee the shop charges carries VAT. If it does, the fee is its own invoice and e-receipt line with its own VAT, in the same mode (included or added) and the same rounding as the product lines; free shipping is a 0 line with 0 VAT. Never add the shipping VAT to the total twice: in included mode it is already inside the fee.
+
+```ts
+// lib/store/pricing.ts (same file)
+// Integer division rounded half up (amounts are never negative here).
+const roundDiv = (n: number, d: number) => Math.floor((2 * n + d) / (2 * d));
+
+// The delivery fee as its own invoice line. vatRate: from config, null until the accountant says it is taxable.
+// pricesIncludeVat: the same mode as the product lines.
+export function shippingLine(feePiasters: number, vatRate: number | null, pricesIncludeVat: boolean) {
+  if (!Number.isSafeInteger(feePiasters) || feePiasters < 0) throw new Error('BAD_FEE');
+  if (!vatRate || feePiasters === 0) return { fee: feePiasters, vat: 0, lineTotal: feePiasters };   // free shipping or not taxable
+  const vat = pricesIncludeVat
+    ? roundDiv(feePiasters * vatRate, 100 + vatRate)    // VAT is inside the fee
+    : roundDiv(feePiasters * vatRate, 100);             // VAT is added on top
+  return { fee: feePiasters, vat, lineTotal: pricesIncludeVat ? feePiasters : feePiasters + vat };
+}
+// shippingLine(5000, 14, true)  → { fee: 5000, vat: 614, lineTotal: 5000 }   (50 EGP including 6.14 VAT)
+// shippingLine(5000, 14, false) → { fee: 5000, vat: 700, lineTotal: 5700 }
+// shippingLine(0, 14, true) and shippingLine(5000, null, true) → vat 0
+```
 
 ## 3. Atomic stock — patterns
 

@@ -160,7 +160,7 @@ Short rules here. Refactoring recipes are in [references/refactoring.md](referen
 **Why:** dead code gets "fixed" and copied by the next AI session; every package is code you ship, update and trust.
 
 **Do:** (how to prove "unused" in [references/cleanup.md](references/cleanup.md))
-- Remove unused files, exports, components, routes-that-nothing-links-to (after asking) and commented-out blocks, **only with proof**: no import anywhere (including config, CSS, scripts, dynamic imports), build and typecheck pass after removal.
+- Remove unused files, exports, components, routes-that-nothing-links-to (after asking) and commented-out blocks, **only with proof**: no import anywhere (including config, CSS, scripts, dynamic imports), build and typecheck pass after removal. Feature flags past their removal date are dead code too: remove the flag and the losing branch.
 - **One library per job.** Two date libraries, two HTTP clients, two validators, two icon sets: pick the one used most, migrate the rest in a later step.
 - No package for a one-liner the platform already does (`is-even`, `left-pad`, `uuid` → `crypto.randomUUID()`), but don't hand-roll real things (dates with time zones, validation, crypto).
 - Outdated major versions: note them and plan upgrades one at a time. Security advisories (`npm audit`) belong to `security-engineer`.

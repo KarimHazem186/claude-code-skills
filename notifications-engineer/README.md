@@ -96,7 +96,7 @@ notifications-engineer/
 ├── references/
 │   ├── sending-pipeline.md                  messaging module, outbox and queues, idempotency, providers, dev/staging/live, cost formulas
 │   ├── deliverability-and-templates.md      sending subdomains, SPF/DKIM/DMARC, Gmail/Yahoo bulk rules, one-click unsubscribe, suppression, Arabic RTL template, web push (checked Dec 2026)
-│   └── otp-sms-whatsapp.md                  OTP design, SMS pumping playbook, SMS in Egypt, WhatsApp templates/window/pricing model, choosing the OTP channel (checked Dec 2026)
+│   └── otp-sms-whatsapp.md                  OTP design, SMS autofill line (WebOTP), SMS pumping playbook, SMS in Egypt, WhatsApp templates/window/pricing model, choosing the OTP channel (checked Dec 2026)
 └── scripts/
     └── notify-check.mjs                     read-only messaging checker
 ```

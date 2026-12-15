@@ -57,7 +57,7 @@ Start a new Claude Code session afterwards.
 | File | Purpose |
 |---|---|
 | `SKILL.md` | The skill itself: instructions Claude follows |
-| `references/patterns.md` | System design topics and when each matters |
+| `references/patterns.md` | System design topics and when each matters, plus feature flags and kill switches |
 | `references/multi-tenant.md` | Several shops on one app: tenant from the host, per-shop unique keys, foreign keys, cache keys, jobs and webhooks |
 | `assets/design-doc-template.md` | Template for design docs (`docs/design/`) |
 | `assets/adr-template.md` | Template for architecture decision records (`docs/adr/`) |

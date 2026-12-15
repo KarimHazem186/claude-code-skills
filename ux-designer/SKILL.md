@@ -95,6 +95,7 @@ Short rules here; the details, code and edge cases are in the references. **Read
 - **Error messages follow one formula:** what happened + what to do. "Your session expired. Log in again." Never raw `error.message`, status codes, "Something went wrong" alone, or stack traces.
 - **Success is visible:** a toast, inline message or the new state on screen. Saving without feedback makes users click twice.
 - **Destructive actions** (delete, cancel order, remove member, leave team) need a confirmation that names the thing ("Delete the project 'Shop'? This can't be undone."), a red/destructive button style, and the safe button focused by default. For frequent, reversible actions prefer **undo** (a toast with Undo) over a confirmation dialog.
+- **Root error page:** Next.js `app/global-error.tsx` replaces the root layout, so it renders its own `<html lang dir>` and `<body>`, text written in the file (no i18n provider there), a retry button calling `reset()` and a link home ([references/i18n-rtl.md](references/i18n-rtl.md) §5). The proxy's 503 maintenance page is `devops-engineer`'s.
 - **Never lose user work:** keep form input after errors, warn before leaving a page with unsaved changes, keep filters/search/page in the URL so Back and refresh work.
 - Navigation: the user can always tell where they are (active nav item, page title, breadcrumbs on deep pages) and how to go back. Mobile has a reachable menu.
 - Use the **same word for the same thing** everywhere (don't mix "Cart" and "Basket", "Delete" and "Remove" for the same action).
@@ -115,7 +116,7 @@ Short rules here; the details, code and edge cases are in the references. **Read
 - **Field-level errors:** shown next to the field, in the user's language, linked with `aria-describedby` and `aria-invalid`; on submit, move focus to the first invalid field. Validate on blur and on submit, not on every keystroke while the user is still typing.
 - Server errors come back as **codes or per-field errors**, translated in the UI. Never show the server's English sentence to an Arabic user.
 - **Phone numbers from abroad:** decide in the UX profile. Egypt only → say "Egyptian mobile numbers only" in the hint, not just the error. Any country → a country picker (default Egypt) validated with `libphonenumber-js` (ask before adding), still stored as E.164 (forms-inputs.md §1).
-- Every input has a visible `<label>` (placeholder is not a label), the right `type`, `inputMode` and `autoComplete` (`tel`, `email`, `one-time-code`, `current-password`, `new-password`, `postal-code`...).
+- Every input has a visible `<label>` (placeholder is not a label), the right `type`, `inputMode` and `autoComplete` (`tel`, `email`, `one-time-code`, `current-password`, `new-password`, `postal-code`...). OTP fields also listen with WebOTP (`navigator.credentials.get({ otp })`) so Android Chrome can fill the code ([references/forms-inputs.md](references/forms-inputs.md) §3c).
 - Submit button shows progress and can't be pressed twice (shared with `speed-engineer`; make sure it exists).
 - **Rich text only where it earns its place.** A plain `<textarea>` is the default. Use a rich text editor only for fields where formatting helps the reader (descriptions, articles, notes), chosen with question 8; follow [references/forms-inputs.md](references/forms-inputs.md) section 3b (editor choice, RTL, storage, sanitizing on the server, limits). Never build one on raw `contenteditable`.
 - Login, signup and reset messages don't reveal whether an account exists ("Email or password is wrong", "If this email is registered, we sent a link").
@@ -127,7 +128,7 @@ Short rules here; the details, code and edge cases are in the references. **Read
 **Why:** "translated" apps usually break on RTL layout, plurals and numbers, and keep a dozen hardcoded English strings.
 
 **Do:** (setup, library choice per framework, plurals, fonts, search normalization and the mirroring list in [references/i18n-rtl.md](references/i18n-rtl.md))
-- **No user-visible string in code.** Every label, button, error, toast, `alt`, `aria-label`, page `<title>` and email subject comes from the message files. Keys are complete in every language.
+- **No user-visible string in code.** Every label, button, error, toast, `alt`, `aria-label`, page `<title>` and email subject comes from the message files (the one exception is `app/global-error.tsx`, i18n-rtl.md §5). Keys are complete in every language.
 - `<html lang="ar" dir="rtl">` set per locale on the server, not by JavaScript after load.
 - **Logical CSS only:** `ms-/me-/ps-/pe-/start-/end-/text-start/text-end/rounded-s/border-s` (Tailwind) or `margin-inline-start`, `inset-inline-end`... (CSS). No `ml-/mr-/pl-/pr-/left-/right-/text-left/text-right` for layout.
 - **Mirror direction icons** (back/next arrows, chevrons, progress) in RTL; don't mirror logos, media play buttons, checkmarks, or numbers.
@@ -135,7 +136,8 @@ Short rules here; the details, code and edge cases are in the references. **Read
 - Numbers, money, dates and relative times through `Intl` (`NumberFormat`, `DateTimeFormat`, `RelativeTimeFormat`) with the active locale and the digits choice from the profile. Never build sentences by concatenating translated pieces.
 - User-generated and mixed text (names, product codes, emails inside Arabic sentences) wrapped with `<bdi>` or `dir="auto"` so it doesn't scramble.
 - An Arabic font that's made for Arabic (e.g. IBM Plex Sans Arabic, Noto Sans/Kufi Arabic, Cairo, Tajawal), slightly larger line-height, and **no letter-spacing on Arabic text** (it breaks the joined letters).
-- **Arabic PDFs and printing:** many JS PDF libraries break Arabic (separated letters, reversed order). Render the invoice as RTL HTML with an embedded Arabic font and print it with headless Chromium (Puppeteer/Playwright), with numbers and SKUs in LTR `<bdi>`; test with a real mixed invoice. Printable pages get an `@media print` stylesheet ([references/i18n-rtl.md](references/i18n-rtl.md) §9).
+- **Gender-neutral Arabic:** nouns and verbal nouns (`حفظ`, `تسجيل الدخول`, `كلمة المرور غلط`) instead of masculine commands; no slash forms (`اكتب/ي`); ICU `select` with a neutral `other` when the profile stores gender (i18n-rtl.md §2).
+- **Arabic PDFs and printing:** many JS PDF libraries break Arabic (separated letters, reversed order). Render the invoice as RTL HTML with an embedded Arabic font and print it with headless Chromium (Puppeteer), with numbers and SKUs in LTR `<bdi>`; test with a real mixed invoice. One shared browser, a small queue, a timeout, customer data escaped and every outside request blocked (otherwise the PDF server becomes an SSRF tool). Printable pages get an `@media print` stylesheet ([references/i18n-rtl.md](references/i18n-rtl.md) §9).
 
 **Verify:** switch to Arabic and check every screen: layout flipped, nothing overlapping, no English left, plurals right for 0, 1, 2, 3, 11 and 100, numbers and dates in the chosen digits. Run [`scripts/ux-lint.mjs`](scripts/ux-lint.mjs) for hardcoded strings, missing keys and physical CSS.
 
@@ -151,6 +153,7 @@ Short rules here; the details, code and edge cases are in the references. **Read
 - Touch targets at least **24×24 CSS px** (WCAG 2.2 AA), aim for **44×44** on mobile.
 - Errors and toasts announced (`aria-live="polite"`, or `role="alert"` for errors).
 - Page zoom to 200% works; never `maximum-scale=1` or `user-scalable=no`. Respect `prefers-reduced-motion`.
+- **WCAG 2.2 items AI misses:** every drag has a tap/button alternative, information already given is prefilled ("Same as shipping address"), help sits in the same place on every page, other-language passages get `lang`, videos with speech get captions (a11y-responsive.md §4b).
 - Headings in order (one `h1` per page), landmarks (`header`, `nav`, `main`, `footer`), page `<title>` per page.
 
 **Verify:** use the whole flow with only the keyboard. Check contrast of the main colors. Zoom to 200%. If the project has a test setup, suggest `@axe-core` / Lighthouse accessibility (ask before adding).

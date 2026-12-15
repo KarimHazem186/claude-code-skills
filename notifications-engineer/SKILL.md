@@ -145,6 +145,7 @@ Short rules here. Pipeline, providers, test vs live and cost in [references/send
 **Do:** (full design in [references/otp-sms-whatsapp.md](references/otp-sms-whatsapp.md))
 - **`crypto.randomInt` codes, stored hashed, short expiry (5–10 min), limited attempts (≈5), resend cooldown (≈60 s).**
 - **Caps per number, per IP and a global daily cap** before calling the provider; **allow only countries you serve** and enable the provider's geo permissions / fraud protection (user's step in the dashboard).
+- **End OTP SMS with the autofill line** `@example.com #482913` (exact host, last line, one space) so Android Chrome (WebOTP) can fill the code; the app's SMS User Consent API works with the same SMS (it doesn't need the line); with Supabase Auth add it to its SMS template ([references/otp-sms-whatsapp.md](references/otp-sms-whatsapp.md) §1).
 - **Never log the code or put it in analytics;** log `otp_sent` with the user id or a masked number.
 - **Prefer cheaper channels** when SMS is expensive: email codes, WhatsApp authentication templates or a provider verification API; CAPTCHA only when abuse shows up.
 - Login/auth logic belongs to `security-engineer`; this skill owns delivery and throttling. Using Supabase Auth phone/email OTP: configure its SMS provider, custom SMTP and rate limits instead of rebuilding them.

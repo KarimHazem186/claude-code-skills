@@ -162,6 +162,15 @@ export async function registerForPush(userId: string) {
 
 Not arriving? Walk it: build type (Expo Go?) → credentials uploaded for this app id → permission granted → Android channel exists → `projectId` passed → token saved for this user → server sends to that token → ticket status → receipt error (`InvalidCredentials`, `DeviceNotRegistered`, `MessageTooBig`) → phone settings (battery saver, notifications off for the app).
 
+### 5b. When push can't arrive: phones without Google services, aggressive battery savers
+
+- **Huawei models launched since late 2019 (Mate 30 onward) have no Google Mobile Services**, so FCM (and the Expo push token on Android, which goes through FCM) doesn't work on them; the token call fails or returns nothing. Getting push there means Huawei's own HMS Push Kit, which needs native work and its own server sending (no simple Expo setting; check the current options). For most apps the answer is the fallback below, not HMS.
+- **Xiaomi/Redmi, Oppo, Realme, Vivo, Infinix and Tecno** (common in Egypt) ship battery savers that may stop background apps, especially after the user swipes the app away, so pushes arrive late or not at all until the app is opened again.
+- **So push is never the only channel for something important.** Order and booking status changes and payment results also go by WhatsApp/SMS/email (`notifications-engineer`) for the events that matter, and the app **loads the current status when it opens or comes to the foreground** (`AppState` → refetch), instead of relying on a push to update it.
+- Send time-sensitive pushes with `priority: 'high'` in the Expo push message and an Android channel with high importance for them (not for marketing), and `channelId` set to that channel in the message.
+- If users report missing notifications, add a small help screen: "Not getting notifications?" with per-brand steps (allow autostart, battery: no restrictions, lock the app in recents; dontkillmyapp.com lists them per brand) and a button to `Linking.openSettings()`. These are the user's own phone settings. Don't add the `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` permission for this: Google Play allows it only for a few kinds of apps (check the current policy).
+- Test on at least one Xiaomi or Oppo-family phone with the app swiped away, and know whether your users have Huawei phones (analytics device models).
+
 ## 6. Deep links and universal links
 
 - `scheme: "myapp"` in config gives `myapp://orders/123` (Expo Router maps it to `app/orders/[id].tsx`). Fine for development and OAuth redirects.

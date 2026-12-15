@@ -25,7 +25,13 @@ model Order {
   userId        String
   status        OrderStatus @default(pending)
   totalCents    Int         // integer piasters/cents, computed on the server
-  currency      String      @default("EGP")
+  currency      String      @default("EGP") // the currency CHARGED; totalCents is in it (minor units)
+  // Only when charging in a currency other than the price list (FX snapshot, §3a); null otherwise
+  listTotalMinor Int?       // the total in the price-list currency
+  listCurrency   String?    // e.g. "EGP"
+  fxRate         Decimal?   @db.Decimal(18, 8) // 1 listCurrency = fxRate currency, fixed at order creation
+  fxRateSource   String?    // where the rate came from (provider quote, bank, your daily table)
+  fxRateAt       DateTime?
   method        String      // card | wallet | cod | transfer (a Fawry reference: `pending` until its expiry, providers.md)
   expiresAt     DateTime?   // stock reservation / payment deadline
   items         OrderItem[]
@@ -187,6 +193,40 @@ export async function startCheckout(raw: unknown) {
 }
 ```
 
+### 3a. Charging in another currency (Gulf or abroad)
+
+Only when the price list is in one currency (say EGP) and the customer is charged in another (USD, SAR). A customer paying in EGP with a foreign card needs none of this: their bank converts. The rate moves daily, so an order that doesn't keep the rate it used gives wrong refunds and reports later.
+
+- **At order creation, store the charged currency and amount and the rate** (fields in §1): `totalCents`/`currency` hold what is charged, `listTotalMinor`/`listCurrency` the price-list total, `fxRate` (`Decimal`/`numeric`, never `Float`), its source and time. The webhook and reconciliation keep comparing with `totalCents`/`currency`, so they check the charged amount.
+- **Where the rate comes from:** if the provider converts and quotes a rate, store the rate and amount it reports; otherwise your own daily rate table set by the owner (with a margin the owner chooses). Don't call a rates API you haven't checked in its current docs.
+- **Refunds are in the charged currency and amount:** refund up to `payment.amountCents` in `payment.currency` (already the cap in §7), never recomputed from today's rate. A partial refund in the price-list currency for reports = `round(refund × listTotalMinor / totalCents)`.
+- **Reports in one base currency** (usually EGP) using the stored rate (or `listTotalMinor`), never today's rate. Show the customer the charged currency on the checkout page, the receipt and the refund message.
+- **Minor units differ by currency:** most have 2 digits; KWD, BHD and OMR have 3 (ISO 4217). Check what the provider expects for each currency before sending an amount.
+
+```ts
+// lib/money/fx.ts
+// Digits after the decimal point per currency (ISO 4217). Check what the provider expects.
+const MINOR_DIGITS = { EGP: 2, USD: 2, EUR: 2, SAR: 2, AED: 2, KWD: 3 } as const;
+type Currency = keyof typeof MINOR_DIGITS;
+
+// amountMinor in `from` → minor units of `to`. rate = how many `to` for 1 `from`, as a decimal STRING
+// (stored as numeric/Decimal on the order, never a float). Integer math, rounded half up.
+export function convertMinor(amountMinor: number, from: Currency, to: Currency, rate: string): number {
+  if (!Number.isSafeInteger(amountMinor) || amountMinor < 0) throw new Error('BAD_AMOUNT');
+  if (typeof rate !== 'string' || !/^\d+(\.\d+)?$/.test(rate)) throw new Error('BAD_RATE');
+  if (!(from in MINOR_DIGITS) || !(to in MINOR_DIGITS)) throw new Error('UNKNOWN_CURRENCY');
+  const [int, frac = ''] = rate.split('.');
+  let num = BigInt(amountMinor) * BigInt(int + frac);
+  let den = 10n ** BigInt(frac.length);
+  const shift = MINOR_DIGITS[to] - MINOR_DIGITS[from];
+  if (shift > 0) num *= 10n ** BigInt(shift); else den *= 10n ** BigInt(-shift);
+  return Number((num * 2n + den) / (2n * den));
+}
+
+// listTotal 100000 (1,000 EGP) at '0.0203' → 2030 (20.30 USD); at '0.00625' to KWD → 6250 (6.250 KWD)
+// const totalCents = convertMinor(listTotalMinor, 'EGP', 'USD', rate.toString()); // rate: Decimal from your rate table, stored on the order
+```
+
 ## 4. Webhook, kind A: field-list HMAC (Paymob processed callback)
 
 ```ts
@@ -343,6 +383,7 @@ Every 5–15 minutes (cron, Vercel Cron, a worker): for orders `pending` past th
 9. Pending order with no webhook → job queries, then marks paid or expired and releases stock.
 10. Refund: non-admin → 403; two clicks → one refund; amount > remaining → rejected; partial then full → `refunded`.
 11. COD/transfer: only an admin can confirm; confirmation is logged.
-12. Subscriptions (if any): failed renewal → `past_due` → access removed after grace; cancel at period end keeps access until `current_period_end`.
+12. Another charge currency (if any): the order stores the charged currency, amount and rate; a refund after the rate moved returns the charged amount in the charged currency; reports use the stored rate.
+13. Subscriptions (if any): failed renewal → `past_due` → access removed after grace; cancel at period end keeps access until `current_period_end`.
 
 Run them in sandbox with the provider's published test cards; never on live keys.

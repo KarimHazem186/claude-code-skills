@@ -168,6 +168,100 @@ server {
 
 `sudo certbot --nginx -d example.com -d www.example.com` then check `systemctl list-timers | grep certbot` (renewal timer).
 
+## 5b. Maintenance page (app down or planned work)
+
+Without this, a crashed app or a deploy gap shows the proxy's bare "502 Bad Gateway" in English. Instead the proxy serves one static page, in Arabic and English, with status **503** and `Retry-After` (tells Google and other clients "temporary, come back later", so pages aren't dropped from search). The page lives outside the app folder and loads nothing from the app (no app CSS, fonts or images), because the app is what's down.
+
+`/var/www/maintenance/maintenance.html`:
+
+```html
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta http-equiv="refresh" content="60">
+<title>الموقع في صيانة قصيرة | Back soon</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f7f7f8; color: #1f2328;
+         font-family: system-ui, -apple-system, "Segoe UI", Tahoma, Arial, sans-serif; line-height: 1.6; }
+  main { max-width: 32rem; padding: 2rem 1.5rem; text-align: center; }
+  h1 { font-size: 1.4rem; margin: 0 0 .5rem; }
+  p { margin: 0 0 1.5rem; }
+  hr { border: 0; border-top: 1px solid #d0d7de; margin: 1.5rem 0; }
+</style>
+</head>
+<body>
+<main>
+  <section>
+    <h1>الموقع في صيانة قصيرة</h1>
+    <p>هنرجع خلال دقايق. الصفحة هتتحدث لوحدها. لو ماوصلكش تأكيد للطلب، راجع طلباتك قبل ما تعيد المحاولة.</p>
+  </section>
+  <hr>
+  <section lang="en" dir="ltr">
+    <h1>We'll be right back</h1>
+    <p>The site is down for a few minutes. This page refreshes by itself. If you didn't see an order confirmation, check your orders before trying again.</p>
+  </section>
+</main>
+</body>
+</html>
+```
+
+Change the wording and add the business name and a phone or WhatsApp number if the owner wants one.
+
+**Nginx**, inside the site's `server { }` block: add the `error_page` line and the `location = /maintenance.html` block, and put the `if` line at the **top of your existing `location /`**, keeping all its other lines (`proxy_pass`, `proxy_set_header`, websocket headers):
+
+```nginx
+    # App down (nginx's own 502/504) or planned maintenance (503) -> the static page, status 503.
+    # The app's own 5xx responses still pass through unchanged (proxy_intercept_errors is off).
+    error_page 502 503 504 =503 /maintenance.html;
+    location = /maintenance.html {
+        root /var/www/maintenance;
+        internal;
+        charset utf-8;
+        # add_header in a location replaces the server-level ones: repeat those you use here
+        add_header Retry-After 120 always;
+        add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    }
+
+    location / {
+        # Planned maintenance: sudo touch /var/www/maintenance/on   (remove the file to end it)
+        if (-f /var/www/maintenance/on) { return 503; }
+        proxy_pass http://127.0.0.1:3000;          # ...the rest of your existing location / stays as it is
+    }
+```
+
+**Caddy** (2.8 or newer for `handle_errors` with status codes), inside the site block, replacing the plain `reverse_proxy` line:
+
+```
+	@maintenance file {
+		root /srv/maintenance
+		try_files on
+	}
+	handle @maintenance {
+		error 503
+	}
+	handle {
+		reverse_proxy app:3000
+	}
+	handle_errors 502 503 504 {
+		root * /srv/maintenance
+		rewrite * /maintenance.html
+		header Retry-After 120
+		header Cache-Control no-store
+		file_server {
+			status 503
+		}
+	}
+```
+
+With Docker Compose, mount the folder into the Caddy container (`./maintenance:/srv/maintenance:ro`); for planned maintenance create the `on` file in that host folder.
+
+Checked on 2026-12-15 in throwaway containers (nginx:alpine with `nginx -t`, Caddy 2.11 with `caddy validate`): app down → 503 with the page and `Retry-After` for GET and POST; the `on` file → 503 page while the app is up; removing it → the app again; the app's own 503 passes through unchanged. Keep the planned-maintenance switch for real work (a long migration, a server move); turning it on takes the live site down: the owner's call, never Claude's alone; a normal deploy should have no gap at all (section 3b of push-to-deploy.md). API clients and the mobile app get this HTML too: they should treat 503 as "try again later".
+
 ---
 
 ## 6. GitHub Actions

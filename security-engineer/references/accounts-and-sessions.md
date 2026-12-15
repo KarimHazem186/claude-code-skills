@@ -1,6 +1,6 @@
 # Accounts and sessions
 
-Read this when building or reviewing signup, login, password reset, magic links, email or phone change, social login (Google, Facebook, Apple), invites, custom JWT, or phone-OTP accounts, or when an account was taken over.
+Read this when building or reviewing signup, login, password reset, magic links, email or phone change, social login (Google, Facebook, Apple), invites, custom JWT, or phone-OTP accounts, a redirect after login (`?next=`), or when an account was taken over.
 
 Setting names in the Supabase dashboard change over time. The steps below say what to look for; check the current Supabase docs for the exact place. Changing these settings is the user's step.
 
@@ -74,7 +74,7 @@ link.searchParams.set('token', token);
 ```
 
 - **Supabase redirect allowlist** (Authentication → URL Configuration): the Site URL and exact production URLs only. No wildcards on shared hosting domains (`https://*.vercel.app/**`, `*.netlify.app`): anyone can create a project there, set it as `redirectTo`, and receive the login token. For preview deployments, allow only your own team's preview pattern if the docs support it, or use a separate Supabase project for previews.
-- Redirects after login (`?next=`) are a separate rule in SKILL.md area 3.
+- Redirects after login (`?next=`) inside your own app: section 7.
 
 ## 6. Phone-only accounts and recycled Egyptian numbers
 
@@ -85,3 +85,25 @@ Egyptian carriers give inactive numbers to new customers. With phone-OTP-only lo
 - **A documented "my number changed" flow for support:** verify through the email on file or through details of past orders (and an ID check for high-value accounts), never just "I'm the owner" on a call or WhatsApp. Log who changed it, notify the email on file, and end all sessions.
 - **If the new holder starts a new account with that number,** detach the number from the old account (the old owner recovers it through the email on file) and never merge the two accounts.
 - OTP delivery, limits and cost belong to `notifications-engineer`.
+
+## 7. Redirect after login (`?next=`): same site only
+
+A link like `https://myshop.example/login?next=//evil.example` sends the user to a fake site right after a real login (phishing that starts on your domain). `next.startsWith('/')` lets these through, because browsers treat them as another site: `//evil.example`, `/\evil.example` (`\` counts as `/`), and `/\t/evil.example` (tabs and newlines are removed). Parse the value and keep only a path on your own origin:
+
+```js
+// lib/safe-next.js: returns a same-site path, or the fallback
+export function safeNext(next, fallback = '/') {
+  if (typeof next !== 'string' || next.length > 2000) return fallback;
+  if (!/^\/(?![/\\])/.test(next)) return fallback;          // one "/", then not "/" or "\"
+  if (/[\u0000-\u001f\u007f\\]/.test(next)) return fallback; // control chars are stripped by URL parsers; "\" acts as "/"
+  const base = new URL('https://app.invalid');
+  const url = new URL(next, base);
+  if (url.origin !== base.origin) return fallback;
+  const path = url.pathname + url.search + url.hash;
+  return /^\/(?![/\\])/.test(path) ? path : fallback;      // "/..//evil.example" normalizes to "//evil.example"
+}
+
+// usage: redirect(safeNext(searchParams.get('next'), '/account'))
+```
+
+Tested with node: `//evil.com`, `/\evil.com`, `/\t/evil.com`, `/..//evil.com`, `https://evil.com`, `javascript:alert(1)`, `evil.com` and `null` give the fallback; `/orders?id=1` and `/ar/account#x` pass unchanged; `/%2F%2Fevil.com` stays a path on your site (don't `decodeURIComponent` the result again). Use the same check for every redirect target taken from the request (logout, language switch, "back" links), and in a Supabase `/auth/callback` route on the `next` parameter.

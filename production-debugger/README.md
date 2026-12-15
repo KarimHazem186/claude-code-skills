@@ -97,7 +97,7 @@ production-debugger/
 ├── SKILL.md                              method, questions, incident levels, modes, guardrails, self-check
 ├── references/
 │   ├── prod-vs-local.md                  is the fix live, every cache layer, Next.js caching, prod vs local differences
-│   ├── evidence-and-bisect.md            logs on Vercel / PM2 / systemd / Docker / nginx, read-only queries, masking, git log and git bisect
+│   ├── evidence-and-bisect.md            logs on Vercel / PM2 / systemd / Docker / nginx, read-only queries, masking, git log and git bisect, memory leaks (restart loops, heap snapshots)
 │   └── verify-cleanup-postmortem.md      rollback vs hotfix, live verification, cleaning up bad data, the incident note
 └── scripts/
     └── prod-check.mjs                    read-only production-difference checker

@@ -12,7 +12,7 @@ Five principles drive every decision:
 1. **The database makes double booking impossible.** One atomic insert guarded by a constraint, never read-then-insert in JavaScript. Postgres: a `blocked tstzrange` column and `EXCLUDE USING gist (resource_id WITH =, blocked WITH &&) WHERE (status IN ('held','confirmed'))` (needs the `btree_gist` extension). Fixed slots: a unique index on `(resource_id, starts_at)` for active rows. Capacity: a conditional counter update. The constraint error becomes "this time was just taken, pick another", never a 500.
 2. **Time is an instant plus the business time zone.** Store `timestamptz` (a UTC instant); build slots from wall-clock working hours in `Africa/Cairo` with a time-zone library, so DST days work; never hard-code `+2`; all-day rentals use `date` columns.
 3. **Availability is computed on the server from rules.** Working hours per weekday per resource, breaks, buffers, minimum notice, booking horizon, holidays, Ramadan hours, staff leave, minus active bookings. The slot list the browser shows is a hint; the insert re-checks.
-4. **Every booking state change happens once.** `held → confirmed → completed / cancelled / no_show`; each transition is a conditional update on the current status, and its side effects (free the slot, refund per policy, message, waitlist offer) run exactly once.
+4. **Every booking state change happens once.** `held → confirmed → completed / cancelled / no_show`; each transition is a conditional update on the current status, and its side effects (free the slot, refund per policy, message, waitlist offer) run exactly once. A waitlist offers a freed slot to one person at a time as a `held` booking with a short expiry, never to everyone at once.
 5. **Size it to the business.** One barber with 10 bookings a day needs atomic booking, Cairo time, hours, breaks, holidays, a cancel link and one reminder, not multi-branch resources, two-way calendar sync, waitlists and dynamic pricing on day one.
 
 ---
@@ -234,7 +234,7 @@ This skill may be active together with the other skills in this set (`product-ma
 - [ ] Booking times are `timestamptz` (Prisma `@db.Timestamptz`); slots built in `Africa/Cairo` with a tz library; no fixed `+2`, no `new Date(date + time)` or `setHours` on the server
 - [ ] A DB constraint refuses overlaps (EXCLUDE on `blocked` with `btree_gist`, or a partial unique index for fixed slots); buffers are inside `blocked`; `23P01`/`23505` become a friendly "taken" answer
 - [ ] Availability computed on the server from hours, breaks, closures/Ramadan, minimum notice and horizon, minus active bookings in one query; the insert re-checks
-- [ ] Holds have `expires_at`; stale holds are expired inside the booking transaction; only the verified payment webhook confirms
+- [ ] Holds have `expires_at`; stale holds are expired inside the booking transaction; only the verified payment webhook confirms a deposit hold; a waitlist (if any) offers one person at a time as a hold and moves on when it expires
 - [ ] State changes use `WHERE status = :from`; cancel is a status, never a delete; side effects run once
 - [ ] Cancel/reschedule links use a signed or random token, not a bare id; cutoff computed on instants; no-show marked by staff only
 - [ ] Reminders from a job or queue, computed from `starts_at`, unique per booking per kind, quiet hours respected, skipped if cancelled

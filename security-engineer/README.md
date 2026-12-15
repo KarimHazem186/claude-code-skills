@@ -80,8 +80,8 @@ This skill reduces common mistakes. It is not a penetration test and doesn't mak
 | File | Purpose |
 |---|---|
 | `SKILL.md` | The skill itself: instructions Claude follows |
-| `references/accounts-and-sessions.md` | Open signup, email/phone/password changes, unverified emails, sessions and custom JWT, reset-link poisoning, recycled phone numbers |
-| `references/exposure-and-platform.md` | Public reads exposing every column, token links for guest pages, function grants, upload and storage checks, Firebase rules, framework advisories and npm installs, SSRF code |
+| `references/accounts-and-sessions.md` | Open signup, email/phone/password changes, unverified emails, sessions and custom JWT, reset-link poisoning, redirect after login (`?next=`), recycled phone numbers |
+| `references/exposure-and-platform.md` | Public reads exposing every column, token links for guest pages, function grants, upload and storage checks, Firebase rules, framework advisories and npm installs, `'use server'` exports, CORS, Supabase Realtime private channels, SSRF code |
 | `scripts/audit-access.sql` | Read-only query to find access-control holes |
 | `evals/` | Test prompts with small fake projects and pass/fail checks |
 | `README.md` | This file, for people |

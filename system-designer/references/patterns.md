@@ -6,7 +6,7 @@ Part of the system-designer skill. Covers the roadmap.sh System Design topics. R
 1. Fundamentals (performance, latency, CAP, consistency, availability)
 2. Background jobs
 3. DNS, CDN, load balancing, horizontal scaling
-4. Application layer (microservices, service discovery)
+4. Application layer (microservices, service discovery, where the backend lives, feature flags and kill switches)
 5. Databases (SQL vs NoSQL, replication, sharding, federation, denormalization)
 6. Caching
 7. Asynchronism (queues, back pressure, idempotency)
@@ -71,6 +71,17 @@ Rules:
 - **Default for a new S/M web app: keep it inside the framework**, but put business logic in plain modules (`lib/orders/…`) that don't import framework code, so moving it to a separate API later is a copy, not a rewrite.
 - **Split when a trigger appears**, not "to be clean": a second client, long-running or realtime work, a separate team, or a language need. Write the trigger in the scale path.
 - When split: one source of truth for validation (shared zod package or OpenAPI), auth verified by the API itself on every request, versioned endpoints for mobile apps (old app versions stay in use for months), and the deploy/infra choice handed to `devops-engineer` if installed.
+
+### Feature flags and kill switches (S+)
+
+Without a switch, the only way to turn off a broken courier, AI or SMS integration is a code change and a redeploy, while it keeps failing orders or burning money.
+
+- **Kill switch per risky integration** (each online payment method, courier API, AI calls, bulk SMS/WhatsApp, a new import): a row in a `settings`/`feature_flags` table (`key`, `enabled`, `owner`, `remove_by`, `updated_by`, `updated_at`), read by the server with a short cache (e.g. 30–60 s) so turning it off takes effect without a deploy. An env var also works for things that can wait for a redeploy; on most hosts a changed env var only applies to the next deploy or restart (check yours).
+- **Define "off" for each switch** before you need it: hide the payment method at checkout (COD still works), fall back to typing the courier tracking number by hand, show "the assistant is unavailable" instead of calling the AI, queue the SMS instead of sending. Never "off" = a 500 error.
+- **Gate in the API, not only the UI.** A paid, beta or unreleased feature hidden with `{flag && <Button/>}` is still reachable through its route or server action; the same flag check runs on the server (per plan or role where it depends on the customer). A/B test assignment is `analytics-engineer`'s area.
+- **Who flips it:** owner/admin only, from the admin panel, logged in the audit log (`admin-dashboard`). Flipping a switch is also the first step of an incident runbook ("payments failing → turn off card, keep COD").
+- **Every flag has an owner and a removal date.** A flag that stays on for everyone is dead code with a second path nobody tests; removing stale flags is `code-quality`'s job. Long-lived kill switches for integrations are the exception and stay.
+- Tier M+: a flag service (open source or hosted) only when many flags, per-segment rollouts or several services need them; until then, the table is enough.
 
 ## 5. Databases
 

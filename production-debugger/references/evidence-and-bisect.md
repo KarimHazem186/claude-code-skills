@@ -1,6 +1,6 @@
-# Reading the evidence: logs on each host, read-only queries, masking, finding what changed
+# Reading the evidence: logs on each host, read-only queries, masking, finding what changed, memory leaks
 
-Read this before reading production logs or the database, before quoting anything from them to the user, and when you need to find which change introduced a bug (`git log`, `git bisect`). Commands were checked on 2026-12-13; CLI flags change, so check current docs (`--help`) when a command fails.
+Read this before reading production logs or the database, before quoting anything from them to the user, when you need to find which change introduced a bug (`git log`, `git bisect`), and when a process keeps restarting on its memory limit (section 6). Commands were checked on 2026-12-13; CLI flags change, so check current docs (`--help`) when a command fails.
 
 ---
 
@@ -73,3 +73,19 @@ Rules: commit or stash your other changes; leave only the untracked repro test (
 ## 5. Stating the cause
 
 Write it as: **symptom → evidence → code → why it only happens in production**. Example: "Checkout returns 500 since yesterday → the log shows `TypeError: Cannot read properties of undefined` in `lib/paymob.ts:14` → the code now reads `PAYMOB_HMAC_SECRET`, added in commit `a1b2c3d` → the variable exists in your local `.env` but was never added on the server."
+
+## 6. Memory that keeps growing (leaks)
+
+Symptom: the Node process restarts every few hours or days, `pm2 describe <app>` shows a high and rising restart count, PM2's log says it hit `max_memory_restart`, or Docker shows `OOMKilled` (`docker inspect --format '{{.State.OOMKilled}}' <container>`; on a plain server `journalctl -k | grep -i "out of memory"`). Each kill fails the requests in flight. Raising the limit or buying a bigger server only spaces the crashes out.
+
+1. **Confirm the trend (read-only).** `pm2 ls` / `pm2 monit`, `docker stats --no-stream`, or one line every 5 minutes into a file for a day: `while true; do echo "$(date -u +%FT%TZ) $(ps -o rss= -p <pid>)"; sleep 300; done >> mem.log`. A leak climbs steadily with traffic and never comes back down; normal memory rises after start and then levels off.
+2. **Look for the usual causes in the code first** (often faster than snapshots):
+   - a module-level `Map`, object or array used as a cache with no size limit or expiry (per user, per product, per request id);
+   - an in-memory rate limiter or session store keyed by IP or user with no cleanup (`express-session`'s default MemoryStore is not meant for production);
+   - `emitter.on(...)`, `setInterval`, or a socket/DB listener added per request and never removed (`MaxListenersExceededWarning` in the logs is a clue);
+   - a new database client per request (`new PrismaClient()`, `new Pool()` inside a handler) instead of one shared client;
+   - arrays that collect logs, events or results "for later" and are never emptied.
+3. **Heap snapshots, if the cause isn't obvious.** Reproduce locally or on staging with the inspector on (`next build`, then `NODE_OPTIONS=--inspect next start`, or `node --inspect server.js`), then in Chrome `chrome://inspect` → Memory → take a snapshot, send a few hundred requests to the suspect route (a small load script), take a second snapshot, choose **Comparison** and sort by size delta: the objects that grew, and what holds them (the Retainers panel), point to the line. On a server, `node --heapsnapshot-signal=SIGUSR2` plus `kill -USR2 <pid>` writes a `.heapsnapshot` file into the working directory (or call `v8.writeHeapSnapshot()` from a temporary admin-only route, which avoids signal clashes with PM2 or other process managers).
+   - Taking a snapshot pauses the process and needs extra memory about the size of the heap: **production needs the user's yes**, on one instance with traffic moved away when possible.
+   - A snapshot contains whatever is in memory (customer data, tokens, env values): treat the file as secret, don't upload or paste it anywhere, delete it after.
+4. **Fix the cause** (a bounded cache such as `lru-cache` with `max` and `ttl`, remove listeners, one shared client, a shared store such as Redis for rate limits and sessions), then **verify**: the same load that grew memory before now levels off, and the restart count stays flat for a day after deploy. Keep the memory limit as a safety net.

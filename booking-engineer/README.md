@@ -87,7 +87,7 @@ Existing overlapping bookings in the real database, the server's time zone, the 
 | Salon booking review before launch | 7/7 | 6/7 |
 | **Total** | **34/34** | **25/34** |
 
-The blind grader preferred the skill's answer in all 5. Without the skill, the clock-change fix kept the old columns and moved the offset into SQL instead of storing real instants; the pitch build wrote a whole payment-provider integration from memory instead of leaving it to `payments-engineer`; the review gave no line numbers. One gap was seen with the skill: in the pushback case the answer without the skill noticed that the bookings admin page opened without a sign-in and the skill's answer did not. Step 1 now checks who can see bookings and flags it as a top risk (**fixed, not re-tested**). The SQL in the references (btree_gist, the exclusion constraint, expire-then-insert, the DST conversion) was run on Postgres 16; Egypt's summer-time dates come from the tz database.
+The blind grader preferred the skill's answer in all 5. Without the skill, the clock-change fix kept the old columns and moved the offset into SQL instead of storing real instants; the pitch build wrote a whole payment-provider integration from memory instead of leaving it to `payments-engineer`; the review gave no line numbers. One gap was seen with the skill: in the pushback case the answer without the skill noticed that the bookings admin page opened without a sign-in and the skill's answer did not. Step 1 now checks who can see bookings and flags it as a top risk (**fixed, not re-tested**). The SQL in the references (btree_gist, the exclusion constraint, expire-then-insert, the waitlist offer function and trigger, the DST conversion) was run on Postgres 16; Egypt's summer-time dates come from the tz database.
 
 ## Files
 
@@ -95,7 +95,7 @@ The blind grader preferred the skill's answer in all 5. Without the skill, the c
 booking-engineer/
 ├── SKILL.md                                  rules, questions, calendar levels, modes, self-check
 ├── references/
-│   ├── no-double-booking-and-states.md       tables, btree_gist + EXCLUDE, the blocked range trigger, Prisma and Supabase code, "just taken" errors, capacity, holds, states, cancel, reschedule, no-show
+│   ├── no-double-booking-and-states.md       tables, btree_gist + EXCLUDE, the blocked range trigger, Prisma and Supabase code, "just taken" errors, capacity, holds, states, waitlist offers, cancel, reschedule, no-show
 │   ├── time-and-availability.md              timestamptz and Africa/Cairo, Egypt's summer time, tz libraries, the DST test, the slot algorithm, holidays and Ramadan, migrating off naive timestamps
 │   └── reminders-and-calendar-sync.md        which message and when, the reminders table and job, quiet hours, ICS feeds, Google Calendar, the admin calendar
 └── scripts/

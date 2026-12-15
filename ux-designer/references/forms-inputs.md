@@ -105,7 +105,7 @@ export const normalizeSpaces = (s: string) =>
 | Phone | `type="tel" autoComplete="tel" inputMode="tel"` | normalize digits, strip spaces/dashes, validate per country (Egypt only, or a country picker, see §1); store E.164 (`+201…`) | `type="number"` (drops leading 0, shows spinners); rejecting ٠١٠; rejecting +966 numbers without saying "Egyptian numbers only" in the hint |
 | Name | `autoComplete="name"` (or `given-name`/`family-name`) | normalize spaces, 1–80 chars, allow any script (Arabic, accents, apostrophes, hyphens) | Regex `^[a-zA-Z]+$` that rejects Arabic and "O'Brien" |
 | Password | `type="password" autoComplete="new-password"` (signup) / `current-password` (login) | min 8 (prefer 12+ for sensitive), no max under 64, allow paste and any characters; show/hide toggle with `aria-pressed` | Blocking paste; composition rules ("1 symbol") instead of length; trimming |
-| OTP code | `inputMode="numeric" autoComplete="one-time-code"` | normalize digits; one field (not 6 boxes) or boxes that accept paste | Boxes that break paste and SMS autofill |
+| OTP code | `inputMode="numeric" autoComplete="one-time-code"` | normalize digits; one field (not 6 boxes) or boxes that accept paste; WebOTP for Android autofill (3c) | Boxes that break paste and SMS autofill |
 | Money / price | `inputMode="decimal"` | normalize digits and `٫`; parse to integer minor units (piasters/cents) on the server; show with `Intl.NumberFormat(locale, {style:'currency', currency})` | Float math (`0.1+0.2`); trusting price from the client |
 | Quantity | `inputMode="numeric"` with − / + buttons | integer, min 1, max stock/limit, normalize digits | `type="number"` that accepts `1e5` and `-1` |
 | Date | the design system's date picker, locale-aware | store ISO/UTC, display in the user's locale and time zone | `MM/DD` vs `DD/MM` confusion; showing UTC to users |
@@ -149,6 +149,30 @@ export const normalizeSpaces = (s: string) =>
 - **Mobile:** a compact toolbar (or one that appears on selection) that stays visible above the keyboard; test at 360px.
 - **Display:** render the sanitized HTML (or the JSON through the editor's renderer) with the same typography styles used inside the editor, so what people write is what they see.
 - **Translations:** toolbar labels, placeholders and link dialogs come from the message files.
+
+### 3c. SMS code autofill (OTP)
+
+`autoComplete="one-time-code"` lets iPhones (iOS 12+) suggest the code from the SMS above the keyboard. Android Chrome does not do that from the attribute alone: it needs the **WebOTP API** plus an SMS whose last line is `@yourdomain.com #123456` (the message format is `notifications-engineer`'s, otp-sms-whatsapp.md §1). Use both:
+
+```tsx
+// on the "enter the code" screen; runs while the user waits for the SMS
+useEffect(() => {
+  if (!('OTPCredential' in window)) return;                 // only Chrome on Android, and only over HTTPS
+  const ac = new AbortController();
+  navigator.credentials
+    .get({ otp: { transport: ['sms'] }, signal: ac.signal } as CredentialRequestOptions) // 'otp' isn't in the TS types yet
+    .then((cred) => {
+      if (cred) setCode(normalizeDigits((cred as Credential & { code: string }).code));
+    })
+    .catch(() => {});                                       // aborted or dismissed: the user types the code by hand
+  return () => ac.abort();                                  // stop listening when the screen closes
+}, []);
+// on submit (typed by hand): call ac.abort() too, e.g. keep the controller in a ref
+```
+
+- Chrome shows a small "allow this site to read the code?" sheet; the user taps Allow and the field fills. You may submit automatically after it fills, but keep the button.
+- Keep the one field with `inputMode="numeric" autoComplete="one-time-code"`; normalize digits whatever fills it.
+- The domain in the SMS must be the exact host the user is on (`www.example.com` and `example.com` differ; staging has its own host), so test on the real domain with a real Android phone.
 
 ---
 
@@ -201,7 +225,7 @@ function onPick(e: React.ChangeEvent<HTMLInputElement>) {
 - **iPhone photos:** may be HEIC (`image/heic`), which most browsers can't display. Decide on purpose: accept and convert to JPEG/WebP on the server, or exclude it and say "iPhone: choose 'Most Compatible' in camera settings, or upload a JPG". Test with a real iPhone photo; some browsers convert automatically, others don't.
 - Phone photos are often 3–12 MB: if the limit is low, resize in the browser before upload (ask before adding a library) or raise the limit; don't just reject every phone photo.
 - Multiple files: show each file's state separately (waiting / uploading % / done / failed + reason); one failure doesn't cancel the rest.
-- Drag-and-drop is extra, never the only way: a normal button must work (keyboard and mobile).
+- Drag-and-drop is extra, never the only way: a normal button must work (keyboard and mobile). The same goes for any drag in the app (a11y-responsive.md §4b).
 - Map server responses: 413 → size message; 415 → type message; 429 → rate-limit message; anything else → "Upload failed. Try again." + retry, and log the details.
 
 ---

@@ -45,7 +45,7 @@ Ask before adding one, and before changing URLs to include the locale (it affect
     "remove": "إزالة {name}",
     "empty": { "title": "سلتك فاضية", "action": "تصفح المنتجات" }
   },
-  "errors": { "phone_invalid": "اكتب رقم موبايل مصري، زي 01012345678" }
+  "errors": { "phone_invalid": "رقم الموبايل لازم يكون مصري، زي 01012345678" }
 }
 ```
 
@@ -53,6 +53,11 @@ Ask before adding one, and before changing URLs to include the locale (it affect
 - **Every key in every file.** A missing Arabic key shows English (or the key name) in the middle of an Arabic page. `scripts/ux-lint.mjs` compares the files.
 - **Variables, not concatenation:** `t('remove', { name })`, never `t('remove') + ' ' + name`. Word order differs between languages.
 - **Tone:** decide once (formal Modern Standard Arabic vs Egyptian/colloquial) and keep it across the app. Store it in the UX profile. Buttons and errors short and direct.
+- **Gender in Arabic copy:** text that addresses the user as a man ("سجّل دخولك", "أنت متأكد؟", "احفظ") reads wrong to women, who are often half the users. Prefer neutral wording built on nouns and verbal nouns: buttons `حفظ`, `إرسال`, `تسجيل الدخول`; messages `كلمة المرور غلط`, `حذف الطلب؟ الحذف نهائي.`, `أهلاً وسهلاً`. **No slash forms** (`اكتب/ي`, `عزيزي/عزيزتي`): they look careless and screen readers read the slash. If the profile stores gender and a message must address the user directly, use ICU `select`, with `other` as the neutral wording for users with no stored gender:
+  ```json
+  "welcome": "{gender, select, female {أهلاً بيكِ يا {name}} male {أهلاً بيك يا {name}} other {أهلاً وسهلاً يا {name}}}"
+  ```
+  called as `t('welcome', { gender: user.gender ?? 'other', name })`. Never guess gender from the name. English has no such issue, so the English message is a plain string.
 - Things people forget to translate: `alt`, `aria-label`, `placeholder`, `title`, page `<title>` and meta description, toasts, validation errors, emails/SMS templates, PDF/invoice text, empty states, server error codes, `Intl` currency names, the date picker.
 - Content from the database (product names, categories) is **not** UI text: it needs per-language columns or a translations table. That's a data-model decision (`system-designer`); flag it, don't hardcode it.
 
@@ -97,6 +102,41 @@ Set it on the server, per locale, before the page paints:
 const dir = ['ar', 'he', 'fa', 'ur'].includes(locale) ? 'rtl' : 'ltr';
 return <html lang={locale} dir={dir}>…</html>;
 ```
+
+**The root error page (Next.js App Router `app/global-error.tsx`)** replaces the root layout when the layout itself crashes, so the layout's `<html lang dir>`, i18n provider, fonts and CSS are all gone. Without its own, Arabic users get an English, left-to-right, unstyled page. It is a client component and the translation hooks have no provider there, so keep its text in the file (both languages, or the app's default language) instead of calling `useTranslations`:
+
+```tsx
+// app/global-error.tsx
+'use client';
+import { useEffect } from 'react';
+
+export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+  useEffect(() => { console.error(error); }, [error]);       // or the project's error reporter
+  // its own <html> and <body>: required here
+  return (
+    <html lang="ar" dir="rtl">
+      <body style={{ fontFamily: 'system-ui, sans-serif', maxWidth: 480, margin: '15vh auto', padding: 16, lineHeight: 1.7 }}>
+        <title>حصلت مشكلة | Something went wrong</title>
+        <main>
+          <h1>حصلت مشكلة عندنا</h1>
+          <p>إعادة المحاولة بعد لحظات بتحل المشكلة غالبًا. لو فضلت، فريق الدعم موجود.</p>
+          <section lang="en" dir="ltr">
+            <h2>Something went wrong on our side</h2>
+            <p>Please try again in a moment. If it keeps happening, contact us.</p>
+          </section>
+          <button type="button" onClick={() => reset()}>إعادة المحاولة · Try again</button>
+          <a href="/">الصفحة الرئيسية · Home</a>
+        </main>
+      </body>
+    </html>
+  );
+}
+```
+
+- Same rules as other error states: what happened + what to do, a retry that calls `reset()` (check your Next.js version's docs for the props), a plain link home, no `error.message` on screen. Plain styles inline, since the app's CSS may not load.
+- Route-level `error.tsx` and `not-found.tsx` render **inside** the layout, so they use the normal translations; only `global-error.tsx` needs this.
+- Test it with `next build && next start` (development mode shows the error overlay instead) by throwing in the root layout once.
+- The maintenance / 503 page shown by the proxy during deploys and outages is `devops-engineer`'s; its text follows the same rules (both languages, `lang`/`dir`, what to do).
 
 **Logical properties instead of left/right:**
 
@@ -159,24 +199,75 @@ Do it in a generated/search column or the search service's analyzer (Postgres fu
 
 Common JavaScript PDF libraries that draw text themselves often don't do Arabic **shaping** (joining letters) or **bidi** (right-to-left order with numbers inside). The invoice comes out with separated letters in reverse order and amounts in the wrong place, and customers and accountants notice at once. What goes on an invoice (snapshots, VAT, e-receipts) belongs to `store-engineer`; this section is about making it look right.
 
-**Default: build the invoice as an RTL HTML page, then turn it into a PDF with headless Chromium** (Puppeteer or Playwright `page.pdf()`). The browser shapes Arabic and handles mixed directions correctly. A library that draws PDFs directly is fine only if a test with a real mixed invoice (below) passes.
+**Default: build the invoice as an RTL HTML page, then turn it into a PDF with headless Chromium** (Puppeteer `page.pdf()`; Playwright works the same way). The browser shapes Arabic and handles mixed directions correctly. A library that draws PDFs directly is fine only if a test with a real mixed invoice (below) passes.
 
 ```ts
-// server only: HTML invoice → PDF with Playwright (Puppeteer is almost the same)
-import { chromium } from 'playwright';
+// lib/pdf.ts (server only): HTML invoice → PDF with Puppeteer
+import puppeteer, { type Browser, type Page } from 'puppeteer';
 
-const browser = await chromium.launch();
-const page = await browser.newPage();
-await page.setContent(invoiceHtml, { waitUntil: 'networkidle' });  // <html lang="ar" dir="rtl"> with the font embedded
-await page.evaluate(async () => { await document.fonts.ready; });   // print only after the Arabic font has loaded
-const pdf = await page.pdf({ format: 'A4', printBackground: true, margin: { top: '12mm', bottom: '12mm', left: '10mm', right: '10mm' } });
-await browser.close();
+// One browser for the whole server, reused by every request (launching one per request is slow and eats memory).
+let browserPromise: Promise<Browser> | null = null;
+function getBrowser() {
+  browserPromise ??= puppeteer.launch().then((b) => {       // no '--no-sandbox' here: see the bullets below
+    b.on('disconnected', () => { browserPromise = null; });  // relaunch next time if Chromium crashed
+    return b;
+  }).catch((e) => { browserPromise = null; throw e; });    // a failed launch doesn't poison later calls
+  return browserPromise;
+}
+
+// A small queue: each open page can take 100+ MB, so only a few PDFs render at once. Size it to the server's RAM.
+const MAX_PARALLEL = 2;
+let running = 0;
+const waiting: Array<() => void> = [];
+async function acquire() {
+  if (running < MAX_PARALLEL) running++;
+  else await new Promise<void>((resolve) => waiting.push(resolve)); // the finishing job hands its slot over
+}
+function release() {
+  const next = waiting.shift();
+  if (next) next(); else running--;
+}
+
+export async function htmlToPdf(html: string): Promise<Uint8Array> {
+  await acquire();
+  let page: Page | undefined;
+  try {
+    page = await (await getBrowser()).newPage();
+    page.setDefaultTimeout(15_000);                          // a stuck render fails instead of hanging the request
+    await page.setRequestInterception(true);
+    page.on('request', (req) =>                              // nothing leaves the page except data: URLs (embedded font, images)
+      req.url().startsWith('data:') ? req.continue() : req.abort());
+    await page.setContent(html, { waitUntil: 'networkidle0' });   // Puppeteer's name; Playwright's is 'networkidle'
+    await page.evaluate(async () => { await document.fonts.ready; }); // print only after the Arabic font has loaded
+    return await page.pdf({
+      format: 'A4', printBackground: true, timeout: 15_000,
+      margin: { top: '12mm', bottom: '12mm', left: '10mm', right: '10mm' },
+    });
+  } finally {
+    await page?.close().catch(() => {});                     // always close the page, even on error
+    release();
+  }
+}
 ```
 
-- **Embed an Arabic font** in the HTML (`@font-face` with a local file or a base64 `src`), not a link the server may not reach. Without it, the PDF falls back to whatever font the server has, often one without Arabic.
+```ts
+// app/api/orders/[id]/invoice/route.ts: load the order and check the user may see it (security-engineer), then:
+const pdf = await htmlToPdf(renderInvoiceHtml(order));      // HTML built with escaping, see below
+return new Response(pdf, { headers: {                       // if TypeScript rejects the type: new Uint8Array(pdf)
+  'Content-Type': 'application/pdf',
+  'Content-Disposition': `attachment; filename="invoice-${order.number}.pdf"`,
+} });
+// Express: res.type('application/pdf').send(Buffer.from(pdf))
+```
+
+- **`page.pdf()` returns a `Uint8Array` in recent Puppeteer versions** (older ones returned a Node `Buffer`). It is not a `Buffer`: Express `res.send(pdf)` would send it as JSON, so wrap it with `Buffer.from(pdf)`; a web `Response` takes it as it is. Check the type in the version you install.
+- **Customer data goes into the HTML escaped.** Use a template engine that escapes by default (Handlebars `{{ }}`, EJS `<%= %>`) or React's `renderToStaticMarkup` (check it is allowed where you call it in your Next.js version); never build the HTML by string concatenation. A customer named `<img src="http://169.254.169.254/…">` or `<iframe src="http://localhost:…">` would otherwise make the PDF server fetch internal addresses for the attacker (SSRF) and print the answer into the PDF.
+- **Block every outside request** (the interception above). Put the font and logo into the HTML as `data:` URLs. If you must load a file from your own server, allow that one exact URL, nothing else. **Never `page.goto()` a URL taken from the request**; render your own HTML with `setContent`.
+- **`--no-sandbox`** only inside a container that already isolates Chromium (many Docker guides add it); never as a habit on a normal server, because then a bug in the page can reach the machine.
+- **Where it runs (hand the hosting part to `devops-engineer`):** serverless hosts (Vercel, Netlify functions) need `puppeteer-core` plus a slim Chromium package such as `@sparticuz/chromium` (check that its current version matches your `puppeteer-core` version), and their function size, memory and time limits apply; or use a separate PDF service. A Docker image needs Chromium's system libraries and an Arabic font (e.g. the `fonts-noto` packages on Debian/Ubuntu), or the font embedded in the HTML as above.
+- **Embed an Arabic font** in the HTML (`@font-face` with a base64 `data:` `src`), not a link the server may not reach (and the interception blocks). Without it, the PDF falls back to whatever font the server has, often one without Arabic.
 - **Wrap numbers, SKUs, emails, phone numbers and order codes in LTR isolates:** `<bdi dir="ltr">SKU-12-B</bdi>`, `<bdi>+20 10 1234 5678</bdi>`. Amounts use `Intl.NumberFormat` with the profile's digits (§4).
 - Tables: `dir="rtl"` on the table, column order follows the reading direction, number columns `text-align: end` and `font-variant-numeric: tabular-nums`.
-- Running Chromium on serverless hosts (Vercel, Netlify functions) needs a slim Chromium build or a separate PDF service, and memory and time limits apply: hand the hosting part to `devops-engineer` ("check your host's limits").
 - **Test with a real mixed invoice:** an Arabic customer name, an English product name, a SKU like `AB-12/3`, a phone number, a discount, a negative line, and a total in the thousands. Open the PDF on a phone and a computer and check every line: letters joined, words in the right order, numbers and codes not flipped.
 
 **Print stylesheet** for any page people print (invoice, order details, booking confirmation, ticket):

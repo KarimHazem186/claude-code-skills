@@ -28,9 +28,15 @@ await limitOrThrow([`otp:phone:${phone}`, 3, '1h'], [`otp:ip:${ip}`, 10, '1h'], 
 await cooldownOrThrow(`otp:cooldown:${phone}`, 60);
 const code = crypto.randomInt(100000, 1000000).toString();
 await db.otp.create({ data: { phone, codeHash: hmacSha256(process.env.OTP_HMAC_SECRET, `${phone}:${code}`), expiresAt: inMinutes(5) } });
-try { await sendSms(phone, `كود التفعيل: ${code}`); } catch { return json({ error: 'send_failed' }, 502); }
+// last line = autofill line (see below); APP_HOST is the site's exact host, e.g. 'example.com'
+try { await sendSms(phone, `كود التفعيل: ${code}\n\n@${APP_HOST} #${code}`); } catch { return json({ error: 'send_failed' }, 502); }
 console.info('otp_sent', { phone: mask(phone) });
 ```
+
+**SMS autofill line (WebOTP).** Ending the SMS with `@example.com #482913` lets Android Chrome fill the code into the web page (the page side is `ux-designer`'s, forms-inputs.md §3c), and recent iPhones use the same domain-bound format to offer the code only on that domain (check current Safari docs). Rules: it is the **last line**; `@` + the exact host the user has open (no `https://`, no port, no path; `www.example.com` and `example.com` differ, and staging needs its own host); one space; `#` + the code. For a page inside a cross-origin iframe, the line is `@top-host #code @iframe-host`. The same SMS also works with the Android SMS User Consent API in the app (`mobile-engineer`); the SMS Retriever API instead needs an app hash in the message (check its current format). The extra line adds about 20 characters, which matters for Arabic SMS (§3: about 70 per segment), so keep the first line short.
+
+- **Supabase Auth phone OTP:** the SMS text is Supabase's SMS message template, so the route above isn't yours to edit. In the Supabase dashboard (the user's step), add the last line `@example.com #` followed by the template's code placeholder (check the current docs for its name).
+- **Provider verification APIs** (e.g. Twilio Verify) write the message themselves: check whether they support the WebOTP line or an Android app hash before relying on autofill.
 
 Verify: look up the latest unconsumed, unexpired code for the number, increment attempts, compare hashes with `timingSafeEqual`, set `consumed_at` on success.
 

@@ -14,7 +14,7 @@ return_lines(return_id, order_line_id, qty, condition: resellable|damaged, resto
 - Request only for delivered orders within the shop's return window (Egypt Consumer Protection Law 181/2018 sets the consumer's return period and the refund timing; the exact duties and the policy text come from `privacy-legal`, don't restate them as legal advice).
 - **Per line, with quantity ≤ delivered − already returned** (check in the same transaction).
 - `received → inspected`: resellable items are restocked with a `return` stock movement (once, the `restocked` flag); damaged items aren't.
-- **Refund amount on the server** from the order line snapshot: `unitPrice * qty − discountShare * qty / lineQty` (use the stored per-line `discountShare` so the coupon share comes back correctly), plus shipping only when the policy says so (shop's fault, wrong item). Cap at what was paid minus earlier refunds.
+- **Refund amount on the server** from the order line snapshot: `unitPrice * qty − discountShare * qty / lineQty` (use the stored per-line `discountShare` so the coupon share comes back correctly), plus the shipping line total (fee plus its VAT when VAT is added on top) only when the policy says so (shop's fault, wrong item). Cap at what was paid minus earlier refunds.
 - Money back: online payments through `payments-engineer`'s refund flow (idempotent, confirmed by the provider); COD as cash or wallet transfer, recorded with who/when.
 - Exchange = return line + new order line (stock checked atomically, price difference charged or refunded).
 - A coupon is not given back on a partial return; on a full return, only if the owner decides so.
@@ -24,7 +24,7 @@ return_lines(return_id, order_line_id, qty, condition: resellable|damaged, resto
 
 - Standard rate **14%** (VAT Law 67/2016, as amended); registration is mandatory above **EGP 500,000** annual taxable turnover (PwC tax summaries, checked 2026-12-13). Some goods are exempt or at other rates: the accountant decides each product's tax category; store `vat_rate` per product (default 14) instead of a global literal.
 - Prices to consumers are usually shown including VAT; say so on the product page and invoice ("الأسعار شاملة ضريبة القيمة المضافة").
-- Compute in integers: included → `vat = round(lineTotal * rate / (100 + rate))`; added → `round(lineTotal * rate / 100)`. Pick per line or per order, use it everywhere, and print VAT per rate on the invoice. Discounts reduce the VAT base (compute VAT after the line's discount share). Shipping: ask the accountant whether it carries VAT.
+- Compute in integers: included → `vat = round(lineTotal * rate / (100 + rate))`; added → `round(lineTotal * rate / 100)`. Pick per line or per order, use it everywhere, and print VAT per rate on the invoice. Discounts reduce the VAT base (compute VAT after the line's discount share). Shipping: ask the accountant whether the delivery fee carries VAT; if it does, it is its own invoice line with its own VAT (`shippingLine` in [pricing-stock-orders.md](pricing-stock-orders.md) §2), and a refunded shipping fee goes back with its VAT on the credit note.
 - Not registered → no VAT line on the invoice and no "tax invoice" wording.
 
 ## 3. Invoices and credit notes

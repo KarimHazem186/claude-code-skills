@@ -162,7 +162,7 @@ for (const f of markupFiles) {
         if (hits.length) add('physical-css-in-rtl-app', 'High', 'Left/right classes in an RTL app: the layout won\'t flip in Arabic. Use ms/me/ps/pe/start/end/text-start/text-end/rounded-s/border-s.', f, n, hits.join(' ') + '   ←  ' + l);
       }
     }
-    if (i18n) {
+    if (i18n && !/(^|[\/\\])global-error\.[jt]sx?$/.test(f)) { // global-error.tsx has no i18n provider: text in the file is expected (i18n-rtl.md §5)
       // text nodes between tags, and literal user-facing attributes
       const textNode = /(?<![=\-])>\s*([^<>{}\n]*[A-Za-z\u0600-\u06FF]{2,}[^<>{}\n]*?)\s*(?:<\/?[A-Za-z]|\{)/g;
       let m;

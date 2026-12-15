@@ -68,5 +68,6 @@ Migrating callers from one library to another is a Refactor, not a Cleanup: plan
 ## 5. Commented-out code, TODOs and console.log
 
 - Commented-out code: delete it (git history keeps it). If it looks like a half-finished feature, list it and ask.
+- Feature flags past their removal date: dead code. Remove the flag and the losing branch (confirm with the owner which side won).
 - TODO/FIXME: don't delete; list the important ones (money, auth, data) in the report as next steps.
 - `console.log` in app code: replace with the project's logger or remove; keep in scripts, seeds and CLIs.

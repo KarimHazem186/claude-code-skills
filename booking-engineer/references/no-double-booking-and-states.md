@@ -1,8 +1,8 @@
 # Data model, no double booking, capacity, holds, states, cancel and no-show
 
-Read this before writing or reviewing the bookings table, the route or action that creates a booking, anything that changes a booking's status (confirm, cancel, reschedule, no-show, expire), deposits, or classes with seats. Taking the payment itself belongs to `payments-engineer`; sending messages to `notifications-engineer`; who may press which admin button to `admin-dashboard`. ORM APIs change between versions: check current docs (Prisma, Supabase, Mongoose; checked 2026-12).
+Read this before writing or reviewing the bookings table, the route or action that creates a booking, anything that changes a booking's status (confirm, cancel, reschedule, no-show, expire), deposits, classes with seats, or a waitlist. Taking the payment itself belongs to `payments-engineer`; sending messages to `notifications-engineer`; who may press which admin button to `admin-dashboard`. ORM APIs change between versions: check current docs (Prisma, Supabase, Mongoose; checked 2026-12).
 
-The SQL below was run on Postgres 16 (btree_gist, EXCLUDE, the partial unique index, the trigger, the expire-then-insert transaction and two concurrent sessions). The Prisma and supabase-js error shapes were **not** run; test them in the project.
+The SQL below was run on Postgres 16 (btree_gist, EXCLUDE, the partial unique index, the trigger, the expire-then-insert transaction, two concurrent sessions and the waitlist offer function and trigger). The Prisma and supabase-js error shapes were **not** run; test them in the project.
 
 ---
 
@@ -243,8 +243,82 @@ held ──(payment webhook)──▶ confirmed ──(after end)──▶ compl
 
 - One file (`lib/booking/states.ts`) lists the transitions and who may trigger each.
 - **Every transition is conditional:** `UPDATE bookings SET status='cancelled', cancelled_at=now(), cancelled_by=$2 WHERE id=$1 AND status IN ('held','confirmed') RETURNING …`; Prisma `updateMany({ where: { id, status: { in: ['held','confirmed'] } }, data })` and `count === 1`. Zero rows = already changed: answer "already cancelled", run nothing.
-- Side effects in the same transaction or written to an outbox table and processed by a job, **exactly once**: free the seat counter, refund request per policy (`payments-engineer`), cancellation message (`notifications-engineer`), offer the slot to the waitlist (Multi-branch).
+- Side effects in the same transaction or written to an outbox table and processed by a job, **exactly once**: free the seat counter, refund request per policy (`payments-engineer`), cancellation message (`notifications-engineer`), offer the slot to the waitlist (Multi-branch; one person at a time, see "Waitlist" below).
 - `confirmed` for deposit bookings comes **only** from `payments-engineer`'s verified webhook: `WHERE id = $1 AND status = 'held'`. A replayed webhook changes nothing. A payment for a hold that already expired: try to confirm if the range is still free (re-insert under the constraint); otherwise refund and tell the customer.
+
+### Waitlist: one offer at a time, as a hold
+
+Build it when popular slots are full most weeks (Multi-branch, or asked). Never message the whole list "a slot is free": several people race for it, and the first one who never answers leaves it empty. Offer the freed slot to **one** waiting person as a `held` booking with a short expiry, through the same constraint, and move to the next person when the offer ends.
+
+```sql
+create table waitlist (
+  id           bigint generated always as identity primary key,
+  resource_id  bigint not null references resources,
+  service_id   bigint not null references services,
+  customer_id  uuid not null,
+  starts_at    timestamptz not null,               -- the slot they want (or store a wanted window)
+  status       text not null default 'waiting'
+               check (status in ('waiting','offered','booked','expired','removed')),
+  booking_id   bigint references bookings,          -- the held booking of the current offer
+  created_at   timestamptz not null default now(),
+  unique (resource_id, starts_at, customer_id)
+);
+create index waitlist_next on waitlist (resource_id, starts_at, created_at) where status = 'waiting';
+-- the side-effects table the job reads (skip if you already have an outbox with kind/payload)
+create table outbox (id bigint generated always as identity primary key, kind text not null,
+                     payload jsonb not null, done_at timestamptz, created_at timestamptz not null default now());
+
+-- Run by the job (service role) after a cancel, not by the customer: the customer comes from the waitlist row.
+create or replace function waitlist_offer_next(p_resource bigint, p_starts timestamptz, p_offer_minutes int default 30)
+returns bigint language plpgsql as $$
+declare w waitlist; s services; v_id bigint; v_ends timestamptz; v_range tstzrange; v_exp timestamptz;
+begin
+  -- the offer must end before the slot's minimum notice (60 min here: use the business setting)
+  v_exp := least(now() + make_interval(mins => p_offer_minutes), p_starts - interval '60 minutes');
+  if v_exp <= now() then return null; end if;          -- no time left: the slot stays public
+  select * into w from waitlist
+   where resource_id = p_resource and starts_at = p_starts and status = 'waiting'
+   order by created_at, id limit 1 for update skip locked;
+  if not found then return null; end if;               -- nobody waiting: the slot stays public
+  select * into s from services where id = w.service_id and active;
+  if not found then update waitlist set status = 'removed' where id = w.id; return null; end if;  -- service switched off
+  v_ends  := p_starts + make_interval(mins => s.duration_min);
+  v_range := tstzrange(p_starts - make_interval(mins => s.buffer_before_min), v_ends + make_interval(mins => s.buffer_after_min), '[)');
+  update bookings set status = 'expired'
+   where resource_id = p_resource and status = 'held' and expires_at < now() and blocked && v_range;
+  begin
+    insert into bookings (resource_id, service_id, customer_id, starts_at, ends_at, blocked, status, expires_at,
+                          source, service_name, duration_min, price_piasters, deposit_piasters)
+    values (p_resource, w.service_id, w.customer_id, p_starts, v_ends, v_range, 'held', v_exp,
+            'waitlist', s.name, s.duration_min, s.price_piasters, s.deposit_piasters)
+    returning id into v_id;
+  exception when exclusion_violation or unique_violation then
+    return null;                                       -- someone booked it, or an offer already holds it: stop
+  end;
+  update waitlist set status = 'offered', booking_id = v_id where id = w.id and status = 'waiting';
+  insert into outbox (kind, payload) values ('waitlist_offer_message', jsonb_build_object('booking_id', v_id));
+  return v_id;
+end $$;
+
+-- Every path that ends an unanswered offer (the sweeper, expire-then-insert in §4, "no thanks") moves the list on.
+create or replace function bookings_waitlist_next() returns trigger language plpgsql as $$
+begin
+  update waitlist set status = case when new.status = 'expired' then 'expired' else 'removed' end
+   where booking_id = new.id and status = 'offered';
+  insert into outbox (kind, payload)
+  values ('waitlist_offer_next', jsonb_build_object('resource_id', new.resource_id, 'starts_at', new.starts_at));
+  return new;
+end $$;
+create trigger bookings_waitlist_next after update of status on bookings
+  for each row when (old.status = 'held' and new.status in ('expired','cancelled') and new.source = 'waitlist')
+  execute function bookings_waitlist_next();
+```
+
+- **One at a time is the constraint's job:** the held offer blocks the range like any hold, so a second offer job or a public booking gets `23P01` while it is open. Verified on Postgres 16: an offer while the slot is taken returns null and nobody is marked offered; after a cancel the first person gets a `held` booking; a public insert is refused while the offer is held; two concurrent offer jobs give exactly one hold; when the offer expires (by the sweeper, or by a public booking's expire-then-insert) the trigger marks the entry `expired` and queues "offer next", and the job offers to person 2.
+- **The job** handles the cancel's "offer the slot to the waitlist" side effect and each `waitlist_offer_next` outbox row by calling the function, then sends **one** message to that person (`waitlist_offer_message`, through `notifications-engineer`; quiet hours from [reminders-and-calendar-sync.md](reminders-and-calendar-sync.md)). **During quiet hours the job doesn't call the function at all**: it leaves the outbox row until 08:00 and the slot stays public meanwhile, so the hold's clock starts only when the message can go out (otherwise offers expire unseen overnight and the list is used up by morning). If the function returns null, the slot is simply public; nobody else is messaged.
+- **Supabase:** enable RLS on `waitlist` (customers read and add only their own rows) and `outbox` (no client policy), and `revoke execute on function waitlist_offer_next(bigint, timestamptz, int) from public, anon, authenticated;` so only the job's service role calls it.
+- **Accepting:** a link with a random token like the cancel link (§6). No deposit: `UPDATE bookings SET status='confirmed', expires_at=null WHERE id=$1 AND status='held' AND source='waitlist' AND expires_at > now()`, then the waitlist row `offered → booked`, in one transaction; zero rows = "the offer expired". With a deposit, the link starts the payment and only the verified webhook confirms, as above. "No thanks" cancels the hold, and the trigger moves on.
+- Expiry: short (15–30 min, or less close to the slot), always before the slot's minimum notice; the job never offers a slot already in the past. For classes with seats, the offer takes a seat with the same conditional counter update and gives it back on expiry.
 
 ---
 

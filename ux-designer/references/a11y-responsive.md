@@ -18,6 +18,11 @@ Target: **WCAG 2.2 level AA**. It's the common legal and practical bar. You can 
 | Focus | visible, not hidden behind sticky headers/footers | 2.4.7, 2.4.11 |
 | Motion | respect `prefers-reduced-motion`; nothing flashes more than 3×/s | 2.3.3 (AAA), 2.3.1 |
 | Time limits | user can extend or turn off (session timeouts warn before expiring) | 2.2.1 |
+| Dragging | every drag (sortable list, slider, map pin, image cropper, kanban card) also works with single taps/clicks | 2.5.7 (AA) |
+| Redundant entry | don't ask again for something given earlier in the same flow: prefill it or offer "Same as shipping address" | 3.3.7 (A) |
+| Consistent help | help/contact/WhatsApp link in the same place on every page | 3.2.6 (A) |
+| Language of parts | passages in the other language carry `lang` | 3.1.2 (AA) |
+| Captions | videos with speech or information have captions | 1.2.2 (A) |
 
 Muted grey text on white is the most common failure: `#9ca3af` on white is about 2.5:1 (fails). Check the theme's muted/placeholder/disabled colors once, at the token level.
 
@@ -62,6 +67,16 @@ Muted grey text on white is the most common failure: `#9ca3af` on white is about
 ## 4. Forms (see forms-inputs.md for code)
 
 Visible `<label>` for each field, errors linked with `aria-describedby`, `aria-invalid` on invalid fields, required fields marked in text (not only `*` color), errors announced, focus to the first error, groups of radios/checkboxes inside `<fieldset><legend>`.
+
+---
+
+## 4b. WCAG 2.2 items AI-built apps usually miss
+
+- **Drag has a tap alternative (2.5.7).** Sortable lists get "Move up / Move down" buttons (or a position select), sliders get − / + buttons or a number input, croppers get zoom and move buttons, kanban cards get a "Move to…" menu. Keyboard support is a separate rule (2.1.1): the alternative must be real `<button>`s, which covers both. dnd-kit and similar libraries have keyboard sensors; turn them on, but still add the buttons for touch and switch users.
+- **Don't make people type it twice (3.3.7).** Billing address → a checked "Same as shipping address" box; a second checkout step → prefill name and phone from the first step or the profile. WCAG allows asking again only when re-entering is essential, needed for security (e.g. typing the current password again), or the earlier information is no longer valid. A second "confirm your phone number" field is not needed: show the number back for review instead.
+- **Help in the same place (3.2.6).** The help link or WhatsApp button stays in the same spot and order on every page (see account-and-links.md §3).
+- **`lang` on the other language (3.1.2).** An English product name or quote inside an Arabic page: `<span lang="en">Wireless Mouse</span>` (and `lang="ar"` the other way). `<bdi>` and `dir` fix the direction only; they don't tell a screen reader which voice to use, so a passage can need both: `<bdi lang="en">…</bdi>`. Single brand names and codes don't need it.
+- **Captions (1.2.2).** A product demo or tutorial video with speech gets captions (a `<track kind="captions" srclang="ar">` WebVTT file, or the video host's captions) in the page's language. Autoplay videos start muted.
 
 ---
 

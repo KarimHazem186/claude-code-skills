@@ -1,6 +1,6 @@
 # Exposure and platform
 
-Read this when a table, page, file or function is readable without login or by every user (public profiles, store pages, reviews, guest order status, invoices, share links), when adding database functions (RPC), uploads or storage buckets, when the app uses Firebase, when it fetches URLs that users give it, or in an audit's dependency check.
+Read this when a table, page, file or function is readable without login or by every user (public profiles, store pages, reviews, guest order status, invoices, share links), when adding database functions (RPC), uploads or storage buckets, when the app uses Firebase, when it fetches URLs that users give it, when writing `'use server'` files, CORS settings or Supabase Realtime channels, or in an audit's dependency check.
 
 ## 1. A public read exposes every column
 
@@ -181,3 +181,91 @@ export function safeGet(rawUrl, { maxBytes = 2_000_000, timeoutMs = 5000 } = {})
 ```
 
 Global `fetch` has no `lookup` option, so a check before `fetch(url)` leaves a gap (DNS can answer differently the second time); use `https.get` as above. On a cloud VM, also turn on the provider's metadata protection (for example IMDSv2 on AWS) as the user's step.
+
+## 8. Every export in a `'use server'` file is an action
+
+A file that starts with `'use server'` turns each exported async function into a server action: an endpoint the browser can call with any arguments it likes. TypeScript types are not checked at runtime, so `cancelOrder(orderId: string)` can receive an object, `null` or someone else's id. Newer Next.js versions leave unused actions out of the client bundle, but don't rely on that: treat every export as public.
+
+```ts
+// app/orders/actions.ts
+'use server';
+import { z } from 'zod';
+import { requireUser } from '@/lib/auth.server';
+import { cancelOwnOrder } from '@/lib/orders.server';
+
+const CancelOrder = z.object({ orderId: z.string().uuid() });
+
+export async function cancelOrder(input: unknown) {
+  const user = await requireUser();               // 1. who is calling (throws if nobody)
+  const { orderId } = CancelOrder.parse(input);   // 2. runtime check of the arguments
+  await cancelOwnOrder(orderId, user.id);         // 3. the query filters by owner: where id = $1 and user_id = $2
+  return { ok: true };                            // return only what the page needs, never a whole row
+}
+```
+
+- Helpers (`getOrderForAdmin`, `sendInvoiceEmail`, `recalcTotals`) live in a separate file with `import 'server-only'` at the top and **no** `'use server'`, so they can't be called from the browser.
+- Values a form sends in hidden fields, or passes with `.bind(null, id)`, come from the browser like any other argument: check ownership on them too.
+- An action that changes money, plans or roles follows the same rules as an API route (area 3, area 4), and its own rate limit if it sends email or SMS.
+
+## 9. CORS: a fixed list of exact origins
+
+CORS decides which other sites may read your API's responses in a user's browser. With `credentials: true`, an allowed origin reads responses made with the user's cookies. The holes:
+
+- `cors({ origin: true, credentials: true })` (Express `cors` package): reflects any origin, so every site is allowed.
+- Copying `req.headers.origin` into `Access-Control-Allow-Origin`: the same.
+- Pattern checks: `/myshop\.example/` also matches `https://myshop.example.evil.com`; `origin.endsWith('myshop.example')` also matches `https://evilmyshop.example`. Allowing the origin `null` lets sandboxed iframes and local files in.
+
+```js
+// Express: an array of exact strings
+app.use(cors({ origin: ['https://myshop.example', 'https://admin.myshop.example'], credentials: true }));
+
+// Next.js route handler or anything without the cors package
+const ALLOWED_ORIGINS = new Set(['https://myshop.example', 'https://admin.myshop.example']);
+export function corsHeaders(origin) {
+  const headers = { Vary: 'Origin' };
+  if (origin && ALLOWED_ORIGINS.has(origin)) {
+    headers['Access-Control-Allow-Origin'] = origin;
+    headers['Access-Control-Allow-Credentials'] = 'true';
+  }
+  return headers;
+}
+```
+
+Tested with node: the two listed origins pass; `https://myshop.example.evil.com`, `https://evilmyshop.example`, `http://myshop.example`, `null` and a missing origin get no allow header. Keep the list in env per environment (localhost only in development). A same-origin app (pages and API on one domain) needs no CORS headers at all. CORS is not access control: a server-to-server caller ignores it, so every route still checks the user (area 3).
+
+## 10. Supabase Realtime: private channels
+
+Broadcast and Presence channels are public by default: anyone with the anon key (it is in every visitor's browser) who guesses the name `chat:room-123` or `orders:store-7` can listen, and send. Two safe options:
+
+- **Postgres Changes** on a table that has RLS: each subscriber receives only the rows its select policy allows (check the current Supabase docs for the limits at high traffic).
+- **Private channels** for Broadcast and Presence: the client opens the channel with `{ config: { private: true } }`, and RLS policies on `realtime.messages` decide who may receive (select) and send (insert). The owner can also turn off public channels in the project's Realtime settings (check the current docs for the setting name).
+
+```js
+// (older supabase-js: call `await supabase.realtime.setAuth()` first; check the current docs)
+const channel = supabase.channel(`room:${roomId}`, { config: { private: true } });
+```
+
+```sql
+-- Only members of the room can listen and send on "room:<id>"
+create policy "room members receive" on realtime.messages for select to authenticated
+using (
+  realtime.messages.extension in ('broadcast', 'presence')
+  and exists (
+    select 1 from public.room_members m
+    where m.user_id = (select auth.uid())
+      and 'room:' || m.room_id::text = (select realtime.topic())
+  )
+);
+
+create policy "room members send" on realtime.messages for insert to authenticated
+with check (
+  realtime.messages.extension in ('broadcast', 'presence')
+  and exists (
+    select 1 from public.room_members m
+    where m.user_id = (select auth.uid())
+      and 'room:' || m.room_id::text = (select realtime.topic())
+  )
+);
+```
+
+Test it like any RLS: a second account that is not a member subscribes to the same topic and must get nothing. Never put personal data in a channel name.

@@ -88,6 +88,7 @@ Work in this order; each step constrains the next.
    - **Timeouts** on every external call; **retries with exponential backoff + jitter** and a cap (no retry storms); a **circuit breaker or fail-fast** for a dependency that is down.
    - **Back pressure:** queues with limits, rate limits on expensive endpoints.
    - **Failure modes:** for each external dependency, what happens when it's slow or down?
+   - **Kill switches and feature flags:** a risky integration (a payment method, courier, AI, bulk SMS) gets an off switch the server reads (a DB/config row, since env changes usually need a redeploy), with a defined "off" behaviour; a gated or unreleased feature is checked in the API, not only hidden in the UI; every flag has an owner and a removal date (removing stale ones is `code-quality`'s job). Details: [references/patterns.md](references/patterns.md) §4.
 7. **Read path performance:** indexes for the main queries, pagination, caching only for measured hot reads with an invalidation plan (see the `speed-engineer` skill if available).
 8. **Operations:** how it deploys, how config/secrets are managed, structured logs, a few key metrics (latency, error rate, queue depth), health checks, alerts on what users would feel, backups and restore tested.
 9. **Cost:** rough monthly cost at today's and 12-month scale; managed services over self-hosted unless the numbers say otherwise.

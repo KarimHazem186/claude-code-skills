@@ -174,6 +174,7 @@ Short rules here. EAS, config, signing, updates, push and deep links are in [ref
 - **Credentials:** FCM V1 service account for Android and APNs key for iOS, uploaded with `eas credentials`; `google-services.json` in the project for Android.
 - In the app: create the Android notification channel, ask permission at a sensible moment, get the token with `getExpoPushTokenAsync({ projectId })`, **save it to the backend per user and device**, refresh it on login, remove it on logout.
 - On the server: send in batches, **read the push tickets and receipts**, delete tokens that return `DeviceNotRegistered`. Never send personal data in the notification text if the phone may be shared.
+- **Push can fail silently** on Huawei phones (no Google services, so no FCM) and under Xiaomi/Oppo/Infinix battery savers: important status changes also go by WhatsApp/SMS (`notifications-engineer`) and the app refetches status on open; a "Not getting notifications?" help screen with per-brand steps ([references/expo-eas.md](references/expo-eas.md) §5b).
 - **Deep links:** a custom scheme for development; **universal links / Android App Links** (associated domains + hosted verification files) for links from the web. Every deep link opens a screen that checks login and access like a normal navigation.
 
 **Verify:** a test push from the backend arrives on a real Android and iOS build with the app closed; the token table has rows; tapping a link opens the right screen.
@@ -202,6 +203,7 @@ Short rules here. EAS, config, signing, updates, push and deep links are in [ref
 - **Startup:** keep the splash short, load fonts/assets in parallel, don't block the first screen on network; lists use `FlatList`/`FlashList` with stable keys; images are sized and cached (`expo-image`).
 - **App size:** remove unused native modules and heavy assets; let the stores split per device (AAB on Play).
 - **Keyboard and safe areas:** `react-native-safe-area-context` on every screen, `KeyboardAvoidingView` (or a keyboard library) so inputs and buttons are never hidden; test on a notched iPhone and a small Android.
+- **OTP autofill:** `textContentType="oneTimeCode"` on iOS; on Android the SMS User Consent API (same SMS as the website's `@example.com #123456` line, no app hash) or SMS Retriever (app hash), via a config plugin or a community library in a dev build; never `READ_SMS` ([references/reliability.md](references/reliability.md) §6).
 - **RTL in React Native:** `I18nManager.allowRTL/forceRTL` changes take effect only after a full app restart (`Updates.reloadAsync()` or restart); use `start`/`end` styles, flip directional icons. The copy and rules are `ux-designer`'s; you apply them in RN.
 - **Works on Android not iOS (or the reverse):** check permissions/purpose strings, platform-specific code, HTTP vs HTTPS (iOS blocks cleartext), date/number formatting, fonts, and the native logs (`adb logcat`, Xcode/Console).
 

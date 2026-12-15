@@ -116,7 +116,7 @@ Short rules here. Flows and code are in [references/flows.md](references/flows.m
 
 **Do:**
 - **The server computes the total from the database** (product prices, quantities, coupon rules, shipping, VAT) inside the order-creation step; the client sends only ids and quantities. Store the computed line items on the order (price at time of purchase).
-- **Money as integer minor units** (piasters/cents: `Int`/`BigInt`, `amount_cents`) or `Decimal`/`numeric`, **never `Float`/`real`/`double`**. **Store the currency with every amount.**
+- **Money as integer minor units** (piasters/cents: `Int`/`BigInt`, `amount_cents`) or `Decimal`/`numeric`, **never `Float`/`real`/`double`**. **Store the currency with every amount.** Charging in a currency other than the price list's: store the charged currency, amount and rate on the order at creation, refund in the charged currency and amount, and report in one base currency with the stored rate ([references/flows.md](references/flows.md) §3a).
 - One rounding rule, in one function (e.g. round half up per line, then sum), and VAT/fees shown clearly before payment. Who pays the gateway fee is a business decision; ask.
 - Send the provider exactly the amount stored on the order, in the units it expects (Paymob uses `amount_cents`; check each provider).
 

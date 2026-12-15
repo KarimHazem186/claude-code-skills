@@ -96,7 +96,7 @@ The blind grader preferred the skill's answer in all 5. Without the skill, both 
 store-engineer/
 ├── SKILL.md                              rules, questions, store levels, modes, self-check
 ├── references/
-│   ├── pricing-stock-orders.md           integer money, computeTotals, atomic stock in Prisma / SQL / Mongoose / Supabase, reservations, restore once, staff and import stock edits, sales on other channels, order states, COD
+│   ├── pricing-stock-orders.md           integer money, computeTotals, VAT on the delivery fee, atomic stock in Prisma / SQL / Mongoose / Supabase, reservations, restore once, staff and import stock edits, sales on other channels, order states, COD
 │   ├── coupons-shipping-couriers.md      coupon tables and atomic counting, shipping zones, Egyptian address fields, Bosta and Aramex facts, courier webhooks, COD settlement
 │   ├── returns-tax-import.md             returns and refunds, VAT, invoices and credit notes, ETA e-invoice / e-receipt, catalog, cart merge, Excel/CSV import
 │   └── balances-and-signup-offers.md     store credit, gift cards and points as a ledger with an atomic spend, first-order and referral offers that one person can't farm
