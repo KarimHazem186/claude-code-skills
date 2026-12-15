@@ -23,6 +23,7 @@ Every recommendation is sized to the project: **S** (MVP, under 1,000 users), **
 | **Build** | "Add an orders page", "create a posts table" | Claude applies the rules while writing the code, then runs a self-check |
 | **Audit** | "Review the performance before launch", "راجع المشروع" | Read-only report with `file:line` evidence and a fix order; no code changes until you choose |
 | **Fix-slow** | "This page is slow", "الصفحة بطيئة", "بيهنج" | Claude finds the biggest bottleneck with evidence, fixes it, and reports before → after |
+| **Load test** | "Will it handle 1,000 users at once?", "يستحمل كام يوزر" | Claude turns the number into requests per second, tests a safe copy (never production without your yes, payments and SMS stubbed), fixes what breaks first, and reports the numbers |
 
 The first time, Claude asks up to 4 short questions about expected scale (users, data size, freshness, images, budget). It can save the answers in `CLAUDE.md` under `## Performance profile` so it doesn't ask again.
 
@@ -49,7 +50,8 @@ The result should look like this:
 ├── SKILL.md
 ├── README.md
 ├── references/
-│   └── stacks.md
+│   ├── stacks.md
+│   └── load-testing.md
 ├── scripts/
 │   ├── find-missing-indexes.sql
 │   └── (MySQL, SQL Server and MongoDB versions)
@@ -132,5 +134,6 @@ It runs each test with and without the skill and writes a report under `evals/re
 | `scripts/find-missing-indexes.sql` | Read-only query to find missing indexes (Postgres) |
 | `scripts/*.mysql.sql`, `*.sqlserver.sql`, `*.mongodb.js` | The same kind of read-only audit for MySQL, SQL Server and MongoDB |
 | `references/stacks.md` | How to apply the rules in Prisma, Drizzle, MySQL, SQL Server and MongoDB |
+| `references/load-testing.md` | Load tests: users → requests per second, safe setup, a k6 script, what breaks first, when a load balancer helps |
 | `README.md` | This file, for people; Claude doesn't need it |
 | `evals/` | Test prompts with small fake projects and pass/fail checks |

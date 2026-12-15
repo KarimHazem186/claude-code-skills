@@ -48,7 +48,7 @@ If a fix needs time: move the test to a quarantine tag (`test.fixme` with a comm
 | **Every pull request (required to merge)** | Type-check, lint, unit, integration against a test DB service, E2E smoke (1–3 critical flows, one browser) | under ~10 min |
 | **Merge to main** | Same as PR, plus E2E against the preview/staging deploy if there is one | under ~15 min |
 | **Nightly / before a release** | Full E2E on all projects (mobile, RTL, other browsers), visual and accessibility checks (Thorough), slow suites | any |
-| **On a trigger only** | Load tests (k6, Artillery) before a launch or campaign, against staging | — |
+| **On a trigger only** | Load tests (k6, Artillery) before a launch or campaign, against staging (how: `speed-engineer`) | — |
 
 ### What the CI job needs (hand this to devops-engineer)
 
