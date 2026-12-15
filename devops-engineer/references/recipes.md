@@ -364,3 +364,7 @@ export async function GET() {
 | Certificate authority lock (optional) | `CAA @` | `0 issue "letsencrypt.org"` |
 
 Before moving a live domain: lower TTL to 300 a day ahead, switch, watch traffic on the new host, keep the old one up for a day.
+
+**Dangling records (subdomain takeover):** a `CNAME` for `shop.example.com` that still points at a deleted Vercel/Netlify/Heroku app, S3 bucket or GitHub Pages site can be claimed by anyone who creates a project with that name, and they then serve pages (phishing, cookie theft for `.example.com`) on your subdomain. The same goes for an `A` record pointing at a cloud IP you released.
+- When you delete a project, bucket, server or IP, **delete its DNS record in the same step** (DNS record first, then the resource).
+- Twice a year, list every record in the DNS dashboard (or `dig` each name), check each target is still a service the business owns, and remove the rest; write the review date in the runbook. Impact and cookie scope are `security-engineer`'s.

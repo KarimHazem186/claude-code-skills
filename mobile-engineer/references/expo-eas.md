@@ -92,6 +92,35 @@ Rules:
 - Updates download in the background and apply on next launch by default; a critical fix can check with `Updates.checkForUpdateAsync()` and ask to restart.
 - Store rules still apply to updates: no changing the app's main purpose by update.
 
+### 4b. Minimum supported version (forced update)
+
+OTA can't fix native changes, and many users never update from the store. After an API change, old builds still in people's hands crash or send broken data. Give the server a way to say "this version is too old".
+
+1. **The app sends its version on every request**, e.g. headers `X-App-Version: 1.4.0` and `X-App-Platform: android`. Read it with `expo-application` (`Application.nativeApplicationVersion`; check current docs).
+2. **The server keeps a minimum per platform** (a config row or env value: `min_version_android`, `min_version_ios`) and returns it from a small public endpoint (`GET /app-config` → `{ minVersion, latestVersion, storeUrl }`). It can also answer old versions on any call with a clear code (e.g. `426` or `{ code: 'app_update_required' }`) instead of failing in strange ways.
+3. **The app checks on start and on return to foreground.** Below the minimum → a full-screen "Update the app" screen (translated, `ux-designer` copy) with a button that opens the store page; no way past it. Below `latestVersion` but above the minimum → a dismissible "New version available" banner at most.
+4. **Offline:** never block a user just because the check failed. Use the last minimum saved on the device; if there is none, let them in.
+
+```ts
+// lib/version.ts: true when `current` is older than `minimum` ('1.9.9' < '1.10.0')
+export function isBelow(current: string, minimum: string) {
+  const a = current.split('.').map(Number), b = minimum.split('.').map(Number);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i] ?? 0, y = b[i] ?? 0;
+    if (x !== y) return x < y;
+  }
+  return false;
+}
+// Store links: Android https://play.google.com/store/apps/details?id=com.example.myshop
+//              iOS     https://apps.apple.com/app/id<your-app-store-id>   (open with Linking.openURL)
+```
+
+Rules that prevent locking everyone out:
+- **The gate must ship in the first store release.** It only works in builds that already contain it.
+- **Raise the minimum only after the new build is live in that store and the rollout is complete.** Apple review and Play staged rollouts finish at different times, so keep one minimum per platform. Raising it too early shows an update screen for a version users can't download yet.
+- **Keep API changes backward compatible for at least one release** (add fields, don't rename or remove them), and use forced update only for breaking or security fixes. API versioning belongs to `system-designer`.
+- The OTA `runtimeVersion` (above) and the minimum app version are separate checks. Updates stay safe without the gate, and the gate is for builds that OTA can't fix.
+
 ## 5. Push notifications (expo-notifications)
 
 Order of work:

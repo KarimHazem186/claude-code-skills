@@ -155,7 +155,49 @@ Do it in a generated/search column or the search service's analyzer (Postgres fu
 
 ---
 
-## 9. Localize-mode checklist
+## 9. Printing and Arabic PDFs (invoices, receipts, tickets)
+
+Common JavaScript PDF libraries that draw text themselves often don't do Arabic **shaping** (joining letters) or **bidi** (right-to-left order with numbers inside). The invoice comes out with separated letters in reverse order and amounts in the wrong place, and customers and accountants notice at once. What goes on an invoice (snapshots, VAT, e-receipts) belongs to `store-engineer`; this section is about making it look right.
+
+**Default: build the invoice as an RTL HTML page, then turn it into a PDF with headless Chromium** (Puppeteer or Playwright `page.pdf()`). The browser shapes Arabic and handles mixed directions correctly. A library that draws PDFs directly is fine only if a test with a real mixed invoice (below) passes.
+
+```ts
+// server only: HTML invoice → PDF with Playwright (Puppeteer is almost the same)
+import { chromium } from 'playwright';
+
+const browser = await chromium.launch();
+const page = await browser.newPage();
+await page.setContent(invoiceHtml, { waitUntil: 'networkidle' });  // <html lang="ar" dir="rtl"> with the font embedded
+await page.evaluate(async () => { await document.fonts.ready; });   // print only after the Arabic font has loaded
+const pdf = await page.pdf({ format: 'A4', printBackground: true, margin: { top: '12mm', bottom: '12mm', left: '10mm', right: '10mm' } });
+await browser.close();
+```
+
+- **Embed an Arabic font** in the HTML (`@font-face` with a local file or a base64 `src`), not a link the server may not reach. Without it, the PDF falls back to whatever font the server has, often one without Arabic.
+- **Wrap numbers, SKUs, emails, phone numbers and order codes in LTR isolates:** `<bdi dir="ltr">SKU-12-B</bdi>`, `<bdi>+20 10 1234 5678</bdi>`. Amounts use `Intl.NumberFormat` with the profile's digits (§4).
+- Tables: `dir="rtl"` on the table, column order follows the reading direction, number columns `text-align: end` and `font-variant-numeric: tabular-nums`.
+- Running Chromium on serverless hosts (Vercel, Netlify functions) needs a slim Chromium build or a separate PDF service, and memory and time limits apply: hand the hosting part to `devops-engineer` ("check your host's limits").
+- **Test with a real mixed invoice:** an Arabic customer name, an English product name, a SKU like `AB-12/3`, a phone number, a discount, a negative line, and a total in the thousands. Open the PDF on a phone and a computer and check every line: letters joined, words in the right order, numbers and codes not flipped.
+
+**Print stylesheet** for any page people print (invoice, order details, booking confirmation, ticket):
+
+```css
+@media print {
+  header, nav, footer, .no-print, [data-chat-widget] { display: none !important; }
+  body { background: #fff; color: #000; }
+  a[href]::after { content: none; }            /* some CSS resets print each link's URL after it */
+  .invoice { break-inside: avoid; }
+  tr { break-inside: avoid; }
+  @page { size: A4; margin: 12mm; }
+}
+```
+
+- A visible "Print" button that calls `window.print()`, and the page prints in the same direction and font as on screen.
+- Check it in the browser's print preview in both languages: no cut-off table rows, no navigation, no dark background.
+
+---
+
+## 10. Localize-mode checklist
 
 - [ ] Library chosen (existing or approved); locale routing and detection order decided
 - [ ] `lang` and `dir` set on `<html>` from the server
@@ -168,3 +210,4 @@ Do it in a generated/search column or the search service's analyzer (Postgres fu
 - [ ] Mixed text with `<bdi>`/`dir="auto"`; email/phone/code inputs `dir="ltr"`
 - [ ] Arabic font, line-height, no letter-spacing
 - [ ] Every screen checked in both directions at phone and desktop sizes
+- [ ] Invoices/PDFs tested with a real mixed Arabic invoice; printable pages have a print stylesheet

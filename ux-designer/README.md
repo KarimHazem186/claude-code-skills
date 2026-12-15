@@ -8,9 +8,9 @@ AI-built screens usually work in one language, on one laptop, with valid input t
 
 | Area | Examples of what it checks and fixes |
 |---|---|
-| **1. Screens and flows** | Useful empty, no-results and error states; error messages that say what to do; confirmation (or undo) for delete; never losing what the user typed |
+| **1. Screens and flows** | Useful empty, no-results and error states; error messages that say what to do; confirmation (or undo) for delete; never losing what the user typed; email/phone change screens; Facebook/Instagram in-app browsers; WhatsApp links |
 | **2. Forms and validation** | One zod schema shared by the browser and the server; limits that match the database; Arabic digits (٠١٢) normalized; errors next to the field; the right input type and autocomplete |
-| **3. Translation and RTL** | No hardcoded text; `lang`/`dir`; logical CSS (`ms-`/`me-` not `ml-`/`mr-`); Arabic plurals (6 forms); numbers, money and dates with `Intl`; mirrored arrows; Arabic fonts; Arabic search normalization |
+| **3. Translation and RTL** | No hardcoded text; `lang`/`dir`; logical CSS (`ms-`/`me-` not `ml-`/`mr-`); Arabic plurals (6 forms); numbers, money and dates with `Intl`; mirrored arrows; Arabic fonts; Arabic search normalization; Arabic PDF invoices and print stylesheets |
 | **4. Accessibility** | Real buttons and links, alt text, visible focus, contrast, 24px+ touch targets, no zoom blocking, announced errors (WCAG 2.2 AA) |
 | **5. Responsive** | Checked at 360, 390, 768, 1024, 1280 and 1920 px in both directions; tables on phones; `dvh`; safe areas; the mobile keyboard |
 | **6. Uploads and rate limits** | Limits shown before upload, progress, a clear reason for each rejected file, iPhone HEIC; 429 shown as "try again in 45 seconds" with a countdown; 401/403/413/offline messages |
@@ -102,8 +102,9 @@ ux-designer/
 ├── SKILL.md                       the rules, questions, modes and self-check
 ├── references/
 │   ├── forms-inputs.md            shared schema, normalizing input, rules per input type, uploads, 429 and other errors
-│   ├── i18n-rtl.md                library per framework, message files, plurals, Intl, RTL, Arabic fonts and search
-│   └── a11y-responsive.md         WCAG 2.2 AA numbers, keyboard and focus, screen sizes, dark mode, how to verify
+│   ├── i18n-rtl.md                library per framework, message files, plurals, Intl, RTL, Arabic fonts and search, Arabic PDFs and printing
+│   ├── a11y-responsive.md         WCAG 2.2 AA numbers, keyboard and focus, screen sizes, dark mode, how to verify
+│   └── account-and-links.md       changing email or phone (screens and messages), Facebook/Instagram in-app browsers, WhatsApp links
 └── scripts/
     └── ux-lint.mjs                read-only pattern checker
 ```

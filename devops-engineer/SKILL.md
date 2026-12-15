@@ -150,6 +150,7 @@ Short rules here; recipes, comparisons and commands are in the references. **Rea
   - **Next.js:** keep the previous builds' `/_next/static` files served (open tabs load old chunks), set `deploymentId`, and a stable `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` at build time (else "Failed to find Server Action").
   - When the user's setup works, keep it (PM2, nginx, the server) and change only how releases go live; no Kubernetes or new platform for this.
 - **Database migrations run as a pipeline step**, once per deploy, with the production command (`prisma migrate deploy`, `drizzle-kit migrate`, `artisan migrate --force`, `manage.py migrate`, `alembic upgrade head`; never `db push`, `migrate dev` or `reset` in production) before (or with) the new app version, using **expand → migrate → contract**: add columns/tables first, deploy code that works with both shapes, remove old columns in a later deploy. Never a destructive migration in the same deploy as the code that stops using the column.
+- **Migrations on big tables don't lock them** (millions of rows, Speed tier M+): `SET lock_timeout = '5s'` first, foreign keys and checks as `NOT VALID` then `VALIDATE`, no column type change that rewrites the table (new column + backfill instead), backfills in batches of a few thousand rows ([references/push-to-deploy.md](references/push-to-deploy.md) section 6).
 - Secrets in the CI's secret store, scoped per environment; use OIDC to the cloud instead of long-lived cloud keys where supported. Pin third-party actions to a version (a full commit SHA for sensitive pipelines); minimal `permissions:` in GitHub Actions.
 - **Dependency and secret scanning, sized to the level:** Starter: Dependabot (or Renovate) alerts for npm, Docker and Actions, and `npm audit --omit=dev --audit-level=high` in CI. Production: plus a secret scan on every push (gitleaks or GitHub secret scanning with push protection) and an image scan before deploy (`trivy image --severity HIGH,CRITICAL --exit-code 1`). Fix or note findings; never pass the build by disabling the check.
 - Cache dependencies; keep the pipeline under ~10 minutes.
@@ -167,6 +168,8 @@ Short rules here; recipes, comparisons and commands are in the references. **Rea
 - Cloudflare (or another CDN/DNS) optional: DNS, caching static assets, DDoS protection. Make sure SSL mode is "Full (strict)" and the origin isn't reachable around it if you rely on it for protection.
 - Sending email from the domain: SPF, DKIM and DMARC records, using a sending provider (Resend, Postmark, SES, SendGrid), not the app server.
 - Lower DNS TTL a day before a migration; keep the old server running until traffic has moved.
+- **The domain can't lapse or be taken:** registered in the business's own account, auto-renew on with a card that won't expire first, registrar lock and 2FA on, the expiry date in the runbook with a 30-day reminder (owner's checklist in [references/owner-accounts.md](references/owner-accounts.md) section 1).
+- **No dangling DNS:** when a project, bucket or server is deleted, delete its DNS record in the same step; review all records twice a year and remove any pointing at a service the business no longer owns (else anyone can claim the target and serve pages on your subdomain; [references/recipes.md](references/recipes.md) section 9).
 
 **Verify:** `https://` loads with a valid certificate on every hostname, `http://` and the non-canonical host redirect, certificate renewal is automatic, email passes SPF/DKIM/DMARC (mail-tester or the provider's check).
 
@@ -191,7 +194,8 @@ Short rules here; recipes, comparisons and commands are in the references. **Rea
 
 **Do:**
 - Secrets live in the platform/CI secret store (Vercel/Railway env, GitHub Actions secrets, AWS Secrets Manager/SSM, Doppler, Vault, SOPS for files in git). Never in the image, the repo, or shell history.
-- Separate values per environment (staging never uses production keys or the production database).
+- Separate values per environment (staging never uses production keys or the production database). **Local `.env` files, preview deployments and the AI agent's environment never hold the production database URL or service-role keys** either: previews use a dev DB or a per-PR branch, the Supabase CLI is linked to the dev project, reset/seed scripts refuse to run unless the DB is a known dev one, and deletion protection is on where the provider offers it ([references/push-to-deploy.md](references/push-to-deploy.md) section 6).
+- **Every production account belongs to the business:** code host, hosting, DB, DNS/registrar, email, payments and stores owned by a business email the owner controls, 2FA on, recovery codes stored offline, a second admin; the runbook lists each account and where its recovery codes are kept, never the codes ([references/owner-accounts.md](references/owner-accounts.md) section 2).
 - The app **fails fast at startup** if a required env var is missing (validate env with a schema).
 - `.env.example` lists every variable with a placeholder and a comment.
 - Rotation: know how to rotate each key; rotate immediately on a leak (with `security-engineer` for the code side).
@@ -225,13 +229,14 @@ Short rules here; recipes, comparisons and commands are in the references. **Rea
 - **Encrypted before upload** when the dump holds personal data (age/gpg with only the public key on the server); the remote credential limited to one folder/bucket (Drive `drive.file` scope, a dedicated folder); a **failure alert** (heartbeat ping) and a lock.
 - **Restore tested** into a separate database at least once, and after any backup change. Write the date in the Ops profile.
 - Google Sheets/Excel copies are **exports for people, not backups** (no schema, types or relations; size limits); offer one only on top of real backups, with only the columns its readers need.
-- Uploaded files backed up or versioned (bucket versioning / replication).
+- Uploaded files backed up or versioned (bucket versioning / replication). **Supabase Storage files are not in Supabase's database backups** (check its current docs): copy the buckets nightly to another provider and include them in the restore test.
+- **Undo a bad `UPDATE`/`DELETE` without a second data loss:** never restore a backup over production; back up the current state, restore (PITR to just before the mistake, or the last backup) into a separate database, diff the table by id, and copy back only the damaged rows in one reviewed transaction ([references/operations.md](references/operations.md) section 4b).
 - Zero-downtime deploys at Production level (platform default, rolling container update, or blue/green behind the proxy with a health check before traffic; area 3).
-- A short runbook: how to roll back, restore the DB, rotate a key, and who to call.
+- A short runbook: how to roll back, restore the DB, rotate a key, and who to call; plus the accounts list and a **"things that expire" list** (domain, the card on each billing account, provider tokens and certificates with an expiry, plan quotas such as DB size) with dates and who gets a reminder 30 days before.
 
 **Verify:** restore yesterday's backup into a scratch database and query it; roll back the last deploy in staging.
 
-**Cost:** for every option you recommend, give a rough monthly cost at today's size and at 10× (say prices change and to check the provider's page). Watch for egress, NAT gateway, idle load balancers, logs ingestion and unused volumes on big clouds.
+**Cost:** for every option you recommend, give a rough monthly cost at today's size and at 10× (say prices change and to check the provider's page). Watch for egress, NAT gateway, idle load balancers, logs ingestion and unused volumes on big clouds. **On any usage-billed platform, the owner sets a spend limit (or a budget alert where none exists) on day one**, rate limits public functions and image optimization, and knows where the attack/bot mode switch is (check each provider's current settings and pricing; [references/owner-accounts.md](references/owner-accounts.md) section 3).
 
 ---
 
@@ -245,7 +250,7 @@ Short rules here; recipes, comparisons and commands are in the references. **Rea
 ### Set up
 1. Step 1, and the profile (ask if missing).
 2. Write the files for the chosen setup (Dockerfile, compose, CI workflow, proxy config, env validation, health route) following the recipes; adapt to the project's real scripts and versions. For a VPS, copy the ready files in `templates/` (deploy workflow, `deploy.sh` or `deploy-docker.sh` + `compose.deploy.yml`, setup script, PM2/systemd, nginx, backup/restore) and **fill the `__PLACEHOLDERS__` from the project and what the user told you** (app name, port, paths, domain, start command), never invented values; ask, or leave the placeholder in the owner's steps. When fixing an existing setup, keep what works (server, PM2, nginx, domain) and change only what's unsafe.
-3. Give the user the steps only they can do (create accounts, add DNS records, paste secrets into the dashboard, add SSH keys), numbered and exact. **Never ask for or handle their passwords, card details or private keys in chat.**
+3. Give the user the steps only they can do (create accounts, add DNS records, paste secrets into the dashboard, add SSH keys), numbered and exact. For a project with real customers, include the owner checklist from [references/owner-accounts.md](references/owner-accounts.md); tell them to check each provider's current settings and pricing. **Never ask for or handle their passwords, card details or private keys in chat.**
 4. Self-check. Tell them how to verify each part (the Verify lines above).
 
 ### Review (read-only)
@@ -304,4 +309,5 @@ This skill may be active together with the other skills in this set (`product-ma
 - [ ] Uptime check + error tracking at minimum; alerts reach a human; no secrets or personal data in logs
 - [ ] Automated off-server backups with local and remote retention, encrypted if they hold personal data, with a failure alert, and a restore was tested (or the user was told exactly how and why)
 - [ ] Rough monthly cost given; no paid resource created and nothing run on production without the user's go-ahead
-- [ ] The Ops profile saved or offered; steps only the user can do are listed clearly
+- [ ] The Ops profile saved or offered; steps only the user can do are listed clearly, including the owner checklist (domain, account ownership and 2FA, spend limit, things that expire) for a project with real customers
+- [ ] Production DB URL and service keys not in local `.env`, previews or the agent's environment; big-table migrations use `lock_timeout` and `NOT VALID`; uploaded files have their own backup

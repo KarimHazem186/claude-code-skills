@@ -72,6 +72,7 @@ Offer to save the answers:
 ## UX profile
 - Languages: ar (default, RTL), en   (decided YYYY-MM-DD)
 - Digits in Arabic: Western (123)
+- Phones: Egypt only | any country (picker, default EG); stored E.164
 - Screens: phone first; verify at 360, 390, 768, 1024, 1280, 1920 px
 - Design system: Tailwind 4 + shadcn/ui; tokens in app/globals.css
 - Audience: general public
@@ -97,6 +98,9 @@ Short rules here; the details, code and edge cases are in the references. **Read
 - **Never lose user work:** keep form input after errors, warn before leaving a page with unsaved changes, keep filters/search/page in the URL so Back and refresh work.
 - Navigation: the user can always tell where they are (active nav item, page title, breadcrumbs on deep pages) and how to go back. Mobile has a reachable menu.
 - Use the **same word for the same thing** everywhere (don't mix "Cart" and "Basket", "Delete" and "Remove" for the same action).
+- **Changing the email or phone** needs a fresh re-auth, a confirm code to the **new** value and a notice to the **old** one (with Supabase's Secure email change, both addresses must confirm; the pending screen says so); the old value stays active until the new one is confirmed. You own the screens and wording (masked values, pending state, resend countdown, the "this wasn't me" notice); the security rules are `security-engineer`'s. See [references/account-and-links.md](references/account-and-links.md) §1.
+- **Facebook / Instagram / TikTok in-app browsers:** Google sign-in fails there (`disallowed_useragent`) and payment redirects may break. Detect by user agent (a UI hint only), hide Google sign-in only inside the webview, and show an "Open in Chrome/Safari" hint before login and checkout ([references/account-and-links.md](references/account-and-links.md) §2).
+- **WhatsApp links:** `https://wa.me/<number in E.164 without +>?text=` + `encodeURIComponent(translated text)`; never the local `010…` format or hand-built query text ([references/account-and-links.md](references/account-and-links.md) §3).
 
 **Verify:** for each screen, walk through: no data, one item, many items, a failed request, a slow request, logged-out, and a user without permission. Each one shows something sensible.
 
@@ -110,6 +114,7 @@ Short rules here; the details, code and edge cases are in the references. **Read
 - **Normalize before validating, on both sides:** trim, collapse spaces, convert Arabic-Indic digits (٠-٩ and ۰-۹) to 0-9 in phone, code, quantity and price fields, lowercase emails. An Egyptian user typing on an Arabic keyboard must not be told "invalid phone number".
 - **Field-level errors:** shown next to the field, in the user's language, linked with `aria-describedby` and `aria-invalid`; on submit, move focus to the first invalid field. Validate on blur and on submit, not on every keystroke while the user is still typing.
 - Server errors come back as **codes or per-field errors**, translated in the UI. Never show the server's English sentence to an Arabic user.
+- **Phone numbers from abroad:** decide in the UX profile. Egypt only → say "Egyptian mobile numbers only" in the hint, not just the error. Any country → a country picker (default Egypt) validated with `libphonenumber-js` (ask before adding), still stored as E.164 (forms-inputs.md §1).
 - Every input has a visible `<label>` (placeholder is not a label), the right `type`, `inputMode` and `autoComplete` (`tel`, `email`, `one-time-code`, `current-password`, `new-password`, `postal-code`...).
 - Submit button shows progress and can't be pressed twice (shared with `speed-engineer`; make sure it exists).
 - **Rich text only where it earns its place.** A plain `<textarea>` is the default. Use a rich text editor only for fields where formatting helps the reader (descriptions, articles, notes), chosen with question 8; follow [references/forms-inputs.md](references/forms-inputs.md) section 3b (editor choice, RTL, storage, sanitizing on the server, limits). Never build one on raw `contenteditable`.
@@ -130,6 +135,7 @@ Short rules here; the details, code and edge cases are in the references. **Read
 - Numbers, money, dates and relative times through `Intl` (`NumberFormat`, `DateTimeFormat`, `RelativeTimeFormat`) with the active locale and the digits choice from the profile. Never build sentences by concatenating translated pieces.
 - User-generated and mixed text (names, product codes, emails inside Arabic sentences) wrapped with `<bdi>` or `dir="auto"` so it doesn't scramble.
 - An Arabic font that's made for Arabic (e.g. IBM Plex Sans Arabic, Noto Sans/Kufi Arabic, Cairo, Tajawal), slightly larger line-height, and **no letter-spacing on Arabic text** (it breaks the joined letters).
+- **Arabic PDFs and printing:** many JS PDF libraries break Arabic (separated letters, reversed order). Render the invoice as RTL HTML with an embedded Arabic font and print it with headless Chromium (Puppeteer/Playwright), with numbers and SKUs in LTR `<bdi>`; test with a real mixed invoice. Printable pages get an `@media print` stylesheet ([references/i18n-rtl.md](references/i18n-rtl.md) §9).
 
 **Verify:** switch to Arabic and check every screen: layout flipped, nothing overlapping, no English left, plurals right for 0, 1, 2, 3, 11 and 100, numbers and dates in the chosen digits. Run [`scripts/ux-lint.mjs`](scripts/ux-lint.mjs) for hardcoded strings, missing keys and physical CSS.
 
@@ -253,4 +259,5 @@ This skill may be active together with the other skills in this set (`product-ma
 - [ ] Real buttons and links, alt text, visible focus, contrast, 24px+ targets, no zoom blocking
 - [ ] Checked at 360, 390, 768, 1024, 1280 and 1920 px in both directions (or told the user how)
 - [ ] Upload limits shown before upload and each rejection explained; 429/401/403/413/offline each have a clear message that keeps the input
+- [ ] Login and checkout work (or say "open in browser") inside the Facebook/Instagram browser; WhatsApp links use `wa.me` + E.164 digits + `encodeURIComponent`
 - [ ] Used the existing design system and tokens; no new dependency without asking; no server check weakened

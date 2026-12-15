@@ -28,6 +28,25 @@ export const profileSchema = z.object({
 export type ProfileInput = z.input<typeof profileSchema>;
 ```
 
+**Phone numbers from abroad.** The regex above accepts Egyptian mobiles only. Egyptians in the Gulf, or ordering for family, often have +966 / +971 numbers, and it blocks them from signup or checkout. Decide once and record it in the UX profile (`Phones: Egypt only` or `Phones: any country, default EG`):
+
+- **Egypt only:** keep the regex, and say it **in the hint under the field** before the user types ("Egyptian mobile number, like 01012345678"), not only in the error.
+- **Any country:** a country picker next to the field (default Egypt, flag + dial code, searchable, the dial code shown LTR in `<bdi>`), validated with `libphonenumber-js` (ask before adding the dependency, and check its current docs). Still store E.164.
+
+```ts
+// any-country variant (libphonenumber-js)
+import { parsePhoneNumberFromString, type CountryCode } from 'libphonenumber-js';
+
+export const phoneSchema = z.object({ phone: z.string(), country: z.string().length(2) })
+  .transform(({ phone, country }, ctx) => {
+    const p = parsePhoneNumberFromString(normalizeDigits(phone).replace(/[\s-]/g, ''), country as CountryCode);
+    if (!p || !p.isValid()) { ctx.addIssue({ code: 'custom', path: ['phone'], message: 'phone_invalid' }); return z.NEVER; }
+    return p.number;   // E.164, e.g. '+966501234567' or '+201012345678'
+  });
+```
+
+  A number typed with `+` or `00` and a country code parses whatever the picker says. If the user types `0101…` with Egypt selected, it becomes `+20101…`. If the product only works in Egypt (delivery addresses, Egyptian SMS sender), allowing foreign numbers is also a `product-manager` and `notifications-engineer` question (SMS to +966 costs more), so ask, don't assume.
+
 Zod 4: prefer `z.email('email_invalid')` and `z.flattenError(parsed.error).fieldErrors`; the forms here are the Zod 3 spelling and still work.
 
 - **Error messages are keys** (`'phone_invalid'`), not sentences. The UI translates them: `t(\`errors.${issue.message}\`)`. With next-intl or i18next you can also set a zod error map per locale; keys are simpler and work everywhere.
@@ -83,7 +102,7 @@ export const normalizeSpaces = (s: string) =>
 | Input | HTML | Rules | Common mistakes |
 |---|---|---|---|
 | Email | `type="email" autoComplete="email" inputMode="email"` | trim + lowercase, `max(254)`; check "taken" only on submit | Saying "no account with this email" on login/reset (reveals accounts) |
-| Phone | `type="tel" autoComplete="tel" inputMode="tel"` | normalize digits, strip spaces/dashes, validate per country; store E.164 (`+201…`) | `type="number"` (drops leading 0, shows spinners); rejecting ٠١٠ |
+| Phone | `type="tel" autoComplete="tel" inputMode="tel"` | normalize digits, strip spaces/dashes, validate per country (Egypt only, or a country picker, see §1); store E.164 (`+201…`) | `type="number"` (drops leading 0, shows spinners); rejecting ٠١٠; rejecting +966 numbers without saying "Egyptian numbers only" in the hint |
 | Name | `autoComplete="name"` (or `given-name`/`family-name`) | normalize spaces, 1–80 chars, allow any script (Arabic, accents, apostrophes, hyphens) | Regex `^[a-zA-Z]+$` that rejects Arabic and "O'Brien" |
 | Password | `type="password" autoComplete="new-password"` (signup) / `current-password` (login) | min 8 (prefer 12+ for sensitive), no max under 64, allow paste and any characters; show/hide toggle with `aria-pressed` | Blocking paste; composition rules ("1 symbol") instead of length; trimming |
 | OTP code | `inputMode="numeric" autoComplete="one-time-code"` | normalize digits; one field (not 6 boxes) or boxes that accept paste | Boxes that break paste and SMS autofill |
@@ -233,6 +252,7 @@ export async function toUiError(res: Response | null): Promise<UiError> {
 - [ ] Every field: visible label, hint where useful, right type / inputMode / autoComplete
 - [ ] Shared schema used by the form and the server; limits = DB columns
 - [ ] Digits, spaces and direction characters normalized on both sides
+- [ ] Phone field: "Egypt only" said in the hint, or a country picker (default EG) with E.164 storage
 - [ ] Errors next to fields, translated, `aria-invalid` + `aria-describedby`, focus to first error
 - [ ] Input kept after any error (client or server); unsaved-changes warning on long forms
 - [ ] Submit shows progress and blocks double submit

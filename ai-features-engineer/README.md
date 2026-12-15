@@ -93,7 +93,7 @@ The blind grader preferred the skill's answer in all 6. In the n8n bot case both
 ai-features-engineer/
 ├── SKILL.md                     rules, questions, AI levels, modes, self-check
 ├── references/
-│   ├── rag.md                   when RAG is needed, Supabase pgvector schema, RLS and tenant filters, chunking, grounded answers, Arabic, fixing made-up answers (checked Dec 2026)
+│   ├── rag.md                   when RAG is needed, Supabase pgvector schema, RLS and tenant filters, chunking, grounded answers, live prices and policies from tools, Arabic, fixing made-up answers (checked Dec 2026)
 │   └── safety-and-cost.md       route skeleton, limits and spend caps, cost formula, prompt injection, rendering, tools and agents, structured output, evals, logs, the "bill exploded" playbook
 └── scripts/
     └── ai-check.mjs             read-only AI feature checker

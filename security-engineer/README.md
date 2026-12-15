@@ -43,7 +43,7 @@ Start a new Claude Code session afterwards.
 
 ## Included script
 
-[`scripts/audit-access.sql`](scripts/audit-access.sql) is a **read-only** Postgres query (works on Supabase). It lists tables with RLS off, write policies open to everyone, policies that trust `user_metadata`, `security definer` functions and views that bypass RLS.
+[`scripts/audit-access.sql`](scripts/audit-access.sql) is a **read-only** Postgres query (works on Supabase). It lists tables with RLS off, write policies open to everyone, reads open to every visitor or every signed-up user, policies that trust `user_metadata`, `security definer` functions, views that bypass RLS, and database functions that visitors who are not logged in can call.
 
 Run it in the Supabase SQL Editor, or:
 
@@ -80,6 +80,8 @@ This skill reduces common mistakes. It is not a penetration test and doesn't mak
 | File | Purpose |
 |---|---|
 | `SKILL.md` | The skill itself: instructions Claude follows |
+| `references/accounts-and-sessions.md` | Open signup, email/phone/password changes, unverified emails, sessions and custom JWT, reset-link poisoning, recycled phone numbers |
+| `references/exposure-and-platform.md` | Public reads exposing every column, token links for guest pages, function grants, upload and storage checks, Firebase rules, framework advisories and npm installs, SSRF code |
 | `scripts/audit-access.sql` | Read-only query to find access-control holes |
 | `evals/` | Test prompts with small fake projects and pass/fail checks |
 | `README.md` | This file, for people |

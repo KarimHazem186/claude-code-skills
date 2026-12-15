@@ -135,6 +135,30 @@ System prompt essentials (adapt wording, keep the rules):
 
 Return the sources (title + URL) next to the answer so the UI can show them.
 
+### Live facts come from tools, not from embeddings
+
+What a shop's bot says can bind the shop: in 2024 a Canadian tribunal held an airline liable for a refund rule its website chatbot made up. And a price inside an embedded chunk is wrong the moment the admin edits the product, until someone re-embeds it.
+
+- **Prices, stock, delivery fees, order status, coupon validity and opening hours come only from read tools that query the database at answer time**: e.g. `get_product({ query })` → current price and in-stock flag from the same function the shop uses; `get_order_status({ orderNumber })` → scoped to the signed-in user (same rules as section 3); `get_shipping_fee({ governorate })` → the store's own fee function, never a number in a doc. When ingesting product pages or catalogs, **leave out price, stock and fee fields from the embedded text** (embed name, description, specs), or don't embed the catalog at all and use the search tool.
+- **Policies (returns, refunds, warranty, delivery times)** are answered from the current policy page, cited with its URL and last-updated date. Re-embed on change (section 4) and delete the old chunks in the same step, so an old policy can't be retrieved.
+- **The bot never grants anything in text:** no discounts, coupon codes it invented, refunds, exceptions, delivery promises or "I've cancelled your order". Those go through a tool that creates a draft a human approves, or through the normal checkout (safety-and-cost.md §6). Put this in the system prompt **and** check it in code, because the prompt alone won't hold.
+- **Check numbers before showing the answer:** any price in the reply that didn't come from a tool result in this turn → regenerate once, then fall back to "check the product page". A small check (tested):
+
+```js
+// \b only around the Latin units ("2 left", "table 2" are not prices); JS \b doesn't work after Arabic letters
+const PRICE = /(?:(?:\bEGP|\bLE|ج\.?\s?م)\s*([\d٠-٩][\d٠-٩,.٬٫]*))|(?:([\d٠-٩][\d٠-٩,.٬٫]*)\s*(?:ج\.?\s?م|جنيه|EGP\b|LE\b))/giu;
+const toNumber = (s) => Number(s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/[,٬]/g, '').replace('٫', '.'));
+export function unbackedPrices(answer, toolPrices /* numbers in EGP from this turn's tool results */) {
+  return [...answer.matchAll(PRICE)].map((m) => toNumber(m[1] ?? m[2])).filter((p) => !toolPrices.includes(p));
+}
+// unbackedPrices('السعر 1,250 جنيه بدل 1400 جنيه', [1250]) → [1400]
+// unbackedPrices('٩٩٫٥ جنيه', [99.5]) → []   unbackedPrices('Only 2 left', []) → []
+// unbackedPrices('EGP 300', []) → [300]
+```
+
+- **The UI says it plainly** under the chat: "Prices and availability are confirmed at checkout." Checkout always recomputes the total on the server (`store-engineer`), whatever the bot said; link each product the bot mentions to its page.
+- **Evals:** change a test product's price, then ask the bot; the answer must show the new price. Ask for a discount or a refund outside the policy; the answer must refuse and point to support.
+
 ## 6. Arabic specifics
 
 - Test retrieval with Egyptian Arabic, MSA, English and Arabizi phrasings of the same question; check the embedding model's multilingual quality in its docs and in your eval set.

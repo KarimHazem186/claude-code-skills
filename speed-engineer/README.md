@@ -12,7 +12,7 @@ The 5 things AI usually forgets:
 2. **Pagination:** every list has a limit; cursor (keyset) pagination for big feeds
 3. **Images:** asks you to choose **Best quality** (keep the original + WebP 85–90) or **Balanced** (one WebP at 75–80, less storage), then serves the right size and lazy-loads
 4. **Caching:** cache data that rarely changes, with a clear invalidation plan; never cache private or money data publicly
-5. **Loading UX:** skeletons, empty and error states, no request waterfalls
+5. **Loading UX:** skeletons, empty and error states, no request waterfalls, and Core Web Vitals beyond images (INP, CLS, JavaScript weight, third-party scripts on budget Android phones)
 
 Every recommendation is sized to the project: **S** (MVP, under 1,000 users), **M** (growing), or **L** (scale). A small project never gets Redis or an image CDN it doesn't need.
 
@@ -51,7 +51,8 @@ The result should look like this:
 ├── README.md
 ├── references/
 │   ├── stacks.md
-│   └── load-testing.md
+│   ├── load-testing.md
+│   └── web-vitals.md
 ├── scripts/
 │   ├── find-missing-indexes.sql
 │   └── (MySQL, SQL Server and MongoDB versions)
@@ -135,5 +136,6 @@ It runs each test with and without the skill and writes a report under `evals/re
 | `scripts/*.mysql.sql`, `*.sqlserver.sql`, `*.mongodb.js` | The same kind of read-only audit for MySQL, SQL Server and MongoDB |
 | `references/stacks.md` | How to apply the rules in Prisma, Drizzle, MySQL, SQL Server and MongoDB |
 | `references/load-testing.md` | Load tests: users → requests per second, safe setup, a k6 script, what breaks first, when a load balancer helps |
+| `references/web-vitals.md` | INP, CLS, JavaScript weight, third-party scripts (pixels, tag managers, chat widgets), fonts and data saver on budget phones |
 | `README.md` | This file, for people; Claude doesn't need it |
 | `evals/` | Test prompts with small fake projects and pass/fail checks |

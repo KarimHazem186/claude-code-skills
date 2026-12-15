@@ -98,6 +98,31 @@ create table search_synonyms (
 - Client: normalize both the query and the displayed text with the same mirror function, find the match position in the normalized string, then mark the same span in the original. This works when normalization keeps a one-to-one character mapping; when tashkeel or tatweel was removed, build an index map while normalizing, or highlight the whole word.
 - Render highlights as React elements (`<mark>`), never by injecting HTML built from the query.
 
+### Highlights from the engine or the database are not safe HTML
+
+Meilisearch `_formatted`, Typesense highlights, Algolia `_highlightResult` and Postgres `ts_headline` return the **stored text with tags inserted** (`<em>`, `<mark>`, `<b>`). The stored text is user content (a product name a seller typed, a review, a listing title). If AI renders it with `dangerouslySetInnerHTML` / `v-html` / `innerHTML`, a title like `<img src=x onerror=…>` runs script in the browser of everyone who searches. Don't rely on the engine escaping the source text; its defaults differ and change.
+
+**Ask for plain-text markers, split, and let React escape:**
+
+```ts
+// Meilisearch: highlightPreTag / highlightPostTag; Typesense: highlight_start_tag / highlight_end_tag;
+// Algolia: highlightPreTag / highlightPostTag. Check the current docs for your engine and version.
+// Postgres:
+//   ts_headline('simple', description, query, 'StartSel="[[hl]]", StopSel="[[/hl]]", MaxFragments=2')
+const MARKERS = /\[\[hl\]\]|\[\[\/hl\]\]/;
+
+export function Highlighted({ text }: { text: string }) {
+  const parts = text.split(MARKERS);          // even index = plain text, odd index = match
+  return <>{parts.map((p, i) => (i % 2 ? <mark key={i}>{p}</mark> : p))}</>;
+}
+```
+
+React escapes every piece, so HTML in the data shows as text. A user who types `[[hl]]` into a product name only gets an extra highlight, nothing runs. InstantSearch's own `<Highlight>` component renders safely too; use it instead of reading `_highlightResult` by hand.
+
+If some old code must inject HTML, **escape the source text first and allow only `<mark>`** (a sanitizer such as DOMPurify with `ALLOWED_TAGS: ['mark']`), never the engine's raw output. Same rule for snippets in emails, admin tables and AI answers that quote search results.
+
+**Test:** save a product named `<img src=x onerror=alert(1)>شنطة`, search «شنطة»: the result shows that text literally with «شنطة» marked, and no alert.
+
 ## 6. Empty, error and slow states (logic)
 
 - No results: say what was searched («مفيش نتايج لـ "…"»), offer a way forward: remove a filter, check spelling, popular searches or categories; if there were results without the filters, say so.

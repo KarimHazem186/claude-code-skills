@@ -4,9 +4,11 @@
 -- Finds the most common access-control holes in a Postgres / Supabase database:
 --   1) tables with Row Level Security turned off
 --   2) tables with RLS on but no policies (locked: safe, but the app may be bypassing RLS)
---   3) risky policies (writes open to everyone, policies trusting user_metadata)
+--   3) risky policies (writes open to everyone, reads open to every visitor or
+--      every signed-up user, policies trusting user_metadata)
 --   4) SECURITY DEFINER functions in the exposed schema
 --   5) views that bypass RLS
+--   6) functions that visitors who are not logged in (anon) can call
 --
 -- How to run:
 --   - Supabase: Dashboard -> SQL Editor -> paste -> Run (also check the Security Advisor)
@@ -65,8 +67,10 @@ select
       then 'Trusts user_metadata, which users can edit themselves'
     when cmd <> 'SELECT' and roles && array['anon', 'public']::name[]
       then 'Write allowed for visitors who are not logged in'
+    when cmd = 'SELECT' and qual = 'true' and not (roles && array['anon', 'public']::name[])
+      then 'Any signed-up user reads every row and every column (signup through the API may be open; check membership or role)'
     when cmd = 'SELECT' and qual = 'true'
-      then 'Everyone can read every row (fine only if the table is truly public)'
+      then 'Everyone reads every row and EVERY column (fine only if the table is public and has no private columns)'
   end                               as problem,
   qual                              as using_condition,
   with_check                        as check_condition
@@ -117,8 +121,43 @@ where c.relkind = 'v'
 order by c.relname;
 
 -- ---------------------------------------------------------------------------
+-- 6) Functions in the exposed schema that anon (not logged in) can execute.
+--    Postgres grants EXECUTE to PUBLIC on new functions, and Supabase also grants
+--    it to anon by default, so these are callable at /rest/v1/rpc/<name>.
+--    Fine only for functions meant for visitors; otherwise:
+--      revoke execute on function public.fn(args) from public, anon;
+--      grant execute on function public.fn(args) to authenticated;
+--    Returns no rows on a database without an anon role.
+-- ---------------------------------------------------------------------------
+select
+  n.nspname                         as schema,
+  p.oid::regprocedure               as function,
+  case
+    when p.prosecdef then 'SECURITY DEFINER and callable by anon (bypasses RLS)'
+    else 'Callable by anon (not logged in)'
+  end                               as problem
+from pg_proc p
+join pg_namespace n on n.oid = p.pronamespace
+join pg_roles r on r.rolname = 'anon'
+where n.nspname = 'public'
+  and p.prokind = 'f'
+  and p.prorettype <> 'trigger'::regtype
+  and has_function_privilege(r.oid, p.oid, 'EXECUTE')
+  and not exists (                  -- skip functions that belong to extensions (pg_trgm, etc.)
+    select 1 from pg_depend d
+    where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e'
+  )
+order by p.prosecdef desc, 2;
+
+-- ---------------------------------------------------------------------------
 -- Optional (Supabase only): public storage buckets. Uncomment to run.
 -- ---------------------------------------------------------------------------
 -- select id as bucket, public, file_size_limit, allowed_mime_types
 -- from storage.buckets
 -- where public;
+--
+-- Optional (Supabase only): read policies on storage.objects. On a public bucket
+-- a select policy is not needed for public URLs and lets anyone list every file.
+-- select policyname, roles, qual
+-- from pg_policies
+-- where schemaname = 'storage' and tablename = 'objects' and cmd in ('SELECT', 'ALL');

@@ -105,7 +105,7 @@ Short rules here. Flows and code are in [references/flows.md](references/flows.m
 **Do:** (current facts and caveats in [references/providers.md](references/providers.md))
 - **Egypt, EGP:** a local gateway (Paymob, Kashier, Fawry) gives cards, mobile wallets and often Fawry reference and installments through one integration. Exact methods depend on the merchant account; check with the provider.
 - **Stripe doesn't onboard Egyptian businesses directly** (Egypt isn't on its supported-countries list; re-check). Using it means a company abroad, which is a legal and tax decision for the user and an accountant, not a code choice. For digital products sold abroad, a merchant of record (Paddle, Lemon Squeezy) handles tax and may pay out to Egypt: check their current seller and payout rules.
-- **COD and manual transfers (InstaPay, wallet) are real methods for an Egyptian MVP**, not hacks: model them in the same state machine (`awaiting_cod`, `awaiting_transfer_review`), with an admin confirming and the action logged.
+- **COD and manual transfers (InstaPay, wallet) are real methods for an Egyptian MVP**, not hacks: model them in the same state machine (`awaiting_cod`, `awaiting_transfer_review`), with an admin confirming and the action logged. **For a transfer the admin types the bank/InstaPay transaction reference and the amount received**; a unique constraint on (method, reference) stops one transfer confirming two orders, and an amount that doesn't equal the order total keeps it in review ([references/providers.md](references/providers.md) §6).
 - Ask before signing up for anything paid; account creation, KYC and contracts are the user's steps.
 
 **Verify:** the profile names the provider, methods, currency and why; nothing in the code depends on a provider feature you haven't confirmed in its docs.
@@ -181,6 +181,7 @@ Short rules here. Flows and code are in [references/flows.md](references/flows.m
 - Check the provider really supports recurring charges for your account and methods before promising monthly billing (wallets and Fawry references usually aren't recurring).
 - **Reconciliation job (Standard and up):** daily, compare the provider's transactions/payouts with your orders; list mismatches. **Pending orders older than N minutes are queried server-side, then marked paid or expired**, never left pending.
 - Payouts to other people only at Marketplace level, through the provider's split/payout product.
+- **Chargebacks and disputes** (any card or wallet payment): a `Dispute` row `open → won | lost` from the provider's dispute webhook or the reconciliation report; freeze shipping or access while open; keep evidence per order from day one (3-D Secure result, IP, accepted terms, delivery proof); a lost dispute counts as a refund plus fee in revenue. **One free trial per person** (verified phone, normalized email, card fingerprint), not per account.
 
 **Verify:** a failed renewal webhook removes access after the grace period; the job finds a deliberately "lost" webhook and fixes the order.
 

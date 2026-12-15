@@ -94,7 +94,7 @@ payments-engineer/
 ├── references/
 │   ├── providers.md                           Paymob, Kashier, Fawry, Stripe, Paddle, Lemon Squeezy, COD and manual transfers (checked Dec 2026)
 │   ├── flows.md                               data model, state machine, checkout, both webhook kinds, status page, refunds, money test cases
-│   └── subscriptions-and-reconciliation.md    subscription states and events, expiry job, daily reconciliation, payouts and marketplaces
+│   └── subscriptions-and-reconciliation.md    subscription states and events, trial reuse, expiry job, daily reconciliation, payouts and marketplaces, disputes and chargebacks
 └── scripts/
     └── pay-check.mjs                          read-only payments checker
 ```

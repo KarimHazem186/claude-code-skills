@@ -94,7 +94,7 @@ Sized by **how many people work in the back office and how many jobs and places 
 |---|---|---|
 | **Owner** | One or two people run everything | Staff sign-in with a second factor, one server-side guard on every admin page/API/action, audit log for money, stock and price changes, simple server-paginated tables, today's numbers from the DB, noindex |
 | **Team** | Several staff with different jobs | Owner + permission matrix by action, role rules (no self-change, last owner protected, sessions end on change), activity timeline, reasons on dangerous actions, owner-only logged exports, settings history |
-| **Operations** | Branches or warehouses, many staff, or B2B customers | Team + per-branch scoping, approval step for big refunds and bulk changes, audit log export and retention job, "view as customer" impersonation with logging and consent rules, alerts on unusual admin activity |
+| **Operations** | Branches or warehouses, many staff, or B2B customers | Team + per-branch scoping, approval step for big refunds and bulk changes, audit log export and retention job, "view as customer" impersonation (read-only, time-limited, audited; area 6), alerts on unusual admin activity |
 
 Name the trigger that moves the level up (e.g. "when you hire a second cashier or open another branch, it becomes Team / Operations").
 
@@ -148,7 +148,7 @@ Short rules here. Guards, the permission matrix, role rules, staff sign-in and f
 
 **Why:** one wrong click on "delete all" or a double refund costs real money and data.
 
-**Do:** confirm with what will happen (count, total money), **require a reason**, prefer **cancel, archive or soft delete over hard delete; orders, invoices and payments are never hard-deleted** (tax and accounting); undo where possible. Bulk actions: **preview count → dry run → export/backup → run server-side in batches**, owner-only, logged. Check cascades first: deleting a customer must never silently delete their orders and invoices. Refunds go through `payments-engineer`'s flow (idempotent, provider-confirmed); cancelling restores stock **exactly once** (state check in the same transaction). Big refunds or bulk changes need a second approver at Operations level.
+**Do:** confirm with what will happen (count, total money), **require a reason**, prefer **cancel, archive or soft delete over hard delete; orders, invoices and payments are never hard-deleted** (tax and accounting); undo where possible. Bulk actions: **preview count → dry run → export/backup → run server-side in batches**, owner-only, logged. Check cascades first: deleting a customer must never silently delete their orders and invoices. Refunds go through `payments-engineer`'s flow (idempotent, provider-confirmed); cancelling restores stock **exactly once** (state check in the same transaction). Big refunds or bulk changes need a second approver at Operations level. **"View as customer" (impersonation)** is owner/support only, needs a reason, expires (e.g. 30 min), shows a banner, is read-only, never touches email, phone, password, 2FA or payment details, never targets staff, and audits both ids (`actor = staff, on_behalf_of = customer`): [references/access-and-roles.md](references/access-and-roles.md) §7. **Several shops on one platform:** every admin query, export and KPI filters by the shop from the session; the model is `system-designer`'s.
 
 **Verify:** the cancel action run twice restores stock once; bulk archive shows the count first and logs one audit row per batch (or per item).
 

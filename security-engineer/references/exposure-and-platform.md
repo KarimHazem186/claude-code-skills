@@ -1,0 +1,183 @@
+# Exposure and platform
+
+Read this when a table, page, file or function is readable without login or by every user (public profiles, store pages, reviews, guest order status, invoices, share links), when adding database functions (RPC), uploads or storage buckets, when the app uses Firebase, when it fetches URLs that users give it, or in an audit's dependency check.
+
+## 1. A public read exposes every column
+
+RLS filters rows, not columns. A `select` policy `using (true)` on `profiles`, `stores` or `reviews` returns **every column** (phone, email, address, `cost_price`) to anyone with the anon key: `supabase.from('profiles').select('*')` in the browser console. The page only showing the name doesn't matter.
+
+**Fix, best first:**
+
+1. **Split the table:** public fields in the public table, private fields in an owner-only table.
+
+```sql
+create table public.profiles (          -- readable by everyone
+  id uuid primary key references auth.users(id) on delete cascade,
+  display_name text not null,
+  avatar_url text
+);
+create table public.profile_private (   -- owner only
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  phone text,                            -- E.164, +201xxxxxxxxx
+  address text
+);
+alter table public.profiles enable row level security;
+alter table public.profile_private enable row level security;
+create policy "anyone reads profiles" on public.profiles for select to anon, authenticated using (true);
+create policy "owner reads private" on public.profile_private for select to authenticated
+  using (user_id = (select auth.uid()));
+```
+
+2. **Column grants** when splitting is too big a change right now. The client must then list the columns (`select('id, display_name')`); `select('*')` fails for those roles.
+
+```sql
+revoke select on public.profiles from anon, authenticated;
+grant select (id, display_name, avatar_url) on public.profiles to anon, authenticated;
+```
+
+A `security_invoker` view does **not** hide columns: the caller still needs read access to the base table, so they can query the table directly. A view without `security_invoker` bypasses RLS (audit check 5), so don't use that either.
+
+**Server code and API JSON:** pick fields explicitly. In Next.js, a server component that passes a whole row (`<Profile user={user} />`) to a `'use client'` component serializes **every field** into the page HTML, including `password_hash`, `phone` and `cost_price`. The same goes for `res.json(user)` and `{...user}` in an API. Select only the needed columns, or map to a small object (`{ id, name, avatarUrl }`) before returning.
+
+## 2. Pages and files opened without login
+
+Guest order status, invoice/receipt PDFs, tracking pages and share links reached at `/orders/10234` or `/invoice/10234.pdf` with sequential ids let anyone walk through every customer's name, phone and address. Common in COD stores with guest checkout. (Order and invoice pages themselves belong to `store-engineer`; booking cancel links and calendar feeds to `booking-engineer`.)
+
+- **Keyed by a long random token, never the order number:** 32 random bytes, stored as a hash, compared by the hash.
+
+```js
+import { randomBytes, createHash } from 'node:crypto';
+const token = randomBytes(32).toString('base64url');               // goes in the link
+const tokenHash = createHash('sha256').update(token).digest('hex'); // goes in the database
+// lookup: where token_hash = sha256(token from URL) and expires_at > now() and revoked_at is null
+```
+
+- **Minimum personal data:** masked phone (`+20 10x xxx xx45`), area or city instead of the full address, no email.
+- **Expires** (for example 30 days after delivery) and **can be revoked** (a new link replaces the old one).
+- **A wrong or expired token returns 404**, the same as a missing order, and the endpoint is rate-limited.
+- Logged-in customers still open their orders through the normal owner check, not the token.
+
+## 3. Database functions: anon can call them by default
+
+Postgres gives `EXECUTE` on new functions to `public`, and Supabase also grants it to `anon` and `authenticated` by default. So every function in `public` can be called by visitors through `/rest/v1/rpc/<name>`, including a `security invoker` function that takes `p_user_id`, or a `security definer` admin helper.
+
+Every new function in an exposed schema gets an explicit revoke and grant, in the same migration:
+
+```sql
+revoke execute on function public.redeem_coupon(uuid, text) from public, anon;
+grant execute on function public.redeem_coupon(uuid, text) to authenticated;
+-- server-only helpers: revoke from public, anon, authenticated and grant to service_role
+```
+
+The function still checks `auth.uid()` inside, and never trusts a user id passed as a parameter. Audit check 6 in `scripts/audit-access.sql` lists functions `anon` can execute. Functions that should be public (a store's product search) are fine to leave callable, but say so in a comment.
+
+## 4. Storage and upload content
+
+- **Check the file's first bytes on the server**, not the `Content-Type` header or the extension. Both are chosen by the client: an HTML or SVG file renamed `photo.png` passes them. Bucket `allowed_mime_types` also checks the declared type, so it's a first filter only.
+
+```js
+const SIGNATURES = {
+  'image/png': (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+  'image/jpeg': (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  'image/webp': (b) => b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP',
+  'application/pdf': (b) => b.toString('latin1', 0, 5) === '%PDF-',
+};
+export function detectType(buf) {
+  return Object.keys(SIGNATURES).find((t) => SIGNATURES[t](buf)) ?? null; // null = reject
+}
+// const buf = Buffer.from(await file.arrayBuffer()); if (!detectType(buf)) return 400
+```
+
+  A library such as `file-type` covers more formats; ask before adding the dependency.
+- **Serve user files as downloads** (`Content-Disposition: attachment`, plus `X-Content-Type-Options: nosniff`) unless they are images you re-encoded (resizing through an image library re-encodes; see `speed-engineer` for image handling). Supabase: `createSignedUrl(path, 60, { download: true })`.
+- **Public buckets get no `select` policy on `storage.objects`.** Public URLs work without one, and a select policy lets anyone **list** every file name (which often contain names, IDs or order numbers).
+- **Signed URLs last minutes, not days:** `createSignedUrl(path, 60)` (seconds) when the page opens the file. A signed URL valid for a year is a public link.
+- ID cards, prescriptions, receipts and contracts always go in a private bucket with owner-scoped policies.
+
+## 5. Firebase: the rules are the RLS
+
+Anyone with the app's public Firebase config can call Firestore, Realtime Database and Storage directly. The security rules are the only thing between them and the data. A 2025 leak of users' ID photos from a dating-safety app came from an open Firebase Storage bucket.
+
+- **No `allow read, write: if true`** (test mode, or test mode with a date that keeps getting extended), and **no plain `if request.auth != null` on private data**: anyone can sign up.
+- Every private path checks the owner, on reads against `resource.data` and on writes against `request.resource.data`, including which fields may change. Storage paths are scoped to the user (`users/{uid}/...` with `request.auth.uid == uid`).
+- Test the rules with the Firebase emulator before launch, and look at the rules in the console for each database and bucket, not just one.
+- Rule syntax and features change: **check Firebase's current security rules docs** before writing them. Firebase Admin SDK on the server bypasses rules, so that code does its own checks (SKILL.md area 1).
+
+## 6. Framework advisories and npm installs
+
+- **In every audit, compare the exact installed versions** (`next`, `react`, `react-dom`, the auth library) with current critical security advisories (the GitHub advisory database, `npm audit`, the framework's security page) and say plainly when one applies. Example: CVE-2025-29927 let a single `x-middleware-subrequest` header skip Next.js middleware on affected self-hosted versions; compare with the advisory for the fixed versions. Apps whose only auth check is middleware were fully open.
+- **Don't rely on middleware alone** (SKILL.md area 3). On a VPS behind nginx, also strip that header at the proxy: `proxy_set_header x-middleware-subrequest "";`.
+- **Install scripts run code on `npm install`.** In 2025, worms and hijacked maintainer accounts published malicious versions of popular packages that stole `.env` files and npm/GitHub tokens on install.
+  - Don't upgrade to a version published in the last few days; let it age (some package managers have a minimum release age setting; check the current docs).
+  - Consider `ignore-scripts=true` in `.npmrc`, then allow the few packages that really need a build step. Check what your package manager does by default (some no longer run dependency scripts unless allowed).
+  - `npm ci` with a committed lockfile in CI and deploys (`devops-engineer` owns this).
+  - **If a known-compromised version was installed** on a machine: treat every secret on it as leaked (`.env` files, npm and GitHub tokens, cloud keys). Rotating them is the user's step in each provider; then remove the package version and reinstall from a clean lockfile.
+
+## 7. SSRF: check the address you actually connect to
+
+A check on the hostname string is bypassed by a public URL that redirects to `http://169.254.169.254/` (cloud metadata, which can hold the server's cloud credentials), by a DNS name that resolves to `127.0.0.1`, and by forms like `http://2130706433/`, `http://0/`, `http://[::1]/` or `http://[::ffff:127.0.0.1]/`. This hits link previews, "import image from URL", webhooks you call and AI agent fetch tools.
+
+Rules: https only; resolve the host and check every resolved IP (v4 and v6); connect to the checked IP; follow redirects manually and re-check each hop (max 3); cap size and time; never return the raw response, status or error text to the user.
+
+```js
+import dns from 'node:dns';
+import net from 'node:net';
+import https from 'node:https';
+
+const v4 = new net.BlockList();
+for (const [ip, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
+  ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3]]) v4.addSubnet(ip, bits, 'ipv4');
+const v6 = new net.BlockList(); // separate list: v6 rules can also match IPv4 addresses
+for (const [ip, bits] of [['::', 96], ['::ffff:0:0', 96], ['64:ff9b::', 96], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]]) v6.addSubnet(ip, bits, 'ipv6');
+
+export function isBlockedIp(ip) {
+  if (net.isIP(ip) === 4) return v4.check(ip, 'ipv4');
+  if (net.isIP(ip) !== 6) return true;
+  const mapped = ip.toLowerCase().match(/^::ffff:(.+)$/); // ::ffff:127.0.0.1 or ::ffff:7f00:1
+  if (mapped) {
+    const tail = mapped[1];
+    if (net.isIP(tail) === 4) return v4.check(tail, 'ipv4');
+    const [hi, lo] = tail.split(':').map((h) => parseInt(h, 16));
+    return v4.check([hi >> 8, hi & 255, lo >> 8, lo & 255].join('.'), 'ipv4');
+  }
+  return v6.check(ip, 'ipv6');
+}
+
+// Passed as `lookup`, so the socket connects to the exact address checked here.
+function safeLookup(hostname, options, callback) {
+  dns.lookup(hostname, { ...options, all: true }, (err, addresses) => {
+    if (err) return callback(err);
+    if (addresses.some((a) => isBlockedIp(a.address))) return callback(new Error('blocked address'));
+    if (options.all) return callback(null, addresses);
+    callback(null, addresses[0].address, addresses[0].family);
+  });
+}
+
+export function safeGet(rawUrl, { maxBytes = 2_000_000, timeoutMs = 5000 } = {}) {
+  const url = new URL(rawUrl);
+  if (url.protocol !== 'https:') throw new Error('https only');
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  if (net.isIP(host) && isBlockedIp(host)) throw new Error('blocked address'); // IP literals skip lookup
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, { lookup: safeLookup, timeout: timeoutMs }, (res) => {
+      // No automatic redirects: return the target; the caller calls safeGet again (max 3 hops).
+      if (res.statusCode >= 300 && res.statusCode < 400) {
+        res.resume();
+        return resolve({ redirect: res.headers.location ? new URL(res.headers.location, url).href : null });
+      }
+      let size = 0;
+      const chunks = [];
+      res.on('data', (c) => {
+        size += c.length;
+        if (size > maxBytes) req.destroy(new Error('too large'));
+        else chunks.push(c);
+      });
+      res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks) }));
+    });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', reject);
+  });
+}
+```
+
+Global `fetch` has no `lookup` option, so a check before `fetch(url)` leaves a gap (DNS can answer differently the second time); use `https.get` as above. On a cloud VM, also turn on the provider's metadata protection (for example IMDSv2 on AWS) as the user's step.

@@ -1,0 +1,87 @@
+# Accounts and sessions
+
+Read this when building or reviewing signup, login, password reset, magic links, email or phone change, social login (Google, Facebook, Apple), invites, custom JWT, or phone-OTP accounts, or when an account was taken over.
+
+Setting names in the Supabase dashboard change over time. The steps below say what to look for; check the current Supabase docs for the exact place. Changing these settings is the user's step.
+
+## 1. "Logged in" only means "has an account"
+
+With Supabase, signup works through the API with the public anon key, even when the app has no signup page. Anyone can call `supabase.auth.signUp()` from the browser console and get the `authenticated` role.
+
+- **Invite-only or staff-only app:** the user turns off public signups in Authentication settings ("Allow new users to sign up"). Invite people from the dashboard or with `auth.admin.inviteUserByEmail()` on the server.
+- **Still check membership or role in every policy.** Turning signup off is one setting that can be switched back on later. The policy is the real check:
+
+```sql
+-- Wrong for anything that is not public: any signed-up stranger passes
+create policy "staff read customers" on public.customers for select to authenticated using (true);
+
+-- Right: only members of the staff table
+create policy "staff read customers" on public.customers for select to authenticated
+  using (exists (select 1 from public.staff s where s.user_id = (select auth.uid()) and s.active));
+```
+
+- The same applies outside Supabase: an Express or NextAuth app where `if (req.user)` is the only check on staff data is open to anyone who can register.
+
+## 2. Changing email, phone or password
+
+Anyone holding a stolen session (shared phone, borrowed laptop, XSS) can change the login email or phone to their own, reset the password, and keep the account for good.
+
+- **Email change:** require a recent re-auth (or the current password) first, and keep Supabase's "Secure email change" on, so both the old and the new address must confirm. In custom auth, send a confirmation link to the new address and a notice with a "this wasn't me" link to the old one, and make the change only after the new address confirms.
+- **Phone change:** require a recent re-auth (password or a code to the current email/phone) before sending the code to the new number. Check what the provider does by default; don't assume the old number is notified.
+- **Password change:** require the current password, or a recent re-auth. In Supabase, `supabase.auth.reauthenticate()` sends a one-time code, and the change is `updateUser({ password, nonce })` (check the docs for your version; there is also a "Secure password change" setting to look for).
+- **After any of these:** notify the old email/phone, end the other sessions (section 4), and log the event.
+
+## 3. Never trust an email that was not verified
+
+- **Keep email confirmation on** for email/password signups. With it off, an attacker registers `victim@gmail.com` first; when the real person later signs in with Google, some setups link both to the attacker's account.
+- **Social login linking:** link a new provider to an existing account only when that provider marks the email verified. In Auth.js (NextAuth), never set `allowDangerousEmailAccountLinking: true` on a public app. With Supabase, check how automatic identity linking treats unverified emails in the current docs.
+- **No access decision on an unverified email.** Admin allowlists (`email in ADMIN_EMAILS`), domain rules (`auth.jwt()->>'email' like '%@myshop.com'`) and "accept the invite if the email matches" all need the email verified first. Better: base admin rights on a roles table (SKILL.md area 1), not on the email.
+- **Invites:** a single-use random token stored as a hash, with an expiry, sent to the invited address. Accepting needs the token **and** a signed-in user with that verified email. The token alone or the email alone is not enough.
+
+## 4. Sessions and custom JWT
+
+- **Password change or reset ends every other session.** Supabase: after the change, call `supabase.auth.signOut({ scope: 'others' })` (the current device stays signed in), or `scope: 'global'` from a "sign out everywhere" button. Custom auth: keep a `token_version` column (or a sessions table) and reject tokens whose version doesn't match.
+- **Access tokens are short-lived** (minutes) and refreshed; a long-lived token can't be taken back.
+- **If the app already has hand-written JWT** (Express + `jsonwebtoken`), don't rewrite it unasked, but fix these:
+
+```js
+import jwt from 'jsonwebtoken';
+
+// Sign: short expiry, only an id and a version, never the role
+const token = jwt.sign({ sub: user.id, tv: user.tokenVersion }, process.env.JWT_SECRET, {
+  algorithm: 'HS256',
+  expiresIn: '15m',
+});
+
+// Verify on every request: verify (never jwt.decode), pin the algorithm
+const payload = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+const current = await db.user.findUnique({ where: { id: payload.sub } });
+if (!current || current.tokenVersion !== payload.tv) throw new Error('session ended');
+// Password change/reset/logout everywhere: increment user.tokenVersion
+```
+
+  - `jwt.decode` does not check the signature: anyone can write any payload.
+  - The secret is random, 32 bytes or more (`node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`), only in the server env, and different per environment.
+  - Roles inside a token stay valid until it expires, even after the role is removed. **Re-read the role from the database** for admin and money actions.
+
+## 5. Reset and magic links go only to your own domain
+
+- **Build every emailed link from a fixed env URL**, never from `req.headers.host`, `X-Forwarded-Host` or `Origin`. An attacker who sends a reset request with `Host: evil.example` gets the victim's token sent to their own site.
+
+```js
+const link = new URL('/reset-password', process.env.APP_URL); // e.g. https://myshop.example
+link.searchParams.set('token', token);
+```
+
+- **Supabase redirect allowlist** (Authentication → URL Configuration): the Site URL and exact production URLs only. No wildcards on shared hosting domains (`https://*.vercel.app/**`, `*.netlify.app`): anyone can create a project there, set it as `redirectTo`, and receive the login token. For preview deployments, allow only your own team's preview pattern if the docs support it, or use a separate Supabase project for previews.
+- Redirects after login (`?next=`) are a separate rule in SKILL.md area 3.
+
+## 6. Phone-only accounts and recycled Egyptian numbers
+
+Egyptian carriers give inactive numbers to new customers. With phone-OTP-only login, the new SIM holder logs straight into the previous owner's account, with their orders, saved addresses and saved payment methods. And a user who lost their SIM can't get back in at all.
+
+- **A second recovery factor:** ask phone-only users to add a verified email (or another recovery method) after their first order or booking, and let them recover through it.
+- **Long inactive + new device = extra check.** When an account unused for months (the user picks the threshold, for example 6 months) signs in with a phone OTP on a new device, show masked data only (`+20 10x xxx xx45`, city without street, card `•••• 4242`) and ask a confirmation question the new SIM holder can't answer from the phone alone (the email on file, or the area of the last delivery) before showing personal data or allowing checkout with a saved payment method. If they fail, offer "start a new account".
+- **A documented "my number changed" flow for support:** verify through the email on file or through details of past orders (and an ID check for high-value accounts), never just "I'm the owner" on a call or WhatsApp. Log who changed it, notify the email on file, and end all sessions.
+- **If the new holder starts a new account with that number,** detach the number from the old account (the old owner recovers it through the email on file) and never merge the two accounts.
+- OTP delivery, limits and cost belong to `notifications-engineer`.

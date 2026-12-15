@@ -114,6 +114,7 @@ Check in this order: HTTP vs HTTPS (iOS blocks cleartext by default), permission
 ## 9. Device cases to hand to `qa-engineer`
 
 - Fresh install, upgrade from the previous store version, OTA update applied on next launch
+- A build below the server's minimum version shows the "Update the app" screen and its button opens the store page; the same build offline still opens
 - Airplane mode: open app, view cached list, do an action, reconnect → sent once
 - Permission denied, then "don't ask again", then granted from Settings
 - Push with app in foreground, background and killed; tap opens the right screen

@@ -95,7 +95,7 @@ search-engineer/
 ├── references/
 │   ├── postgres-search.md                normalize function (SQL + JS), generated columns, pg_trgm and full-text indexes, Arabic text-search configs, a tested ranking RPC with filters, Supabase, Prisma/Drizzle, MySQL, MongoDB (checked Dec 2026)
 │   ├── engines-and-sync.md               when an engine is worth it, Meilisearch/Typesense/Algolia/OpenSearch, keys and scoped keys, what to index, sync with deletes, backfill, hybrid search with pgvector (checked Dec 2026)
-│   └── search-box-and-relevance.md       debounce and cancel, ranking rules, filters and facets, synonyms, highlighting, empty states, logging searches without personal data
+│   └── search-box-and-relevance.md       debounce and cancel, ranking rules, filters and facets, synonyms, highlighting without XSS, empty states, logging searches without personal data
 └── scripts/
     └── search-check.mjs                  read-only search checker
 ```

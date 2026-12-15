@@ -201,6 +201,64 @@ Rules:
 - **Back up before a risky migration** (a big table change, dropping anything): run `backup-db.sh` or take a provider snapshot first.
 - Long data backfills run as a separate job, not inside the deploy.
 
+**Big live tables (Speed tier M and up, or any table with a few million rows):** most `ALTER TABLE` statements take Postgres's strongest lock (ACCESS EXCLUSIVE). Even a fast one waits behind a long-running query, and while it waits every read and write on that table queues behind it: the site is down during a "zero-downtime" deploy.
+
+| Change | Safe way (Postgres) |
+|---|---|
+| Any DDL on a busy table | Start the migration with `SET lock_timeout = '5s';` so it fails fast instead of queueing everyone; retry at a quiet time |
+| Add a column | Nullable, or with a constant default (no table rewrite on Postgres 11+). A volatile default (`gen_random_uuid()`, `now()`) rewrites the table: add the column empty, backfill, then set the default |
+| Add a foreign key or `CHECK` | `ADD CONSTRAINT … NOT VALID`, then `VALIDATE CONSTRAINT` in a separate statement or migration (validation doesn't block writes) |
+| Make a column `NOT NULL` | Add `CHECK (col IS NOT NULL) NOT VALID`, `VALIDATE` it, then `SET NOT NULL` (Postgres 12+ skips the full scan), then drop the check |
+| Change a column's type | Usually rewrites the whole table: add a new column, backfill, switch the code, drop the old one later (expand → contract) |
+| Add an index | `CREATE INDEX CONCURRENTLY` (not inside a transaction; in Prisma/Drizzle put it in its own migration file; check how your tool runs it) |
+| Backfill data | In batches of a few thousand rows, repeated until 0 rows change, as a job outside the deploy |
+
+```sql
+SET lock_timeout = '5s';
+ALTER TABLE orders ADD CONSTRAINT orders_customer_fk
+  FOREIGN KEY (customer_id) REFERENCES customers(id) NOT VALID;
+ALTER TABLE orders VALIDATE CONSTRAINT orders_customer_fk;
+
+-- one backfill batch (Postgres UPDATE has no LIMIT); run again until it updates 0 rows
+UPDATE orders SET status_v2 = status
+WHERE id IN (SELECT id FROM orders WHERE status_v2 IS NULL LIMIT 5000);
+```
+
+Tested on Postgres 16. With Prisma or Drizzle, edit the generated SQL migration file before applying it. MySQL behaves differently: add `ALGORITHM=INPLACE, LOCK=NONE` to the `ALTER TABLE` so MySQL refuses instead of locking, and check your version's online DDL docs.
+
+**Production stays out of reach of dev machines, previews and AI agents.** The common way a live database gets wiped: a local `.env` or a linked CLI points at production, and a developer or an AI agent runs `prisma migrate reset`, `supabase db reset --linked`, a seed script or a test suite that empties tables.
+- Local `.env` files, preview deployments and the AI agent's environment never hold the production database URL or service-role/secret keys. Previews use a dev database or a per-PR branch (Neon/Supabase branching). On Vercel and similar platforms, check which environments each variable is ticked for: a variable added for all environments reaches every preview.
+- The Supabase CLI on a developer's machine is linked to the **dev** project. Production migrations run from CI, which holds the production access token and project ref as secrets.
+- Reset and seed scripts refuse to run unless the database is a known dev one:
+
+```js
+// scripts/assert-dev-db.mjs: run before any reset/seed/truncate script
+const SAFE_HOSTS = ["localhost", "127.0.0.1", "[::1]", "db"]; // "db" = the Compose service name
+const DEV_MARKERS = ["your-dev-project-ref"]; // dev Supabase project ref / dev Neon branch host
+
+const raw = process.env.DATABASE_URL ?? "";
+let url;
+try { url = new URL(raw); } catch { url = null; }
+const host = url?.hostname ?? "";
+const user = decodeURIComponent(url?.username ?? ""); // Supabase's pooler puts the project ref in the user name
+const isDev =
+  SAFE_HOSTS.includes(host) ||
+  DEV_MARKERS.some((m) => host.includes(m) || user.includes(m));
+
+if (!url || !isDev || process.env.NODE_ENV === "production") {
+  console.error(`Refusing: DATABASE_URL host "${host || "(none)"}" is not a known dev database.`);
+  process.exit(1);
+}
+```
+
+```json
+"db:reset": "node --env-file=.env scripts/assert-dev-db.mjs && prisma migrate reset",
+"db:seed": "node --env-file=.env scripts/assert-dev-db.mjs && prisma db seed"
+```
+
+Load the same env file the command itself reads (`--env-file` needs Node 20.6+). It is an allow-list on purpose: matching only the production host fails on Supabase's pooler, whose host name is shared by many projects. Tested with Node 24 against localhost, Compose, direct Supabase and pooler URLs for a dev and a production project, an empty and a malformed URL, and `NODE_ENV=production`.
+- **Deletion protection on** where the provider offers it (the owner's step; check its current docs for the name and what it covers): RDS and Cloud SQL "deletion protection", MongoDB Atlas "termination protection", Neon protected branches, bucket versioning on S3 or Backblaze B2 (and object lock for backups; check whether your storage offers them). It stops a deleted database or bucket, not a bad `DELETE` inside it; that is what backups and section 4b of operations.md are for.
+
 **Managed and serverless databases:**
 
 | Database | Backups you get (check the plan) | What's still on the user |

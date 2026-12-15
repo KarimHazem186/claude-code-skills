@@ -30,6 +30,8 @@ Read this in Plan mode, or before choosing or changing where an app runs.
 
 Big-cloud traps to mention: NAT gateway hourly + per-GB charges, idle load balancers, egress, CloudWatch/log ingestion, unattached volumes and snapshots, forgotten test resources. Set a **budget alert** on day one.
 
+**Every usage-billed platform, not only big clouds** (Vercel, Netlify, Supabase, Firebase, Cloudflare, Railway, Render): a bot hitting an open function, the image optimizer or a public bucket can run up the bill overnight. On day one the owner turns on the platform's spending limit where it exists (Vercel Spend Management with pause, the Supabase spend cap) and a budget alert where it doesn't (Firebase/Google Cloud budgets alert but don't stop spending), and knows where the attack/bot mode switch is. The checklist is in owner-accounts.md section 3; check each provider's current settings and pricing.
+
 ---
 
 ## 3. Choosing (decision guide)

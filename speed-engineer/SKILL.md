@@ -262,9 +262,11 @@ Make sure an index matches the order (`(created_at desc, id desc)`, or with the 
 - **Kill waterfalls:** independent requests run in parallel (`Promise.all`), not one after another. Start fetching as early as possible (on the server, or in the route loader), not in a chain of nested `useEffect`s.
 - Buttons that trigger a request show a pending state and are disabled to prevent double submits. For common, safe actions (like, toggle, add to list) consider optimistic updates with rollback on error (tier M+).
 
+- **Core Web Vitals are more than LCP:** check **INP** (≤ 200 ms, taps react) and **CLS** (≤ 0.1, nothing jumps) in PageSpeed Insights field data; Lighthouse shows TBT instead of INP. On public pages, load pixels, tag managers and chat widgets with `next/script` `lazyOnload` or on first use (`afterInteractive`, the default, barely defers), keep `'use client'` small and lazy-load heavy components (charts, maps, editors), give media width/height, and load Arabic fonts with `next/font` and only the needed subsets. Details in [references/web-vitals.md](references/web-vitals.md).
+
 **Don't:** use a full-screen spinner for the whole app, or add a skeleton to something that loads instantly from cache.
 
-**Verify:** throttle the network (DevTools → Slow 4G) and reload: you should see the layout with skeletons immediately, then content, with no layout jump.
+**Verify:** throttle the network (DevTools → Slow 4G) and reload: you should see the layout with skeletons immediately, then content, with no layout jump. For public pages, run PageSpeed Insights mobile and tap the main buttons right after load on a budget Android phone.
 
 ---
 
@@ -338,5 +340,6 @@ Run through this for the code you touched (Build) or the whole app (Audit):
 - [ ] The user chose the image quality option (or Best quality was used and said); uploads follow it (WebP, 2× display width, never upscaled), served at the shown size, lazy-loaded below the fold, with width/height set
 - [ ] Rarely-changing public data is cached with an invalidation path; private data is never in a shared cache; real-time/money data isn't cached
 - [ ] Every async view has skeleton, empty and error states; no blank screen; independent requests run in parallel
+- [ ] Public pages: third-party scripts deferred (`lazyOnload` or on use), heavy client components lazy-loaded, media and banners have reserved space, INP/CLS checked (not only LCP)
 - [ ] Nothing added is bigger than the tier needs (no Redis cache, CDN or queues for tier S; a rate-limit store is fine)
 - [ ] Behavior and permissions unchanged

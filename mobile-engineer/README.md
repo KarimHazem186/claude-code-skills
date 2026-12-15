@@ -10,7 +10,7 @@ AI usually builds mobile apps like websites in a box: the Supabase service key s
 |---|---|
 | **1. Approach and setup** | Expo + Expo Router + TypeScript by default, a PWA when no store is needed, separate native apps only with a named reason, development builds instead of Expo Go, bundle id / package chosen once |
 | **2. Config, environments, secrets** | Nothing in the app is secret, `EXPO_PUBLIC_*` only for public values (Supabase anon key, API URL), `eas.json` profiles, HTTPS in production, no cleartext traffic, keystores and service-account files out of git |
-| **3. Builds, signing, OTA updates** | EAS Build with managed credentials and a keystore backup, auto-incremented build numbers, EAS Update for JavaScript only, `runtimeVersion` so updates never reach builds with different native code, channels and rollback |
+| **3. Builds, signing, OTA updates** | EAS Build with managed credentials and a keystore backup, auto-incremented build numbers, EAS Update for JavaScript only, `runtimeVersion` so updates never reach builds with different native code, channels and rollback, a minimum supported version with an "Update the app" screen |
 | **4. Store release and review** | Google Play closed test (12 testers, 14 days) for new personal accounts, Apple account deletion (5.1.1(v)), demo accounts, Sign in with Apple rules, privacy labels and Data safety, in-app purchase vs a normal gateway |
 | **5. Permissions and device APIs** | Asking in context, specific purpose strings, handling "denied", removing unused permissions |
 | **6. Push and deep links** | FCM V1 and APNs credentials, Android channels, `projectId`, saving tokens per user/device, push tickets and receipts, universal links / App Links |
@@ -92,7 +92,7 @@ The difference here is small: the model already knows Expo well. The blind grade
 mobile-engineer/
 ├── SKILL.md                     rules, questions, Mobile levels, modes, self-check
 ├── references/
-│   ├── expo-eas.md              setup, app config and eas.json, signing, EAS Update and runtimeVersion, push, deep links, Flutter notes
+│   ├── expo-eas.md              setup, app config and eas.json, signing, EAS Update and runtimeVersion, minimum app version, push, deep links, Flutter notes
 │   ├── store-release.md         accounts and fees, Google Play testing and policies, Apple review rejections, privacy forms, payments (checked Dec 2026)
 │   └── reliability.md           offline and retries, optimistic UI, secure storage, crashes, startup and size, keyboard, RTL, device test cases
 └── scripts/

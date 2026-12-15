@@ -115,6 +115,46 @@ Add a DB guard too: `CHECK (stock >= 0)` (SQL) — a bug then fails loudly inste
 - The release job uses the same conditional update (`WHERE status = 'awaiting_payment' AND reserved_until < now()`), so it can't race with a late `paid` event. A payment that arrives after release goes to `payments-engineer`'s "paid after expiry" path (re-take stock if available, otherwise refund).
 - **Stock movements ledger (Growing+):** `stock_movements(id, variant_id, qty_change, kind: sale|return|adjustment|reservation|release, order_id, reason, actor_id, created_at)`, written in the same transaction as the change. The stock column stays the fast number; the ledger explains it. Manual adjustments require a reason (and an audit row via `admin-dashboard`).
 
+### Staff edits, stock counts, imports and sales outside the site
+
+An admin form or import that saves `stock = 10` (an absolute number the staff typed) erases every sale that happened between opening the form and saving it, and the item oversells. So **nothing outside the order path writes an absolute stock number blindly.**
+
+- **Received, damaged, lost, gifted → a delta**, through the same atomic update and a movement in one transaction. The form sends `{ change: +5, reason: 'received from supplier' }`, never `{ stock: 15 }`:
+
+```sql
+with u as (
+  update variants set stock = stock + $2          -- $2 = +5 received, -1 damaged
+   where id = $1 and stock + $2 >= 0
+  returning id
+)
+insert into stock_movements (variant_id, qty_change, kind, reason, actor_id)
+select id, $2, 'adjustment', $3, $4 from u;       -- 0 rows inserted → would go negative: refuse
+```
+
+- **A stock count (stocktake) → compare-and-set on the value the staff saw.** The `stock` column is what can still be *sold*: it already dropped for COD orders placed and payments reserved but not shipped, while those units are still on the shelf. So the shelf count minus the units committed to unshipped orders is the new sellable stock (otherwise the count re-adds them and they sell twice). The save only succeeds if stock hasn't moved since the form opened:
+
+```ts
+// units still on the shelf but already sold or reserved (not yet shipped)
+const committed = await tx.orderLine.aggregate({
+  where: { variantId: id, order: { status: { in: ['awaiting_payment', 'pending', 'paid', 'confirmed', 'preparing'] } } },
+  _sum: { quantity: true },
+});
+const newStock = countedOnShelf - (committed._sum.quantity ?? 0);
+if (newStock < 0) throw new Conflict('Fewer items on the shelf than open orders need: check before saving.');
+const r = await tx.variant.updateMany({
+  where: { id, stock: seenStock },          // the number shown when the form opened
+  data: { stock: newStock },
+});
+if (r.count !== 1) throw new Conflict('Stock changed while you were counting (a sale happened). Reload and check again.');
+await tx.stockMovement.create({ data: { variantId: id, qtyChange: newStock - seenStock, kind: 'adjustment', reason: 'stock count', actorId } });
+```
+
+  Use the project's own status names (the open states before `shipped`; `awaiting_payment` only while its reservation is live). Count during quiet hours, or per shelf and save each line right away, so conflicts stay rare.
+- **Imports:** a supplier file's stock column is either "add this many" (delta, as above) or "this is the count" (the same calculation: count minus units committed to unshipped orders, compare-and-set against the stock at the moment the preview was made; rows that changed since go to the report as "skipped, stock moved"). Confirm which with the owner before the first run.
+- **Sales outside the site** (in the shop, by phone, Instagram or WhatsApp DMs, another marketplace): every one of them is recorded, or the site sells what's already gone. Give staff a quick "manual sale" screen (or a POS) that creates an order with `channel: 'shop' | 'instagram' | 'whatsapp' | 'phone'` through **the same atomic place-order path** (stock decremented with `stock >= q`, `sale` movement). Reports can then split sales by channel.
+- **Other marketplaces with their own stock** (if the shop also lists there): the site's DB is the one true number; push stock to the marketplace from it and pull their orders into the same order path, through the marketplace's seller API (check its current docs) or by hand on a schedule. Until that's automatic, keep a small safety buffer (list less stock than you have) on the other channel.
+- `CHECK (stock >= 0)` stays on, so a bug in any of these paths fails instead of going negative.
+
 ## 5. Order states
 
 ```ts

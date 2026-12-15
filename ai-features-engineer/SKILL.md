@@ -163,8 +163,9 @@ Short rules here. RAG schema and SQL in [references/rag.md](references/rag.md); 
 - **Same embedding model for indexing and querying;** re-embed when documents change or the model changes (store the model name per row).
 - **Chunk by meaning** (headings, paragraphs, FAQ entries), a few hundred tokens with small overlap; keep the source title and URL with each chunk.
 - **Grounding:** answer only from retrieved chunks, cite them, and **reply "I don't know, here's how to reach support" when nothing passes the similarity threshold.**
+- **Live facts from tools, never from embeddings:** prices, stock, fees and order status come from a read tool that queries the DB at answer time (keep them out of embedded text, which goes stale); policy answers cite the current policy page; the bot never grants discounts, refunds or exceptions in text (what it says can bind the shop), a code check drops prices no tool returned, and the UI says the final price is the one at checkout ([references/rag.md](references/rag.md) §5).
 
-**Verify:** a test user from tenant A can't retrieve tenant B's chunk (test it); an off-topic question gets the "don't know" reply; every answer shows its sources.
+**Verify:** a test user from tenant A can't retrieve tenant B's chunk (test it); an off-topic question gets the "don't know" reply; every answer shows its sources; after a product's price changes, the bot quotes the new price.
 
 ### 6. Tools and agents
 

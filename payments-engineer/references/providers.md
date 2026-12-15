@@ -55,6 +55,12 @@ What the public docs describe (verify each against the current Paymob developer 
 
 - **COD:** order goes to `awaiting_cod` → courier collects → `paid` when the courier/admin confirms collection (logged with who and when) → `fulfilled`. Track refused deliveries (`cancelled`, restock). Consider a COD limit or a small deposit for high values (a business decision; ask).
 - **Manual InstaPay / wallet transfer:** show the account/handle and the exact amount plus the order number as the reference → customer uploads proof (upload safety belongs to `security-engineer`) → `awaiting_transfer_review` → an **admin** confirms after seeing the money in the bank/wallet app (not just the screenshot) → `paid`. Log who confirmed. Expire unconfirmed orders after N hours and release stock.
+- **One real transfer must not confirm two orders.** The common fraud after fake screenshots is reuse: the same transfer (or a friend's older one, or a smaller one) submitted for two orders, and a busy admin sees "money arrived" twice. So on confirmation the admin **types the transaction reference from the bank/InstaPay/wallet app and the amount actually received**; the screenshot is never the evidence.
+  - Store them on the payment row: `transferReference`, `receivedCents`, `confirmedBy`, `confirmedAt`, with a **unique constraint on (method, reference)** (Prisma `@@unique([method, transferReference])`; Postgres treats NULLs as distinct, so unconfirmed rows don't clash). Normalize the reference before saving (trim, remove spaces, uppercase) so `ab 123` and `AB123` collide.
+  - A duplicate reference → refuse with "this transfer already confirmed order #…", and leave the order in review.
+  - `receivedCents` must equal the order total in the same currency; less (or more) → the order stays in `awaiting_transfer_review` with a note, and the owner decides (ask for the rest, or refund the difference). Never round "close enough" up to paid.
+  - Show the admin the transfer's sender name or number next to the customer's name and phone, so a transfer from a stranger stands out.
+  - Do the check and the `paid` transition in one transaction; a unique-constraint error is the "already used" message, not a 500.
 - These keep the same state machine and reports as card payments, so switching to a gateway later is a small change.
 
 ## 7. Questions to ask the provider (give the user this list)

@@ -134,6 +134,7 @@ Short rules here. EAS, config, signing, updates, push and deep links are in [ref
 - Version numbers: user-facing `version` changes on releases; `versionCode`/`buildNumber` must grow every store build (`autoIncrement` in `eas.json` with `appVersionSource: remote`).
 - **OTA (EAS Update) only for JavaScript and assets.** A new native module, SDK upgrade, permission text, plugin or `app.json` native field needs a new store build. **Set `runtimeVersion`** (a policy like `appVersion`, or `fingerprint`; check current Expo docs on its status) so an update only reaches builds with the same native code; with `appVersion`, bump the version on every native change.
 - Updates go to a channel (`preview` first, then `production`); know how to roll back (republish the previous update).
+- **Minimum supported version (forced update):** at Store level and up, the app sends its version on every request, and the server returns a minimum per platform. Below it, the app shows a blocking "Update the app" screen with the store link. Ship the gate in the first release. Raise the minimum only after the new build is live in that store. Never block offline users. Keep API changes backward compatible for at least one release ([references/expo-eas.md](references/expo-eas.md) §4b).
 - **Ask before running `eas build`, `eas submit` or `eas update`**: they use the user's account, build quota and maybe money.
 
 **Verify:** `eas.json` has the three profiles with channels; `runtimeVersion` is set when `expo-updates` is installed; the user knows where the keystore backup is.
@@ -271,6 +272,7 @@ This skill may be active together with the other skills in this set (`product-ma
 - [ ] Production config uses HTTPS and a real API URL; no localhost, LAN IP or cleartext traffic
 - [ ] Tokens in secure storage (SecureStore or encrypted), never logged
 - [ ] `runtimeVersion` set when `expo-updates` is used; native changes go out as new builds; I said "new build" or "OTA update" for this change
+- [ ] Store level and up: the app sends its version and honors a server-side minimum per platform with an "Update the app" screen (not shown when offline)
 - [ ] Every used permission has a specific purpose string and a "denied" path
 - [ ] Account deletion inside the app, done server-side, if users can create accounts; privacy labels / Data safety match the SDKs and data
 - [ ] Push (if any): real-device build, credentials, channel, `projectId`, token saved per user/device, receipts handled

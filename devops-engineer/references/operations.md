@@ -32,7 +32,8 @@ Alert on what users feel or what will soon hurt:
 | Certificate | Expires in < 14 days (renewal is broken) |
 | Backup | Last successful backup older than 26 h |
 | Queue / jobs | Oldest job waiting > 10 min, or failed jobs piling up |
-| Cost | Monthly forecast above budget |
+| Cost | Monthly forecast above budget; the platform's spend cap or budget alert is set (owner-accounts.md section 3) |
+| Domain, cards, tokens | Anything in the runbook's "things that expire" table is < 30 days away |
 
 Send to a channel someone watches (phone push, Telegram, Slack, email for low priority). Every alert says what's wrong and links to the runbook step. Remove alerts nobody acts on.
 
@@ -48,6 +49,7 @@ Logs: JSON lines with `time`, `level`, `msg`, `requestId`, `userId` (an ID, not 
 | Self-hosted Postgres / MySQL | Nightly `pg_dump -Fc` / `mysqldump --single-transaction` to object storage or Drive (different provider/region from the server), encrypted | 7 daily + 4 weekly + 3 monthly |
 | MongoDB | Atlas backups, or `mongodump --archive --gzip` | same |
 | Uploaded files | Bucket versioning or replication; or a nightly `rclone sync` to another bucket | Versions kept 30 days |
+| Supabase Storage (and storage without versioning) | **Not in the database backups**: those hold the file list (`storage.objects`), not the files. Copy the buckets nightly to another provider (rclone through Supabase Storage's S3-compatible endpoint); check Supabase's current docs for what its backups include and for the endpoint | 30 days at the destination |
 | Server config | In git (compose, Caddyfile, scripts); secrets in the secret store, not the backup | — |
 
 **3-2-1:** at least 3 copies, on 2 different kinds of storage, 1 off the server (and ideally with another provider). A dump in a folder on the same VPS is not a backup: the disk, the server or a hacker takes both.
@@ -67,6 +69,8 @@ Self-hosted DB: use [`templates/backup-db.sh`](../templates/backup-db.sh) (MySQL
 | Lock + log | `flock` (no overlapping runs), timestamped log file with logrotate |
 | **Restore test** | Monthly and after any change: copy the newest file back from the remote, `sha256sum -c`, restore into `<db>_restore_test`, compare tables/row counts/newest timestamp, write the date and the time it took in the Ops profile, drop the scratch DB |
 
+**Supabase Storage copy:** the owner creates S3 access keys in the Supabase dashboard (Storage settings) and puts them only in the backup machine's config or the CI secret store: they bypass RLS and reach every bucket, so treat them like the service-role key. rclone remote `type = s3`, `provider = Other`, with the endpoint and region from that settings page; then per bucket `rclone copy supa:<bucket> backup:<bucket>` with versioning or a lifecycle rule at the destination (a plain `rclone sync` would also delete the copy of a file deleted in Supabase, the next night). The restore drill also checks that the file count matches and a few files open.
+
 Check an existing backup script against this table and **keep what already works** (the dump, cron, the rclone remote); add the missing pieces instead of replacing it.
 
 ### Google Sheets / Excel: an export for people, not a backup
@@ -85,6 +89,42 @@ If they want one:
 3. Check: row counts of the main tables, the newest order/user timestamp, that the app can start against it (staging).
 4. Time it. That's your real recovery time; tell the user.
 5. Delete the scratch database.
+
+## 4b. Undo a bad write without losing newer data
+
+Someone ran `UPDATE orders SET status = 'cancelled'` without a `WHERE` at 3 pm, or a bug corrupted one table. Restoring last night's backup **over** production throws away every order since midnight: a second data loss. Never restore over the live database to fix a few tables or rows.
+
+1. **Stop the damage:** pause the job, roll back the bad deploy, or turn off the feature. Write down the time of the mistake (UTC).
+2. **Back up the current state first** (`backup-db.sh`, `pg_dump`, a provider snapshot): the fix itself can go wrong.
+3. **Restore into a separate database**, never over production: point-in-time to just before the mistake if the plan has it, else the last backup. Neon: a branch at a past point in time. RDS: restore to a new instance. Supabase: the dashboard restore (daily backup or PITR) **replaces the live project**, so use a restore-to-new-project option if your plan has one, or download the backup into a local Postgres container. Check the provider's current docs before clicking any restore.
+4. **Diff the damaged table by id** between the copy and production, and count the rows. Rows that changed again after the mistake (newer `updated_at`, an audit-log entry) are reviewed by hand, not overwritten.
+5. **Copy back only the damaged rows, in one transaction, after the user's yes:**
+
+```sql
+-- On the restored copy (psql):
+--   \copy (SELECT * FROM orders WHERE created_at < '2026-12-15 13:00+00') TO 'orders_fix.csv' CSV HEADER
+-- On production (psql):
+--   CREATE TEMP TABLE orders_fix (LIKE orders INCLUDING ALL);
+--   \copy orders_fix FROM 'orders_fix.csv' CSV HEADER
+BEGIN;
+UPDATE orders o
+SET status = f.status
+FROM orders_fix f
+WHERE o.id = f.id
+  AND o.status = 'cancelled'      -- still holds the bad value, so nobody changed it since
+  AND f.status <> 'cancelled';
+-- rows the mistake deleted (this brings back EVERY row missing from production;
+-- if rows were deleted on purpose since the copy, add AND f.id IN (<ids the mistake deleted>)):
+INSERT INTO orders
+SELECT f.* FROM orders_fix f
+WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.id = f.id);
+SELECT status, count(*) FROM orders GROUP BY status;  -- do the numbers match step 4?
+COMMIT;  -- or ROLLBACK
+```
+
+6. Check side effects the bad write triggered (emails sent, stock moved, refunds) with `production-debugger` and the owning skill (`store-engineer`, `payments-engineer`), and add the guard that would have stopped it (scripts that refuse an `UPDATE`/`DELETE` without `WHERE`, a review step, a test).
+
+Tested on Postgres 16: a mass `UPDATE` plus a `DELETE`, then a later legitimate change to one row; the steps above restored every damaged row and left the later change untouched.
 
 ---
 
@@ -108,7 +148,8 @@ If they want one:
    - 502/503 on a VPS → `docker compose ps`, `docker compose logs --tail=200 app`, restart the app; check `df -h` (full disk is common: logs, images) and `free -m`.
    - DB connection errors → connection limit (use the provider's pooler), DB paused (free tier), credentials rotated, DB disk full.
    - Certificate expired → renew (`certbot renew` / restart Caddy and read its logs), check ports 80/443 are open.
-   - DNS → check records with `dig`/`nslookup`, remember TTL.
+   - DNS → check records with `dig`/`nslookup`, remember TTL. Also check whether the **domain expired** (`whois example.com`) or a failed billing card got the project suspended.
+   - Wrong data (a bad `UPDATE`/`DELETE`, a buggy job) → stop the writer, then section 4b. Never restore a full backup over production.
 4. **Communicate:** a short status note to users if it's long.
 5. **After:** cause, fix, and the alert/check that would have caught it earlier. A 5-line note.
 
@@ -122,6 +163,23 @@ If they want one:
 ## Where things are
 - Hosting: … (dashboard link)   DB: … (dashboard link)   DNS: …   Monitoring: …   Error tracking: …
 - Server (if any): ssh deploy@… ; app in /srv/app ; compose file + Caddyfile in git
+
+## Accounts (never write passwords or recovery codes here)
+| Account | Owning email | 2FA | Second admin | Recovery codes kept in |
+|---|---|---|---|---|
+| Registrar / DNS | admin@example.com | yes | … | business password manager / printed in the office |
+| Code host, hosting, DB, email, payments, stores | … | … | … | … |
+
+## Things that expire
+| Item | Expires | Reminder to (30 days before) | Renew at |
+|---|---|---|---|
+| Domain example.com | YYYY-MM-DD | owner | registrar (auto-renew on) |
+| Card on the hosting account | MM/YY | owner | billing page |
+
+## DNS records (last reviewed YYYY-MM-DD)
+| Record | Points at | Still ours? |
+|---|---|---|
+| shop.example.com CNAME | … | yes |
 
 ## Deploy / roll back
 - Deploy: merge to main (CI: .github/workflows/deploy.yml)

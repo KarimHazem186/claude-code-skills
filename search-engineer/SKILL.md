@@ -176,10 +176,10 @@ Short rules here. Postgres, Supabase, MySQL and MongoDB recipes (normalize funct
 - **Synonyms** as a small table you control (موبايل/جوال/mobile/phone, تيشيرت/تي شيرت/t-shirt, طابعة/طباعه/برنتر/printer, ماوس/فاره/mouse), applied to the query. It matters most when product names are in English only and customers type Arabic.
 - **Product type beats brand, the main item beats its accessories:** for «hp printer», printers first; for «ماوس», mice before mouse pads, cables or a bag that comes "with a mouse" (unless the query names the accessory); a whole word beats the start of a model code («HP» above «HP563»).
 - **Typo tolerance:** trigram `similarity`/`word_similarity` for small typos; heavy typos and "did you mean" are Engine level.
-- **Highlight** the matched part in the result (by matching the normalized query against the normalized text, then marking the same span in the original text).
+- **Highlight** the matched part in the result (by matching the normalized query against the normalized text, then marking the same span in the original text). **Never render engine or `ts_headline` highlights as HTML** (`dangerouslySetInnerHTML`, `v-html`): the stored text is user content, so a title with `<img onerror>` runs script for every searcher. Ask the engine for plain-text markers, split on them and wrap matches in `<mark>` elements in JSX ([references/search-box-and-relevance.md](references/search-box-and-relevance.md) §5).
 - **Empty state with a next step:** "no results for «…»", suggestions (popular searches, remove a filter), never a blank page. Looks belong to `ux-designer`; the logic and data belong here.
 
-**Verify:** the exact title appears first; the same search twice gives the same order; an empty search shows suggestions.
+**Verify:** the exact title appears first; the same search twice gives the same order; an empty search shows suggestions; a product named `<img src=x onerror=alert(1)>` shows as text in highlighted results.
 
 ### 7. The search box: debounce, cancel, minimum length
 

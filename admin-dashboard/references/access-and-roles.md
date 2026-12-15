@@ -111,6 +111,20 @@ The mechanics are `security-engineer`'s; make sure the admin uses them:
 - No shared logins ("cashier@" used by three people): every person their own account, or the audit log means nothing.
 - **Seeds:** the first owner comes from env vars (`OWNER_EMAIL`, a one-time invite link) or a placeholder `owner@example.com` with a forced reset; never a real email or a password like `admin123` in code.
 
-## 7. Tests to hand to qa-engineer
+## 7. "View as customer" (impersonation)
 
-Customer session → every admin API 403 · signed out → 401 · cashier → refund/settings 403 · body with `role: "owner"` → role unchanged · self role change → 403 · demote the last owner → refused · removed staff's old session → rejected · each admin route file calls the guard (a simple test that greps route files).
+Build it only when support really needs to see what a customer sees (Operations level). Done carelessly, it lets any staff member take over a customer's account, and the customer gets blamed for what staff did.
+
+- **Who:** owner and a `support` role only (`users.impersonate` in the matrix). **Never impersonate staff or owners**; the target must be a customer account.
+- **Start:** the staff member types a reason (ticket number or a sentence); the server checks the permission, writes an audit row `impersonation.start` with the reason, and creates a separate impersonation session (e.g. `impersonation_sessions`: `id, staff_id, customer_id, reason, started_at, expires_at, ended_at`). Keep the staff member's own session; don't sign them in as the customer with the customer's credentials.
+- **Time-limited:** e.g. 30 minutes, then it ends by itself; "Stop viewing" ends it early (`impersonation.end` in the audit log).
+- **Read-only by default.** The guard sees the impersonation session and refuses every write. If support needs a write (fix an address, resend a receipt), allow only named actions from a short list.
+- **Never while impersonating:** changing email, phone, password or 2FA; seeing saved cards or payment details; paying, placing orders or redeeming credit; exporting; creating API keys. Refuse them on the server, not just by hiding buttons.
+- **A visible banner** on every page: "You are viewing as <customer> — read-only — ends in 24 min — Stop".
+- **Audit both ids** on every action and page of personal data viewed during it: `actor_id = staff`, `on_behalf_of = customer`, `impersonation_id`. The customer's activity timeline shows these as staff actions, never as the customer's own.
+- **Consent and privacy:** whether customers must be told or must agree (B2B contracts, health data) is a `privacy-legal` question; ask it once and record the answer in the Admin profile.
+- Don't "become" the customer by signing in as them (an admin-generated magic link, a password reset, a token signed with the auth secret): that session has the customer's full rights and no record of who is behind it. Read the customer's data on the server with the guard's impersonation context and an explicit `customer_id` filter.
+
+## 8. Tests to hand to qa-engineer
+
+Customer session → every admin API 403 · signed out → 401 · cashier → refund/settings 403 · body with `role: "owner"` → role unchanged · self role change → 403 · demote the last owner → refused · removed staff's old session → rejected · each admin route file calls the guard (a simple test that greps route files) · while impersonating: change email/password → refused, any write not on the list → refused, session expired after the limit → refused, audit row has both staff and customer ids · impersonating a staff account → refused.

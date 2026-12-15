@@ -127,7 +127,8 @@ devops-engineer/
 │   ├── time-and-timezones.md   UTC servers, DB time types, business-zone day boundaries, cron/timers/schedulers and DST, log/backup timestamps, Docker
 │   ├── n8n-workflows.md        reviewing n8n/Make/Zapier workflows and templates before running them: data sent elsewhere, open webhooks, caller-controlled IDs, shell/SQL from input, AI with write tools, retired APIs, duplicates
 │   ├── logs-and-traffic.md     disk full, nginx log format with timings, real client IP behind Cloudflare, reading traffic, bots and rate limits, alerts on change, log privacy
-│   └── operations.md           monitoring and alerts, backups, restore drill, Sheets/Excel exports, safe deploys, incidents, runbook
+│   ├── operations.md           monitoring and alerts, backups (incl. Supabase Storage), restore drill, undoing a bad write, Sheets/Excel exports, safe deploys, incidents, runbook
+│   └── owner-accounts.md       the owner's checklists: domain renewal and registrar lock, accounts owned by the business with 2FA and recovery codes, spend limits, things that expire
 ├── templates/
 │   ├── github-actions-deploy-vps.yml   push to main → checks → build in CI → SSH switch (or build on server, or Docker/GHCR)
 │   ├── deploy.sh                       atomic releases, migrate, blue/green / reload / restart, health check before traffic, rollback/list

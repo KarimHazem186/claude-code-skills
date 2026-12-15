@@ -74,4 +74,4 @@ So: tell the user **"whether and when this applies depends on your tax registrat
 6. **Report:** created/updated/skipped/errors, downloadable error rows; one audit entry per batch (`admin-dashboard`).
 7. **Products missing from the file are left alone.** If the owner wants them hidden: list them, ask, then archive (`active=false`, `archived_at`), never delete (orders, invoices and returns point to them).
 - Price changes from an import don't touch existing orders (they have snapshots); active carts see the new price at checkout.
-- Stock in a supplier file usually means "set to", not "add": confirm which, and write a stock movement (`adjustment`, reason `import <file>`) for each change.
+- Stock in a supplier file usually means "set to", not "add": confirm which, and write a stock movement (`adjustment`, reason `import <file>`) for each change. "Set to" means the counted units minus those committed to unshipped orders, written with compare-and-set against the stock seen at preview time, never a blind `stock = x` (sales during the import would be lost, and unshipped orders would sell twice); see pricing-stock-orders.md §4 "Staff edits, stock counts, imports".

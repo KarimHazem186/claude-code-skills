@@ -55,6 +55,8 @@ export function hasAccess(s: Subscription | null, now = new Date()) {
 | Plan change | Upgrade now with proration, downgrade at period end: follow the provider's proration rules and show the amount before confirming |
 | Trial ending soon | Remind the user before the first charge (also required by many card rules and app stores) |
 
+**One free trial per person, not per account.** A new account (Gmail dots, `+tag` aliases, a disposable email, a new number) must not give a new trial. Before starting a trial, look up `offer_claims` (`offer = 'trial'`, the table `store-engineer` defines) keyed by the verified phone in E.164 and the normalized email (lowercase; for Gmail remove dots and the `+tag`), plus the card fingerprint when the provider returns one (Stripe has `card.fingerprint`; ask local gateways). Any match → no trial, offer the paid plan. The normalization code and the same rule for first-order offers are `store-engineer`'s (signup offers). Asking for a card to start a trial also cuts abuse a lot (a business decision).
+
 Every event goes through the same pipeline as order webhooks: verify, store raw, dedupe on event id, move state forward only (a late "payment failed" must not undo a newer "payment succeeded": compare the event's period/timestamps).
 
 ## 4. Pending-order expiry job
@@ -74,11 +76,12 @@ Make the job safe to run twice at the same time (conditional updates, or a lock 
 
 1. Pull yesterday's transactions (and refunds) from the provider: API export, dashboard CSV, or settlement report.
 2. Match each to a `Payment` by provider transaction id (fallback: your reference).
-3. Report four lists and alert if any is non-empty:
+3. Report these lists and alert if any is non-empty:
    - **Provider succeeded, our order not paid** → query and fix through the normal path (usually a lost webhook).
    - **Our order paid, no provider transaction** → investigate immediately (a bug or someone marking orders paid).
    - **Amount/currency mismatch** → investigate.
    - **Refunds in the provider not recorded by us**, or the reverse.
+   - **Disputes / chargebacks** in the provider's report with no `Dispute` row (section 7).
 4. Optionally compare the **settlement/payout** amount to the sum of succeeded payments minus refunds and fees, to catch fee surprises.
 5. Store the run (date, counts, mismatches) so the user can see it was done.
 
@@ -89,4 +92,16 @@ Start manual (a script the user runs on a CSV) at Simple level; make it a schedu
 - **Don't collect money into your own account and then pay sellers manually** as the product design: it makes you the one holding other people's money, which is regulated (in Egypt, payment and e-money services fall under the Central Bank: the user should **check legal requirements with a lawyer**), and it carries chargeback and tax risk.
 - Use a provider that supports **split payments / sub-merchants / payouts** with seller onboarding (KYC) done by the provider. Ask the Egyptian gateways what they offer for marketplaces.
 - Keep a **ledger** of what each seller is owed: append-only entries (sale, commission, refund, payout), never an editable balance number. Balances are sums of entries.
-- An in-app "wallet" where users top up and send to each other is e-money: push back for a small app and suggest alternatives (provider payouts, COD, manual transfers, or **non-withdrawable store credit** that can only be spent in the app, with clear terms).
+- An in-app "wallet" where users top up and send to each other is e-money: push back for a small app and suggest alternatives (provider payouts, COD, manual transfers, or **non-withdrawable store credit** that can only be spent in the app, with clear terms). The ledger for store credit, gift cards and points is `store-engineer`'s (stored balances).
+
+## 7. Disputes and chargebacks
+
+A customer can tell their bank "I didn't order this" weeks after paying. The bank pulls the money back, usually plus a dispute fee, while the order still says `paid` and `fulfilled` and the revenue report still counts it. With digital goods or subscriptions the user also keeps the access.
+
+- **How you hear about it:** Stripe sends dispute webhooks (e.g. `charge.dispute.created`, `charge.dispute.closed`); Paddle and Lemon Squeezy handle disputes as merchant of record and notify you (check their docs). Egyptian gateways may tell you by email, dashboard or the settlement report: **ask the provider how disputes are notified and whether there's an API or webhook.** Where there's none, the daily reconciliation lists them (section 5) and an admin records each one.
+- **Its own record:** a `Dispute` row on the payment (`open → won | lost`, amount, reason, evidence due date; model in flows.md), created idempotently on the provider dispute id. The order status isn't overwritten; the open dispute is shown next to it in the admin.
+- **While open:** stop shipping if it hasn't shipped, pause digital access or the subscription, and alert the owner with the evidence deadline (they are short; check the provider).
+- **Keep evidence for every order from the start** (it can't be collected later): the 3-D Secure result from the provider, IP and time of the order, the terms/returns version accepted, delivery proof (courier tracking with signature, OTP or photo), for digital goods the access/download log, and messages with the customer. The owner submits it in the provider's dashboard (the user's step). How long it is kept follows `privacy-legal`'s retention.
+- **Lost:** record it like a refund (amount + fee) so revenue and reconciliation subtract it, restock only if the goods really came back, and end the access. **Won:** close it; nothing else changes.
+- **Repeat disputers:** after a lost dispute, the owner can block card payment for that customer's phone and email (COD or prepaid transfer only).
+- Keep 3-D Secure on for cards; it usually shifts fraud-chargeback liability to the card issuer. Ask the provider how that applies to your account.

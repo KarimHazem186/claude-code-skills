@@ -54,9 +54,29 @@ model Payment {
   currency          String
   status            String   // initiated | succeeded | failed | refunded | partially_refunded
   refundedCents     Int      @default(0)
+  method            String?  // card | wallet | cod | transfer (required for cod/transfer: the unique key below needs it)
+  transferReference String?  // manual transfer: bank/InstaPay reference typed by the admin (normalized)
+  receivedCents     Int?     // manual transfer: amount the admin saw arrive
+  confirmedBy       String?  // staff id for COD/transfer confirmations
+  confirmedAt       DateTime? // when staff confirmed COD/transfer
   order             Order    @relation(fields: [orderId], references: [id])
   refunds           Refund[]
+  disputes          Dispute[]
   createdAt         DateTime @default(now())
+  @@unique([method, transferReference])  // one real transfer can't confirm two orders (providers.md §6)
+}
+
+model Dispute {              // chargeback / dispute (subscriptions-and-reconciliation.md §7)
+  id                String   @id @default(cuid())
+  paymentId         String
+  providerDisputeId String?  @unique
+  amountCents       Int
+  reason            String?
+  status            String   // open | won | lost
+  evidenceDueAt     DateTime?
+  payment           Payment  @relation(fields: [paymentId], references: [id])
+  createdAt         DateTime @default(now())
+  closedAt          DateTime?
 }
 
 model Refund {
