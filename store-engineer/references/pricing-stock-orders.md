@@ -18,7 +18,8 @@ Read this before writing or reviewing checkout, cart totals, anything that chang
 type LineInput = { variantId: string; qty: number };          // the ONLY things the client sends (+ coupon code, address)
 
 export async function computeTotals(db, lines: LineInput[], opts: { couponCode?: string; governorate: string; customerId?: string }) {
-  // merge duplicate lines for the same variant first (one line per variant, quantities added)
+  // merge duplicate lines for the same variant first (one line per variant, quantities added);
+  // with menu options the key is variantId + sorted option ids (restaurant-and-own-delivery.md §1), never variantId alone
   lines = Object.values(lines.reduce((m, l) => { (m[l.variantId] ??= { ...l, qty: 0 }).qty += l.qty; return m; }, {} as Record<string, LineInput>));
   const ids = lines.map((l) => l.variantId);
   const variants = await db.variant.findMany({ where: { id: { in: ids }, active: true }, include: { product: true } });
@@ -138,6 +139,7 @@ Add a DB guard too: `CHECK (stock >= 0)` (SQL) — a bug then fails loudly inste
 - **Restore inside the state change, once:** `const CANCELLABLE = Object.keys(TRANSITIONS).filter((s) => TRANSITIONS[s].includes('cancelled'))`, then `updateMany({ where: { id, status: { in: CANCELLABLE } }, data: { status: 'cancelled', stockRestored: true } })`, and only if `count === 1` give the stock back, in the same transaction. A second cancel matches 0 rows and does nothing. `awaiting_payment → cancelled` releases the reservation; the other states restore the sold stock.
 - The release job uses the same conditional update (`WHERE status = 'awaiting_payment' AND reserved_until < now()`), so it can't race with a late `paid` event. A payment that arrives after release goes to `payments-engineer`'s "paid after expiry" path (re-take stock if available, otherwise refund).
 - **Stock movements ledger (Growing+):** `stock_movements(id, variant_id, qty_change, kind: sale|return|adjustment|reservation|release, order_id, reason, actor_id, created_at)`, written in the same transaction as the change. The stock column stays the fast number; the ledger explains it. Manual adjustments require a reason (and an audit row via `admin-dashboard`).
+- **With `erp-engineer` (stock per branch, average cost):** the sale decrement goes through its stock movement function for the order's branch (`stock_out(item, branch, qty, 'sale', …)`, same transaction as the order), and the order line saves the unit cost it returns, so profit uses that snapshot. Reservations are holds on sellable stock, not stock movements: nothing is written to its movements until the reservation becomes the sale.
 
 ### Staff edits, stock counts, imports and sales outside the site
 
@@ -212,7 +214,7 @@ export async function transition(tx, orderId, from, to, actor) {
 
 - Confirmation step for new customers, high totals or past refusals: a call or WhatsApp message (`notifications-engineer`), order stays `pending` until confirmed; auto-cancel unconfirmed orders after N hours (releases stock once).
 - Count refused/failed deliveries per phone number; above a threshold, require confirmation or online payment. Phone numbers are personal data: don't print them in logs.
-- COD collected by the courier is reconciled against its settlement report (see couriers reference); mark `cod_collected_at` per order from the report, not by hand guesses.
+- COD collected by the courier is reconciled against its settlement report (see couriers reference); mark `cod_collected_at` per order from the report, not by hand guesses. COD collected by the shop's **own drivers** is a per-driver cash ledger with handovers (`restaurant-and-own-delivery.md` §5), and their states (`ready → assigned → out_for_delivery`) are added to the `TRANSITIONS` map above, not a second state machine.
 
 ## 7. Tests that prove it
 

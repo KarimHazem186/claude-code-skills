@@ -181,3 +181,45 @@ Not arriving? Walk it: build type (Expo Go?) → credentials uploaded for this a
 ## 7. Flutter (if the project uses it)
 
 Same principles, different tools: `--dart-define`/`flutter_dotenv` values are public, so no secrets; `flutter_secure_storage` for tokens; `firebase_messaging` for push; Codemagic or Fastlane or local builds instead of EAS; Shorebird for code push (check its current store-rule notes). Don't migrate a working Flutter app to Expo without a reason.
+
+## 8. Background location for drivers and couriers
+
+Read this when a delivery, courier or field-staff app tracks the driver's position. Option names below are from the Expo Location docs (checked December 2026); check the docs for your SDK version.
+
+**Permissions and store rules**
+- Only the driver role asks, and only when they start a shift, never at launch or for customers. Ask foreground first (`requestForegroundPermissionsAsync`), then background (`requestBackgroundPermissionsAsync`) on a separate step after an in-app screen that says what is collected, when ("only while you are on shift") and why. Google Play expects this prominent disclosure before the system prompt, plus a background-location declaration form (and usually a video) in Play Console; Apple reviews the "Always" purpose string (`store-release.md`).
+- Config plugin: `["expo-location", { "locationAlwaysAndWhenInUsePermission": "…", "isIosBackgroundLocationEnabled": true, "isAndroidBackgroundLocationEnabled": true }]`. Android 14+ also needs the location foreground service permission, which the plugin adds when background location is enabled. Not available in Expo Go: use a development build.
+- If the driver refuses "Always" (or picked "Allow once" on iOS), the shift can still run while the app is open; explain and offer `Linking.openSettings()`.
+
+**Sending**
+```ts
+import * as Location from 'expo-location';
+import * as TaskManager from 'expo-task-manager';   // npx expo install expo-location expo-task-manager
+
+const LOCATION_TASK = 'driver-location';
+
+// defineTask at the top level of a file imported at startup (not inside a component)
+TaskManager.defineTask(LOCATION_TASK, async ({ data, error }) => {
+  if (error || !data) return;
+  const { locations } = data as { locations: Location.LocationObject[] };
+  const last = locations[locations.length - 1];                    // send only the newest point
+  await sendPosition({ lat: last.coords.latitude, lng: last.coords.longitude,
+    recordedAt: last.timestamp, mocked: last.mocked ?? false });   // server upserts one row per driver
+});
+
+await Location.startLocationUpdatesAsync(LOCATION_TASK, {
+  accuracy: Location.Accuracy.Balanced,
+  timeInterval: 15_000,            // Android only
+  distanceInterval: 50,            // meters
+  foregroundService: { notificationTitle: 'On shift', notificationBody: 'Your location is shared with dispatch' },
+  activityType: Location.ActivityType.AutomotiveNavigation, // iOS hint. Leave pausesUpdatesAutomatically off: once iOS pauses, it doesn't resume by itself
+});
+// shift end, logout, or last delivery done:
+if (await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)) await Location.stopLocationUpdatesAsync(LOCATION_TASK);
+```
+- Every 10–30 s or 50 m is enough for a map and an ETA; every 1–2 s drains the battery and floods the database. `Balanced` accuracy is usually enough; `High` costs more battery.
+- **Stop tracking** on shift end and logout, and check on app start (if the driver is off shift but the task is running, stop it). The server also ignores points from drivers who are off shift.
+- **Offline:** keep only the latest point and send it when the network returns; don't queue hundreds of old points. The server ignores a point older than the stored one.
+- **Mock locations:** `LocationObject.mocked` is `true` for Android mock providers. The expo-location 58 types also list iOS (locations simulated by Xcode or a spoofing tool), but earlier docs listed it as Android only: check the installed version's `Location.types.d.ts` before relying on it on iOS. Send it with the point (the server stores `recordedAt` as `recorded_at` and `mocked` as `is_mock`); the server flags it and impossible jumps (e.g. 5 km in 10 s) to the manager as a warning, not an automatic block.
+- **Battery savers** on Xiaomi, Oppo, Infinix and similar phones can stop the task (§5b): the same per-brand help screen applies, and dispatch shows "last update hh:mm" so a stale position is visible.
+- Who may see positions (only the customer of the active order until delivery, admins for on-shift drivers) is `security-engineer`'s; how the server stores them (one row per driver, sampled history, retention) is `speed-engineer`'s and `privacy-legal`'s.

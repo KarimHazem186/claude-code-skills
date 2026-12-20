@@ -96,7 +96,7 @@ privacy-legal/
 ├── references/
 │   ├── laws-and-duties.md                Egypt PDPL 151/2020 and its 2025 regulations, Consumer Protection Law 181/2018, Saudi and UAE in short, GDPR scope and duties, EU cookie consent, store account-deletion rules, WhatsApp opt-in, with sources (checked Dec 2026)
 │   ├── legal-pages.md                    data inventory from the code, privacy policy sections (Arabic/English), terms, cookie policy and banner rules, store pages, versioning
-│   └── rights-retention-consent.md       account deletion across DB, storage and processors, data export, retention jobs, consent records, personal data in logs/analytics/AI, breach note, reply template
+│   └── rights-retention-consent.md       account deletion across DB, storage and processors, data export, retention jobs, consent records, personal data in logs/analytics/AI, breach note, reply template, medical records, children's photos, live location, production data kept out of dev
 └── scripts/
     └── privacy-check.mjs                 read-only privacy checker
 ```

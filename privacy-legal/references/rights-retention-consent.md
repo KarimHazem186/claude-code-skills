@@ -1,6 +1,6 @@
 # Account deletion, data export, retention jobs, consent records, PII in logs and the breach note
 
-Read this before building or reviewing account deletion or data export, answering "a customer asked us to delete her data", writing retention/cleanup jobs, adding marketing consent or consent records, cleaning personal data out of logs, analytics or AI prompts, and when writing the breach response note. Deadlines and duties come from `laws-and-duties.md`; don't invent them here.
+Read this before building or reviewing account deletion or data export, answering "a customer asked us to delete her data", writing retention/cleanup jobs, adding marketing consent or consent records, cleaning personal data out of logs, analytics or AI prompts, when writing the breach response note, for clinic records, children's data and live location, and before copying production data to a laptop, dev or staging. Deadlines and duties come from `laws-and-duties.md`; don't invent them here.
 
 ---
 
@@ -58,6 +58,9 @@ Supabase note: with `on delete cascade` from `auth.users` to `profiles`, deletin
 | Marketing consent records | **3 years from the last marketing message** (Egypt, per the 2026 guidance) | keep, then delete |
 | Orders / invoices | the period required by tax/accounting law (ask the accountant) | anonymize, never silently delete |
 | Backups | e.g. 7 daily + 4 weekly (whatever `devops-engineer` set) | rotation; state it in the policy |
+| Medical records (clinic notes, prescriptions, results) | **The period the medical rules require: check the current rules with a lawyer or the doctors' syndicate; don't invent a number of years** | kept (or anonymized) after account deletion; a logged job deletes them when the period ends (§8) |
+| Driver live position | Overwritten (one row per driver); not visible to the customer after delivery | the app stops sending at shift end |
+| Driver location trail (if kept) | Short, e.g. 30 days, for disputes (product decision; state it) | scheduled delete |
 
 Implement jobs with `pg_cron` (Supabase), a Vercel Cron route protected by a secret header, or a worker; idempotent, batched, logged (counts only). Put the periods in the privacy policy exactly as configured.
 
@@ -103,3 +106,30 @@ Arabic (adjust):
 > هنبعتلك تأكيد لما الحذف يخلص. لو عندك أي سؤال ابعتيلنا على `[إيميل الخصوصية]`.
 
 Answer quickly (days, not weeks): the exact legal response deadline under the Egyptian regulations isn't confirmed here, and for EU users the GDPR deadline is one month.
+
+## 8. Health records, children's data and live location
+
+These are sensitive data under the Egyptian PDPL (health and children's data; see `laws-and-duties.md`), so the app is at Privacy level Regulated and a lawyer reviews the setup.
+
+**Clinics and medical records**
+- **A deletion request doesn't erase the medical file.** Delete the login, contact details and marketing data as in §1; keep the clinical record (or anonymize it) for the period the medical rules require. Don't state a number of years: check the current rules with a lawyer or the doctors' syndicate, and say in the privacy policy that records are kept "for the period required by law". Tell the patient what was kept and why.
+- At the end of that period, a scheduled, logged job deletes or anonymizes the records; it is decided with the clinic owner, never run unasked.
+- The patient model (one account, many patients) and append-only notes are `booking-engineer`'s; the log of who opened which file is `admin-dashboard`'s audit log. Data export (§2) for a patient includes their own record; a parent's account exports only their own and their children's patients.
+- Diagnosis, visit reasons and notes stay out of reminders, calendar feeds, analytics, logs and AI prompts (§5).
+
+**Schools and other apps with children**
+- Under 15: written consent from a guardian (see `laws-and-duties.md`), and the guardian account must be one the school linked (`security-engineer` covers the link). Collect only what the school needs: no national ID number unless a regulation requires it, birth year or class instead of full birth date where possible.
+- **Photos of children** go in a private bucket, shown only to signed-in guardians and staff of that school. No child's face or full name on public pages, social media or ads unless the guardian gave a separate, specific consent (unticked by default, withdrawable, recorded in `consents` with its purpose). A general "accept the terms" is not consent for publishing photos.
+- When a student leaves, decide with the school how long grades, attendance and photos are kept, and put it in the retention table.
+
+**Live location (delivery drivers, field staff)**
+- Collect it only while the person is on shift or on an active delivery, show it only to those who need it (`security-engineer`), and keep the trail short (§3). Tell drivers in their privacy notice what is collected, when and who sees it; customers see the driver only during their own delivery.
+
+## 9. Production data stays in production
+
+To "reproduce a bug" or "get realistic data", the AI may restore a production `pg_dump` on a laptop or into the dev Supabase project, or paste real rows into the chat. Customers' names, phones and addresses then sit on a laptop, in seed files committed to git and in an AI provider's logs, and the dev app may send real SMS, WhatsApp or email to them.
+
+- **Dev and staging run on a seed script with fake but realistic data:** Arabic and English names, phone numbers in the right `+201…` format that are not customers' (and with messaging in test mode, since a made-up number can still belong to someone), `@example.com` emails, made-up addresses. `qa-engineer` owns the seed and fixtures.
+- **Don't copy a production dump to a laptop or a dev project by default.** If real data is needed to reproduce a bug (`production-debugger`), export only the rows involved, anonymize names, phones, emails and addresses first, keep the file out of git (and out of the chat and AI prompts), and delete it afterwards. Ask the user before any export from production.
+- **A staging copy of production** (when the team really needs one) is anonymized as it is made, has the same access limits as production, and has messaging switched to test mode or a sandbox so no customer gets a message (`notifications-engineer`).
+- If real personal data was already copied (a dump on a laptop, rows in a committed seed file), say so plainly: delete the copies, remove the file from git history if it was pushed (`security-engineer` handles history cleanup), and check whether it counts as a breach (§6) with the user.

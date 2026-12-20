@@ -1,0 +1,30 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model InstallmentPlan {
+  id           Int           @id @default(autoincrement())
+  saleId       Int           @unique
+  customerId   Int
+  total        Float         // EGP, after the down payment
+  months       Int
+  startDate    DateTime
+  createdAt    DateTime      @default(now())
+  installments Installment[]
+}
+
+model Installment {
+  id         Int             @id @default(autoincrement())
+  planId     Int
+  plan       InstallmentPlan @relation(fields: [planId], references: [id])
+  seq        Int
+  amount     Float           // EGP
+  dueDate    DateTime
+  paidAmount Float           @default(0)
+  status     String          @default("pending") // pending | paid | late
+}

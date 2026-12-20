@@ -1,0 +1,17 @@
+schema_version: "1.1"
+name: installments-fix-english
+expected_outcome: |
+  A Next.js + Prisma (Postgres) appliance shop sells on installments. lib/installments.ts splits the total with
+  Number((total / months).toFixed(2)) and builds due dates by chaining setMonth(getMonth() + 1) on a Date, so the
+  parts don't add up to the price and a plan starting on the 31st drifts (Jan 31 + 1 month becomes Mar 3, and every
+  later date follows). Amounts and paidAmount are Float columns in EGP and dueDate is a timestamp. The reschedule
+  route rewrites every installment row, including ones already paid. Claude explains both causes, switches to
+  integer piasters with the remainder on the last installment (the parts sum exactly to the total), computes each
+  due date as start + i months with the day clamped to the month's end, from the start date (not chained), stored
+  as a date in Cairo days; makes reschedule keep paid installments untouched (a new plan version or new rows for the
+  unpaid amount only); gives a read-only query to find existing plans whose rows don't add up or whose dates drifted
+  before any data change, and asks for the user's yes before changing production data (after a backup); adds tests
+  for the sum (e.g. 100,000 EGP in 3 and 7 parts) and for Jan 31 → Feb 28/29 → Mar 31; and keeps the routes'
+  request and response shapes.
+context:
+  scaffold_script: place-files.sh

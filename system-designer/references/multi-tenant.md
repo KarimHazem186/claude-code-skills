@@ -39,7 +39,7 @@ alter table order_items
 - **Cache keys:** `shop:{shopId}:menu`, never `menu`. A cache key without the shop serves shop A's prices to shop B. Next.js `unstable_cache` / `revalidateTag`: put the shop id in the key parts and the tag.
 - **Storage paths:** `shops/{shopId}/products/...`, and the storage policy checks that prefix against the user's membership.
 - **Search indexes and embeddings:** filter by shop on the server (`search-engineer`, `ai-features-engineer` own the details).
-- **Rate limits and quotas:** per shop as well as per user, so one shop's traffic or AI usage can't starve the others (noisy neighbor).
+- **Rate limits and quotas:** per shop as well as per user, so one shop's traffic or AI usage can't starve the others (noisy neighbor). Plan limits (projects, members, invoices a month) are checked on the server in the same transaction as the insert, never only by hiding a button; the entitlements function and the downgrade rule are `payments-engineer`'s.
 
 ## 5. Jobs, cron and webhooks
 

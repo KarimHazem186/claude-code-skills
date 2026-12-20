@@ -1,6 +1,6 @@
 # Accounts and sessions
 
-Read this when building or reviewing signup, login, password reset, magic links, email or phone change, social login (Google, Facebook, Apple), invites, custom JWT, or phone-OTP accounts, a redirect after login (`?next=`), or when an account was taken over.
+Read this when building or reviewing signup, login, password reset, magic links, email or phone change, social login (Google, Facebook, Apple), invites, custom JWT, or phone-OTP accounts, a redirect after login (`?next=`), logout or account switching on a shared device, or when an account was taken over.
 
 Setting names in the Supabase dashboard change over time. The steps below say what to look for; check the current Supabase docs for the exact place. Changing these settings is the user's step.
 
@@ -107,3 +107,31 @@ export function safeNext(next, fallback = '/') {
 ```
 
 Tested with node: `//evil.com`, `/\evil.com`, `/\t/evil.com`, `/..//evil.com`, `https://evil.com`, `javascript:alert(1)`, `evil.com` and `null` give the fallback; `/orders?id=1` and `/ar/account#x` pass unchanged; `/%2F%2Fevil.com` stays a path on your site (don't `decodeURIComponent` the result again). Use the same check for every redirect target taken from the request (logout, language switch, "back" links), and in a Supabase `/auth/callback` route on the `next` parameter.
+
+## 8. Logout and account switch on a shared device
+
+A cashier tablet, a clinic reception PC or a family phone is used by several people. After a logout, the next person logs in (or just presses Back) and sees the previous user's orders, patients or cart, because the data is still in the browser: the TanStack Query/SWR cache in memory, a Zustand `persist` store or other localStorage/sessionStorage keys (cart, drafts, profile), and the Next.js client Router Cache, which keeps protected pages after a soft `router.push('/login')`.
+
+On logout, and when a different user signs in on the same browser, clear everything that belongs to the previous user, then load the next page fresh:
+
+```js
+// lib/logout.js (client): names below are this project's; adapt
+export async function logout({ supabase, queryClient, posthog }) {
+  await supabase.auth.signOut();               // or the auth library's sign-out; this also ends the server session
+  queryClient?.clear();                        // TanStack Query: drop every cached query
+  // SWR instead: await mutate(() => true, undefined, { revalidate: false });
+  useCartStore.persist?.clearStorage();        // each Zustand store that uses persist
+  for (const k of Object.keys(localStorage)) { // keys that hold user data carry a prefix, e.g. "u:<userId>:draft"
+    if (k.startsWith('u:')) localStorage.removeItem(k);
+  }
+  sessionStorage.clear();
+  posthog?.reset();                            // analytics: unlink the next visitor from this person
+  window.location.assign('/login');            // a full page load, not router.push: drops the client Router Cache
+}
+```
+
+- **Different user without a logout** (session expired, then someone else signs in): store the last user id, and on sign-in compare it with the new one. If it differs, run the same clearing before showing anything. Keys that hold user data include the user id (`u:<id>:cart`), so a stale key never shows up under the next person.
+- **Protected pages and API responses send `Cache-Control: private, no-store`** so no shared cache or proxy keeps them. Next.js pages that read cookies are rendered per request; check the response headers in a production build (`next build && next start`). Whether the browser's Back button still shows a page from its back/forward cache differs by browser: test it with Back after logout, and if the page shows, re-check the session on `pageshow` (`event.persisted`) and reload.
+- **Keep personal data out of persistent storage** where possible: a cart can hold product ids and quantities, not the customer's name, phone and address. Tokens follow the auth library's defaults (HttpOnly cookies on the web).
+- **Verify:** sign in as user A, open orders and the cart, log out, sign in as user B on the same tab: B sees none of A's data, and the Back button after logout shows the login page, not A's page.
+- Mobile (Expo) logout is `mobile-engineer`'s; the "log out" button and its wording are `ux-designer`'s.

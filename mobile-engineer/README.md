@@ -92,7 +92,7 @@ The difference here is small: the model already knows Expo well. The blind grade
 mobile-engineer/
 ├── SKILL.md                     rules, questions, Mobile levels, modes, self-check
 ├── references/
-│   ├── expo-eas.md              setup, app config and eas.json, signing, EAS Update and runtimeVersion, minimum app version, push, push fallbacks for Huawei and battery savers, deep links, Flutter notes
+│   ├── expo-eas.md              setup, app config and eas.json, signing, EAS Update and runtimeVersion, minimum app version, push, push fallbacks for Huawei and battery savers, deep links, Flutter notes, background location for drivers
 │   ├── store-release.md         accounts and fees, Google Play testing and policies, Apple review rejections, privacy forms, payments (checked Dec 2026)
 │   └── reliability.md           offline and retries, optimistic UI, secure storage, crashes, startup and size, keyboard, OTP autofill, RTL, device test cases
 └── scripts/

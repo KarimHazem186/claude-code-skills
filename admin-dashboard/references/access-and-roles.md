@@ -80,7 +80,7 @@ export const can = (role: Role, p: Permission) => (MATRIX[p] as readonly Role[])
 
 How to show it to the owner (one table, ✅/—, roles as columns, actions in plain words in their language). Use the same `can()` in the UI to hide buttons and menu items; the server check stays.
 
-Scoping beyond role (Operations level): a manager of branch A sees only branch A → every query filters by `staff.branchId` from the session, not from the URL. A multi-tenant SaaS (many companies, per-resource sharing, ABAC) → `system-designer` for the model.
+Scoping beyond role (Operations level): a manager of branch A sees only branch A → every query filters by `staff.branchId` from the session, not from the URL. **The same rule for people assigned to records, at any level:** a teacher reads and writes only students in classes assigned to them (`teacher_classes(teacher_id, class_id)`), a doctor sees only patients with a booking with them unless the owner grants more, a driver only orders assigned to them. The scope comes from an assignment table in the DB, joined in the same query or update as the action (`… WHERE id = $1 AND EXISTS (select 1 from students s join teacher_classes tc using (class_id) where s.id = grades.student_id and tc.teacher_id = $me)`, 0 rows → 403/404), and in RLS when the client reads directly; never from a class id or patient id in the URL. Assignments are changed by owner/manager only and audited. Published grades and medical-file reads: [audit-and-dangerous-actions.md](audit-and-dangerous-actions.md) §9–10. A multi-tenant SaaS (many companies, per-resource sharing, ABAC) → `system-designer` for the model.
 
 ## 4. Role rules (Team level and up)
 

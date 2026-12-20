@@ -95,7 +95,7 @@ The blind grader preferred the skill's answer in all 5. Without the skill, the c
 booking-engineer/
 ├── SKILL.md                                  rules, questions, calendar levels, modes, self-check
 ├── references/
-│   ├── no-double-booking-and-states.md       tables, btree_gist + EXCLUDE, the blocked range trigger, Prisma and Supabase code, "just taken" errors, capacity, holds, states, waitlist offers, cancel, reschedule, no-show
+│   ├── no-double-booking-and-states.md       tables, clinic patients and append-only notes, btree_gist + EXCLUDE, the blocked range trigger, Prisma and Supabase code, "just taken" errors, capacity, holds, states, waitlist offers, cancel, reschedule, no-show
 │   ├── time-and-availability.md              timestamptz and Africa/Cairo, Egypt's summer time, tz libraries, the DST test, the slot algorithm, holidays and Ramadan, migrating off naive timestamps
 │   └── reminders-and-calendar-sync.md        which message and when, the reminders table and job, quiet hours, ICS feeds, Google Calendar, the admin calendar
 └── scripts/

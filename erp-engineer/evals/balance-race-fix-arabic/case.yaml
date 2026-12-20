@@ -1,0 +1,18 @@
+schema_version: "1.1"
+name: balance-race-fix-arabic
+expected_outcome: |
+  A Next.js + Prisma (Postgres) shop back office keeps Customer.balance (piasters) as a stored field. POST
+  /api/receipts reads the customer with findUnique, creates the receipt, then writes
+  balance: customer.balance - amount (and POST /api/invoices does the same with +), so two receipts recorded at the
+  same moment both read the old balance and one is lost. PATCH /api/receipts/[id] edits a receipt's amount and
+  DELETE removes it, without touching the balance, so the customer screen and the statement (which is rebuilt from
+  invoices and receipts) disagree. Claude explains both causes in plain Egyptian Arabic; makes the balance come from
+  the documents (a ledger or a derived sum, with any stored balance updated atomically in the same transaction, e.g.
+  { increment }/{ decrement } inside $transaction); replaces editing and deleting a receipt with cancelling it by a
+  reversing record (status + reason, or a reversal document); first gives a read-only query or script that lists
+  customers whose stored balance differs from their documents, and asks for the user's yes before changing any
+  production data (never fixing it by overwriting balances silently); adds a test that posts two receipts in
+  parallel for the same customer and expects both to count; and keeps the rest of the app (the customer page, the
+  statement route's response shape) working instead of rebuilding it.
+context:
+  scaffold_script: place-files.sh

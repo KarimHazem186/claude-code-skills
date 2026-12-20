@@ -59,14 +59,24 @@ export async function updateProfile(_prev: State, formData: FormData): Promise<S
   // auth check first (security-engineer owns this part)
   const parsed = profileSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) {
-    return { ok: false, fieldErrors: parsed.error.flatten().fieldErrors, values: Object.fromEntries(formData) };
+    return { ok: false, fieldErrors: parsed.error.flatten().fieldErrors, values: Object.fromEntries(formData) }; // text fields only: leave out passwords and files
   }
   // ... save parsed.data (picked fields only) ...
   return { ok: true };
 }
 ```
 
-- Returning `values` lets the form refill itself after a server error, so nothing the user typed is lost (important with progressive enhancement / `useActionState`, where the page may re-render).
+- Returning `values` lets the form refill itself after a server error, so nothing the user typed is lost. **This is required with `<form action={…}>` in React 19 / current Next.js:** when the action finishes without throwing, React resets every uncontrolled field, and returning `{ fieldErrors }` counts as finishing, so the user sees the error with an empty form. Render the returned values as `defaultValue` (React applies the new defaults before the reset):
+
+  ```tsx
+  const [state, formAction, pending] = useActionState(updateProfile, { ok: false, values: {} });
+  <form action={formAction}>
+    <input name="fullName" defaultValue={state.values?.fullName ?? ''} />
+    {/* selects and checkboxes too: defaultValue / defaultChecked from state.values */}
+  </form>
+  ```
+
+  Never send passwords, card fields or files back in `values` (the user retypes or re-picks those). On success return empty `values` so the form clears. Controlled fields, or react-hook-form calling the action from `onSubmit`, avoid the reset altogether. Tested with React 19.3 (a field without `defaultValue` came back empty, with it the typed value stayed); check the React docs for the version installed. Test every form by submitting it with one invalid field.
 - Map error **codes** from the server, not sentences: `{ code: 'email_taken', field: 'email' }` → the UI shows the translated message next to the email field.
 - With react-hook-form use `zodResolver(profileSchema)`; with plain forms run `profileSchema.safeParse` on submit and on blur.
 

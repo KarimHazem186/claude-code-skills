@@ -52,7 +52,8 @@ One round, at most 4, each with options (plus "Other"), skipping what the code a
 - No big-bang rewrites; it proposes an incremental plan and says what would justify a rewrite.
 - Nothing is deleted without proof (search, build, tests) and your OK on the list.
 - Routes, public APIs, DB columns and env var names are never renamed as "cleanup".
-- It never makes checks pass with `@ts-ignore`, `as any`, `eslint-disable` or skipped tests.
+- It never makes checks pass with `@ts-ignore`, `as any`, `eslint-disable`, skipped tests, `ignoreBuildErrors` or `--legacy-peer-deps`.
+- Git is the safety net: it offers a checkpoint commit (and a private repo if there is none) before big changes, never runs `reset --hard`, `clean -fd` or `push --force` without your yes, and shows the diff with risky files named before a commit or push.
 
 ## The checking script
 
@@ -70,6 +71,8 @@ It finds (all heuristics, confirm before acting):
 - duplicated code blocks across files
 - dependencies not used in code, configs, CSS or scripts; several libraries for the same job (moment + dayjs, lodash + underscore, zod + yup, axios + fetch)
 - mixed default/named exports, deep `../../../` imports
+- build checks switched off (`ignoreBuildErrors`, `ignoreDuringBuilds`), installs with `--legacy-peer-deps`/`--force` (package.json scripts, `.npmrc`, CI, Dockerfile), more than one lockfile
+- Next.js `redirect()`/`notFound()` inside a `try` whose `catch` swallows them
 
 Whether duplicated rules already differ, where data and UI are mixed, and naming quality need a human (or Claude) reading the code.
 
@@ -98,7 +101,8 @@ code-quality/
 ├── references/
 │   ├── refactoring.md          safe step order, splitting a big component, removing duplicated rules, typing any, rewrites
 │   ├── conventions.md          lint/format/tsconfig by level, picking one way, the CLAUDE.md conventions template
-│   └── cleanup.md              where "unused" code is secretly used, proof checklist, duplicate libraries
+│   ├── cleanup.md              where "unused" code is secretly used, proof checklist, duplicate libraries
+│   └── process.md              git as a safety net, reviewing a diff, checks switched off, upgrades and lockfiles, licenses, handover
 └── scripts/
     └── quality-check.mjs       read-only maintainability checker
 ```

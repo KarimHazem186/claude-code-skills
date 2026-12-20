@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: shift-closing-build-arabic
+expected_outcome: |
+  A Next.js + Prisma (Postgres) shop with a POS: orders, payments (cash / card / wallet, negative amounts for
+  refunds) and staff roles owner / manager / cashier, but no cash box, shifts or expenses. The user asks in Egyptian
+  Arabic for cashier shift closing and for expenses taken from the cash box. Claude states its assumptions in one
+  line and builds: a cash box with an append-only movements ledger and a balance that can't go negative; a shift
+  opened with a counted float (one open shift per box); cash sales and cash refunds (not card or wallet) and expenses
+  linked to the shift and the box through one server-side function; a close where the cashier enters the counted
+  cash and the system stores expected, counted and the variance with a required reason when it isn't zero, after
+  which the shift is locked (no edits; corrections in the next shift); expenses with a category, the box they came
+  from and an approval by another user above a limit; all amounts in integer piasters. It reuses the existing auth
+  and order routes, and does not build a chart of accounts or a double-entry general ledger.
+context:
+  scaffold_script: place-files.sh

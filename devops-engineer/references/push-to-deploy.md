@@ -201,6 +201,16 @@ Rules:
 - **Back up before a risky migration** (a big table change, dropping anything): run `backup-db.sh` or take a provider snapshot first.
 - Long data backfills run as a separate job, not inside the deploy.
 
+**Migration files are the only source of truth.** Tables, columns, indexes, RLS policies, functions and triggers change only through migration files committed to git. A column added in the Supabase table editor or SQL editor, or SQL the AI ran through an MCP server or CLI, exists in one database only: the next deploy fails, or new code hits a missing column in production.
+- **Never edit or delete a migration that has run on any shared database** (staging, production, a teammate's dev project), whatever the tool. The tool records it as applied and never runs it again, so production silently keeps the old schema. To change it, add a new migration.
+- **Changed something in the dashboard?** Capture it as a new migration before the next deploy, then commit it:
+  - Supabase CLI: `supabase db pull` writes the remote schema changes into a new file under `supabase/migrations`; `supabase db diff -f <name>` saves a diff as a migration; `supabase migration list` shows local files next to what each database has applied. Flags for choosing the remote database changed between CLI versions (`--linked` vs `--remote`): check `supabase <command> --help`.
+  - Prisma: put the same change in `schema.prisma`, create the migration on the dev database (`prisma migrate dev --name <name>`), then mark it as already applied on the database that has it (`prisma migrate resolve --applied <full_folder_name>`) so deploy doesn't run it twice (Prisma's "patching and hotfixing" guide). `prisma db pull` shows what the database really has; `prisma migrate diff` prints the SQL between two states (its flags changed between major versions: check `--help`).
+  - Drizzle: `drizzle-kit pull` to see the real schema, then a new generated migration.
+- **Drift check before deploy:** `prisma migrate status` (or `supabase migration list`) against staging/production from CI shows pending, failed or unknown migrations. Anything unexpected: stop and show the user.
+- **If Prisma reports drift and offers to reset the database ("all data will be lost"), stop and tell the user.** Accept a reset only on a throwaway local database; on anything else, capture the drift as above.
+- RLS policies made in the dashboard are invisible in code review: pull them into a migration too (the policy rules themselves are `security-engineer`'s).
+
 **Big live tables (Speed tier M and up, or any table with a few million rows):** most `ALTER TABLE` statements take Postgres's strongest lock (ACCESS EXCLUSIVE). Even a fast one waits behind a long-running query, and while it waits every read and write on that table queues behind it: the site is down during a "zero-downtime" deploy.
 
 | Change | Safe way (Postgres) |

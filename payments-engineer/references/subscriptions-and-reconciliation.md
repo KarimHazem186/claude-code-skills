@@ -42,6 +42,40 @@ export function hasAccess(s: Subscription | null, now = new Date()) {
 
 **Never grant access from the success redirect.** The redirect page shows "activating…"; the subscription row is created/updated only from verified webhooks (or a server-side fetch of the subscription).
 
+### 2b. Plan limits and features (entitlements)
+
+`hasAccess` says whether the customer pays; it doesn't say what their plan allows ("Free: 3 projects, 1 member, 100 invoices a month"). AI usually hides the button in the UI only, so the API happily creates a 4th project, and two requests at the same time both pass a `count < 3` check.
+
+- **One server function** reads limits and features from a `plans` table (or config on the server), never from the client: `entitlements(org) → { plan, maxProjects, maxMembers, features: { exports: true, … } }`. It uses `hasAccess` (an ended subscription falls back to the free plan's limits). Every create endpoint and every gated API or server action calls it; the UI uses the same result only to show or hide buttons.
+- **The count check and the insert can't race.** Either lock the org row in the same transaction, or keep a counter that only a conditional update can raise:
+
+```sql
+-- A: lock the org, then count and insert in one transaction
+begin;
+select 1 from orgs where id = $1 for update;                 -- a second request waits here
+select count(*) from projects where org_id = $1;             -- app: if count >= limit → rollback, "upgrade" message
+insert into projects (org_id, name) values ($1, $2);
+commit;
+
+-- B: a usage counter with a CHECK and a conditional update (one statement)
+alter table orgs add column projects_used int not null default 0 check (projects_used >= 0);
+update orgs o set projects_used = (select count(*) from projects p where p.org_id = o.id);  -- backfill in the same migration
+with u as (
+  update orgs o set projects_used = projects_used + 1
+  from plans p
+  where o.id = $1 and p.code = o.plan and o.projects_used < p.max_projects
+  returning o.id
+)
+insert into projects (org_id, name) select id, $2 from u;   -- 0 rows inserted → over the limit
+-- delete lowers the counter in the same statement:
+with d as (delete from projects where id = $1 and org_id = $2 returning org_id)
+update orgs set projects_used = projects_used - 1 where id in (select org_id from d);
+```
+
+  Tested on Postgres 16 with two parallel sessions at 2 of 3: a plain count-then-insert let both in (4 projects); A and B each stopped at 3. For monthly quotas (invoices, AI calls), keep the counter per org and period (`unique (org_id, period)`). Supabase: supabase-js has no transactions, so put A or B in a SQL function and call it with `.rpc()`. Prisma: A needs the interactive form `$transaction(async (tx) => …)` (the array form can't branch on the count) with `tx.$queryRaw` for the `for update`; B is one `$executeRaw`, check the returned row count.
+- **Downgrades and trial end need a written rule.** Decide what happens to what is over the new limit and show it **before** the customer confirms a downgrade ("You have 8 members; Free allows 1. The other 7 keep read-only access until you upgrade"). The safe default: nothing is deleted, extras become read-only or locked, creating more is blocked until under the limit, and paid features turn off at period end (when the downgrade takes effect). Never delete customer data because a plan ended.
+- Test: call the create API directly at the limit (it refuses), fire two creates in parallel at limit − 1 (only one succeeds), downgrade a test org (nothing is deleted, the over-limit message shows).
+
 ## 3. Events to handle (concepts)
 
 | Concept | What you do |

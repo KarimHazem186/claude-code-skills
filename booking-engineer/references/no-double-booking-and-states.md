@@ -1,6 +1,6 @@
 # Data model, no double booking, capacity, holds, states, cancel and no-show
 
-Read this before writing or reviewing the bookings table, the route or action that creates a booking, anything that changes a booking's status (confirm, cancel, reschedule, no-show, expire), deposits, classes with seats, or a waitlist. Taking the payment itself belongs to `payments-engineer`; sending messages to `notifications-engineer`; who may press which admin button to `admin-dashboard`. ORM APIs change between versions: check current docs (Prisma, Supabase, Mongoose; checked 2026-12).
+Read this before writing or reviewing the bookings table, the route or action that creates a booking, anything that changes a booking's status (confirm, cancel, reschedule, no-show, expire), deposits, classes with seats, a waitlist, or clinic patients and their notes. Taking the payment itself belongs to `payments-engineer`; sending messages to `notifications-engineer`; who may press which admin button to `admin-dashboard`. ORM APIs change between versions: check current docs (Prisma, Supabase, Mongoose; checked 2026-12).
 
 The SQL below was run on Postgres 16 (btree_gist, EXCLUDE, the partial unique index, the trigger, the expire-then-insert transaction, two concurrent sessions and the waitlist offer function and trigger). The Prisma and supabase-js error shapes were **not** run; test them in the project.
 
@@ -104,6 +104,52 @@ A partial unique index is enough and works on MySQL-like setups too (MySQL has n
 ```sql
 create unique index bookings_active_slot on bookings (resource_id, starts_at) where status in ('held','confirmed');
 ```
+
+### Clinics: the account is not the patient, and clinical notes are never edited in place
+
+AI makes `phone` unique on patients, or treats the signed-in user as the patient. A mother booking for three children, or a family sharing one number, then gets one merged history, and the doctor reads the wrong person's allergies. **One account (the phone that books and receives reminders) has many patients**; bookings and records point at the patient id. **Clinical notes are append-only:** a correction is a new note that points at the old one, with its author, time and reason, so what was first written is never lost.
+
+```sql
+-- the account (auth user, the phone that books) is not the patient
+create table patients (
+  id          bigint generated always as identity primary key,
+  account_id  uuid references auth.users on delete set null, -- who books and gets reminders; many patients per account
+  full_name   text not null,
+  birth_year  int  check (birth_year between 1900 and 2100),
+  relation    text not null default 'self' check (relation in ('self','child','parent','spouse','other')),
+  created_at  timestamptz not null default now()
+);                                                   -- no unique on phone or name: families share both
+create index patients_account on patients (account_id);
+alter table bookings add column patient_id bigint references patients;   -- bookings and records point at the patient
+alter table resources add column staff_user_id uuid references auth.users; -- the doctor's login, for kind = 'staff'
+
+-- clinical notes: append-only; a correction is a new row pointing at the old one
+create table clinical_notes (
+  id           bigint generated always as identity primary key,
+  patient_id   bigint not null references patients,
+  booking_id   bigint references bookings,
+  author_id    uuid   not null default auth.uid(),
+  body         text   not null,
+  corrects_id  bigint references clinical_notes,     -- set when this note corrects an earlier one
+  reason       text,                                 -- why it was corrected
+  created_at   timestamptz not null default now(),
+  check (corrects_id is null or reason is not null)
+);
+create function clinical_notes_append_only() returns trigger language plpgsql as $$
+begin raise exception 'clinical notes are append-only: add a correction instead'; end $$;
+create trigger clinical_notes_no_change before update or delete on clinical_notes
+  for each row execute function clinical_notes_append_only();
+-- what the doctor sees by default: notes that no later note corrects (the history stays one click away)
+create view clinical_notes_current with (security_invoker = true) as
+  select n.* from clinical_notes n
+  where not exists (select 1 from clinical_notes c where c.corrects_id = n.id);
+```
+
+Run on Postgres 16: three patients on one account; `update` and `delete` on a note are refused; a correction without a reason is refused; the current view shows the correction and the history keeps both; deleting the login account keeps the patient and notes with `account_id` null.
+
+- **Who sees a patient file:** a doctor sees only patients who have a booking with them (`bookings.resource_id` → `resources.staff_user_id`), unless the owner grants more. Staff open a file **only through `admin-dashboard`'s logged `open_patient_file`** (its §9 read log): it checks that scope, writes who, which patient and when, then returns the file. Staff get **no direct `select` policy** on `patients` or `clinical_notes` (adding a note also goes through a server function), or the browser reads around the log. `security-engineer` reviews the grants.
+- **"Delete my account"** removes the login and contact data; medical records are kept or anonymized for the period the rules require. That period isn't set here: `privacy-legal` covers it (check the current rules with a lawyer or the doctors' syndicate). Removing records when that period ends is a separate, logged job, the only thing allowed past the trigger.
+- Reminders and calendar feeds still carry no diagnosis or notes (§7, §8 in SKILL.md).
 
 ---
 

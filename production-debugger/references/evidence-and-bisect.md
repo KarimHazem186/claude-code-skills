@@ -48,6 +48,28 @@ Quote the smallest part of the log line that proves the point, with:
 
 If logs contain request bodies, tokens or full user objects, list that as a next step (privacy in logs), not as part of this fix unless asked.
 
+### Production rows to reproduce locally
+
+When the bug needs production's data shape (an Arabic name with tashkeel, a null, an old row), copy **only the rows involved**, masked **before** they leave production, never a full `pg_dump` restored on a laptop or into the dev project (real customers' data ends up on a weaker machine, in git and in chat, and a dev app can message real people).
+
+```sql
+-- read-only, only the columns and rows the bug needs; masked in the SELECT itself
+BEGIN READ ONLY;
+SELECT o.id, o.status, o.total_piasters, o.created_at,
+       left(c.name, 1) || '***'                         AS name,      -- keeps the first (Arabic) letter
+       'user' || c.id || '@example.com'                 AS email,
+       left(c.phone, 4) || '******' || right(c.phone, 2) AS phone,
+       NULL                                              AS address
+FROM orders o JOIN customers c ON c.id = o.customer_id
+WHERE o.id IN (1234, 1235);
+ROLLBACK;
+```
+
+- If the bug depends on the exact text (tashkeel, ة/ه, a very long name, emoji), keep that one field's shape with made-up words of the same kind, or ask the user before keeping it.
+- Save the result in a git-ignored folder (or a test fixture with the masked values only), never in `seed.sql`, a committed file with real values, or the chat.
+- Delete the local copy once the regression test (with masked or made-up values) is in place, and say so in the incident note.
+- Dev and staging must not send real SMS/WhatsApp/email while you reproduce (test mode or a sink: `qa-engineer`, `notifications-engineer`).
+
 ## 4. Finding what changed
 
 1. **Last good vs first bad:** the last deploy that worked and the one that broke (deploy history, user's "since yesterday").

@@ -61,6 +61,27 @@ Don't create a generic `<DataTable>` or `useEverything()` for one page. Extract 
 | `.then()` with no `.catch()` / un-awaited promise | `await` inside a try at the right level, or `void` + explicit `.catch` with a comment |
 | `throw "string"` | `throw new AppError('ORDER_NOT_FOUND', …)` or a typed result |
 | API route returns 200 with `{ error }` | Correct status code + one error shape the client understands |
+| Next.js `redirect()` / `notFound()` inside `try` (server action, route, page) | Call it **after** the try/catch, or rethrow at the top of the catch (below) |
+
+**`redirect()` and `notFound()` work by throwing.** Inside a `try`, the `catch` swallows them: the order is saved, but the user sees "Something went wrong" (or `NEXT_REDIRECT`) and submits again, creating a duplicate. The same applies to `permanentRedirect()`.
+
+```ts
+'use server';
+import { redirect } from 'next/navigation';
+
+export async function createOrder(formData: FormData) {
+  let orderId: string;
+  try {
+    orderId = await saveOrder(formData);   // only the work that can fail
+  } catch (err) {
+    logger.error('createOrder failed', { err });
+    return { ok: false, error: 'SAVE_FAILED' } as const;
+  }
+  redirect(`/orders/${orderId}`);        // outside the try
+}
+```
+
+If the call must stay inside the `try` (a helper deep inside that calls `notFound()`), call `unstable_rethrow(err)` from `next/navigation` as the first line of the `catch`. Recent Next.js docs list it (marked unstable); check that your installed version exports it. Don't import `isRedirectError` from Next.js internal paths: they move between versions. `quality-check.mjs` flags the swallowed case as `redirect-in-try`.
 
 The text users see is `ux-designer`'s; what must not be logged (tokens, passwords, personal data) is `security-engineer`'s.
 

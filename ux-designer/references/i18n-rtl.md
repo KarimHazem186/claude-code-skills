@@ -91,6 +91,23 @@ new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(-1, 'day');   //
 - Dates stored in UTC, shown in the user's time zone. Calendars: Gregorian by default; ask if Hijri dates are needed.
 - Phone numbers, codes, IDs and emails inside Arabic text: wrap in `<bdi>` or `dir="ltr"` so `+20 10 1234 5678` doesn't flip.
 
+**Hydration mismatches (Next.js and other server-rendered apps).** The server (UTC on Vercel and most hosts) and the browser (Cairo) render the same component. If they produce different text, React reports a hydration error, re-renders that part in the browser, and the time shown jumps by 2–3 hours. Common causes and fixes:
+
+- **Set the time zone in next-intl's config** so the server and the browser format dates the same way. Without it, next-intl uses the time zone of whatever runtime renders (the server's zone on the server):
+
+  ```ts
+  // i18n/request.ts
+  export default getRequestConfig(async ({ requestLocale }) => {
+    // ... locale and messages as before
+    return { locale, messages, timeZone: 'Africa/Cairo', now: new Date() };   // or the user's saved zone
+  });
+  ```
+
+  `NextIntlClientProvider` rendered from a Server Component inherits `timeZone` and `now` (check the current next-intl docs for your major version). `now` keeps relative times ("5 minutes ago") the same in both renders. With plain `Intl`, always pass `timeZone` (as in the sample above).
+- **Never read changing or browser-only values while rendering** a server-rendered component: `new Date()`/`Date.now()` (the two renders happen at different moments; use next-intl's `useNow()` or a date passed from the server), `Math.random()`, `window`, `localStorage`/`sessionStorage` (theme, cart count), `navigator`. Use `useId()` for element ids; read browser-only values in `useEffect` after mount (show a neutral placeholder until then), or render that piece only on the client.
+- `suppressHydrationWarning` only on a single element whose text must differ (one timestamp), never on a wrapper to hide the error.
+- Check: open the page with the browser's time zone different from the server's (DevTools → Sensors → Location has a time zone override, or change the computer's setting) and look for hydration errors in the console.
+
 ---
 
 ## 5. Direction (RTL)
@@ -172,6 +189,13 @@ export default function GlobalError({ error, reset }: { error: Error & { digest?
 - Truncation: `truncate`/`line-clamp` work, but check the ellipsis side in RTL.
 - Text expansion: English → Arabic is often similar length, English → German/French can be +30%. Don't design buttons that only fit the English word.
 
+**Licenses of fonts, icons, images and templates.** Copied commercial Arabic fonts and images taken from Google Images are common in client projects and lead to takedown notices or claims against the client.
+- **Fonts:** use fonts with an open license (the ones above are on Google Fonts under the SIL Open Font License; check each font's license file) unless the client shows a purchased license that covers web use (and app embedding, if it goes in a mobile app or PDF). A font file found on a "free download" site is not a license.
+- **Icons:** use the project's icon set and keep its license file; some sets require attribution or have different terms for paid packs (read the license).
+- **Photos and illustrations:** only images the client owns, bought stock, or a source whose terms allow this use (read the current terms of free stock sites; some uses, such as logos or reselling the image, are excluded). Never from Google Images or a competitor's site. Keep a short list of where each image came from.
+- **Templates and UI kits** (ThemeForest/Envato and similar): one purchased license usually covers one end product; reusing it for several clients needs one license each (check the license type bought).
+- Don't decide licensing for the client: list what you used and where it came from, and say what needs a purchased license. Code and dependency licenses are `code-quality`'s.
+
 ---
 
 ## 7. Search in Arabic
@@ -252,13 +276,30 @@ export async function htmlToPdf(html: string): Promise<Uint8Array> {
 
 ```ts
 // app/api/orders/[id]/invoice/route.ts: load the order and check the user may see it (security-engineer), then:
+import { contentDisposition } from '@/lib/content-disposition';   // helper below
 const pdf = await htmlToPdf(renderInvoiceHtml(order));      // HTML built with escaping, see below
 return new Response(pdf, { headers: {                       // if TypeScript rejects the type: new Uint8Array(pdf)
   'Content-Type': 'application/pdf',
-  'Content-Disposition': `attachment; filename="invoice-${order.number}.pdf"`,
+  'Content-Disposition': contentDisposition(`فاتورة-${order.number}.pdf`, `invoice-${order.number}.pdf`),
 } });
-// Express: res.type('application/pdf').send(Buffer.from(pdf))
+// Express: res.type('application/pdf').set('Content-Disposition', contentDisposition(...)).send(Buffer.from(pdf))
 ```
+
+**Arabic file names in downloads.** HTTP headers can't carry raw Arabic. `filename="فاتورة-1024.pdf"` makes the web `Response` throw ("Cannot convert argument to a ByteString") and Node's `res.setHeader` throw ("Invalid character in header content"), so every invoice, export or report download fails with a 500. Send an ASCII fallback plus the UTF-8 name (RFC 6266 / 5987); browsers use the UTF-8 one:
+
+```ts
+// lib/content-disposition.ts. asciiName: built from ids only; name: the real name, Arabic allowed
+export function contentDisposition(name: string, asciiName: string) {
+  const ascii = asciiName.replace(/[^\w.\-]/g, '_');                       // letters, digits, _ . - only
+  const utf8 = encodeURIComponent(name.replace(/[\r\n"\\\/]/g, ''))       // no line breaks, quotes or slashes
+    .replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase()); // encodeURIComponent leaves these
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${utf8}`;
+}
+// contentDisposition('فاتورة عمر (2).pdf', 'invoice-1024.pdf')
+// → attachment; filename="invoice-1024.pdf"; filename*=UTF-8''%D9%81...%20%282%29.pdf
+```
+
+Never put a raw Arabic name or anything the user typed (a customer or product name) straight into a header. Tested on Node 24: the raw Arabic header throws in both `new Response` and `http`; this form is accepted by both and decodes back to the original name. Admin exports (CSV/Excel) use the same helper.
 
 - **`page.pdf()` returns a `Uint8Array` in recent Puppeteer versions** (older ones returned a Node `Buffer`). It is not a `Buffer`: Express `res.send(pdf)` would send it as JSON, so wrap it with `Buffer.from(pdf)`; a web `Response` takes it as it is. Check the type in the version you install.
 - **Customer data goes into the HTML escaped.** Use a template engine that escapes by default (Handlebars `{{ }}`, EJS `<%= %>`) or React's `renderToStaticMarkup` (check it is allowed where you call it in your Next.js version); never build the HTML by string concatenation. A customer named `<img src="http://169.254.169.254/…">` or `<iframe src="http://localhost:…">` would otherwise make the PDF server fetch internal addresses for the attacker (SSRF) and print the answer into the PDF.

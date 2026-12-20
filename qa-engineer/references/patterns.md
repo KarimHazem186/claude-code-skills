@@ -230,6 +230,37 @@ if (!okHost && !okName) throw new Error('Refusing to run tests: DATABASE_URL is 
 - Reset options: `supabase db reset` (local), `prisma migrate reset --force` (test DB only), a transaction per test rolled back in `afterEach`, or truncate tables in `beforeEach`.
 - `.env.test` holds only test values (Stripe `sk_test_`, Supabase local keys) and is committed only if it has no real secrets; otherwise `.env.test.example`.
 
+**Seed data, not a production copy.** A `pg_dump` of production restored on a laptop or into the dev project puts real names, phones and addresses in places with weaker protection (a laptop, seed files in git, the chat), and a dev app with real numbers can message real customers. Instead, a seed script committed to the repo (`supabase/seed.sql`, `prisma/seed.ts`) that runs after every reset:
+
+```ts
+// prisma/seed.ts: fake but realistic; run only against local/test databases (guard above)
+import { PrismaClient } from '@prisma/client';
+import { faker } from '@faker-js/faker';
+
+const db = new PrismaClient();
+faker.seed(42); // same data on every run
+
+async function main() {
+  const names = ['عمر عبد الرحمن', 'مريم السيد', 'محمود إبراهيم', 'فاطمة الزهراء علي', 'يوسف'];
+  for (let i = 0; i < 50; i++) {
+    await db.customer.create({ data: {
+      name: names[i % names.length],
+      email: `customer${i}@example.com`,
+      phone: null, // or numbers from the SMS provider's test-number list; see below
+      address: `${faker.number.int({ min: 1, max: 200 })} شارع التحرير، الدقي، الجيزة`,
+    } });
+  }
+  // plus the shapes production really has: a very long name, an empty optional field,
+  // tashkeel (مُحَمَّد), Arabic-Indic digits (٠١٢), an order from before the last migration
+}
+
+main().finally(() => db.$disconnect());
+```
+
+- **Messages stay inside the test environment.** A made-up `+2010…` number may belong to a real person. Dev and test use the provider's test mode or test numbers, or a sink (a log line, a local mail catcher such as Mailpit or Supabase local's mail viewer; check the current docs), never the live sender (`notifications-engineer`).
+- Need production-shaped data for one bug? Copy only the rows involved, masked (`production-debugger`), not a dump.
+- Check the faker API against the installed version's docs before copying.
+
 ---
 
 ## 6. pytest quick notes

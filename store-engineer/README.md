@@ -99,7 +99,8 @@ store-engineer/
 │   ├── pricing-stock-orders.md           integer money, computeTotals, VAT on the delivery fee, atomic stock in Prisma / SQL / Mongoose / Supabase, reservations, restore once, staff and import stock edits, sales on other channels, order states, COD
 │   ├── coupons-shipping-couriers.md      coupon tables and atomic counting, shipping zones, Egyptian address fields, Bosta and Aramex facts, courier webhooks, COD settlement
 │   ├── returns-tax-import.md             returns and refunds, VAT, invoices and credit notes, ETA e-invoice / e-receipt, catalog, cart merge, Excel/CSV import
-│   └── balances-and-signup-offers.md     store credit, gift cards and points as a ledger with an atomic spend, first-order and referral offers that one person can't farm
+│   ├── balances-and-signup-offers.md     store credit, gift cards and points as a ledger with an atomic spend, first-order and referral offers that one person can't farm
+│   └── restaurant-and-own-delivery.md    menu options priced on the server, opening hours / pause / sold out, delivery areas and pins, driver claims, proof of delivery, driver cash (العهدة)
 └── scripts/
     └── store-check.mjs                   read-only store checker
 ```

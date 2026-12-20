@@ -89,6 +89,22 @@ export function detectType(buf) {
 ```
 
   A library such as `file-type` covers more formats; ask before adding the dependency.
+- **Strip EXIF/GPS from user photos before storing them.** A photo taken on a phone usually carries the GPS position where it was taken (often the seller's or patient's home), the phone model and the time. Anyone who downloads a listing, avatar or review photo can read it. Re-encode on the server; with `sharp` (often already installed with Next.js; check `package.json`, and ask before adding it), metadata is dropped unless you call `withMetadata()`/`keepExif()`:
+
+```js
+import sharp from 'sharp';
+
+export async function cleanPhoto(buf) {            // buf: the upload, after detectType() accepted it
+  return sharp(buf, { limitInputPixels: 40_000_000 }) // refuse "decompression bomb" images
+    .rotate()                                      // apply the EXIF orientation to the pixels first
+    .resize({ width: 2000, height: 2000, fit: 'inside', withoutEnlargement: true })
+    .webp({ quality: 80 })                         // re-encoded output: no EXIF, GPS, XMP or ICC
+    .toBuffer();
+}
+// store cleanPhoto(buf) under <user_id>/<uuid>.webp; never store the original
+```
+
+  Tested with sharp 0.35: a JPEG with GPS EXIF came out with no EXIF/XMP/ICC; without `.rotate()` a portrait phone photo is stored sideways; adding `.withMetadata()` keeps the EXIF (don't). If the browser uploads straight to Supabase Storage, upload to a private `incoming/` path and have a server route or function clean it into the real path (re-encoding in the browser with a canvas also drops EXIF, but the server copy is the one to trust). Check the current sharp docs for option names in the installed version. PDFs and documents keep their own metadata (author, software); if that matters, say so rather than promise it's gone.
 - **Serve user files as downloads** (`Content-Disposition: attachment`, plus `X-Content-Type-Options: nosniff`) unless they are images you re-encoded (resizing through an image library re-encodes; see `speed-engineer` for image handling). Supabase: `createSignedUrl(path, 60, { download: true })`.
 - **Public buckets get no `select` policy on `storage.objects`.** Public URLs work without one, and a select policy lets anyone **list** every file name (which often contain names, IDs or order numbers).
 - **Signed URLs last minutes, not days:** `createSignedUrl(path, 60)` (seconds) when the page opens the file. A signed URL valid for a year is a public link.

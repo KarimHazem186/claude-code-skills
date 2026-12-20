@@ -1,0 +1,41 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Branch {
+  id     Int     @id @default(autoincrement())
+  name   String
+  orders Order[]
+}
+
+model Product {
+  id         Int    @id @default(autoincrement())
+  name       String
+  pricePiasters Int
+  stock      Int    @default(0)
+}
+
+model Order {
+  id         Int       @id @default(autoincrement())
+  branchId   Int
+  branch     Branch    @relation(fields: [branchId], references: [id])
+  cashierId  String
+  totalPiasters Int
+  status     String    @default("paid") // paid | refunded
+  createdAt  DateTime  @default(now())
+  payments   Payment[]
+}
+
+model Payment {
+  id         Int      @id @default(autoincrement())
+  orderId    Int
+  order      Order    @relation(fields: [orderId], references: [id])
+  method     String   // cash | card | wallet
+  amountPiasters Int  // negative for refunds
+  createdAt  DateTime @default(now())
+}

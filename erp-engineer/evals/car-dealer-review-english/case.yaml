@@ -1,0 +1,17 @@
+schema_version: "1.1"
+name: car-dealer-review-english
+expected_outcome: |
+  Claude reviews the finance part of a Next.js + Prisma (Postgres) car dealer system read-only before go-live and
+  reports with severity and file:line evidence: POST /api/cheques records post-dated cheques with status 'cleared'
+  and marks the sale paid on entry, and the bounce route deletes the receipt and nulls the link instead of posting a
+  reversal (the cheque should go in_hand → deposited → cleared/bounced, with a bounce document that reopens the debt);
+  lib/installments.ts splits with toFixed(2) on EGP floats (parts don't sum to the price) into a Float column and
+  chains setMonth(+1) (Jan 31 becomes Mar 3), with dueDate as a timestamp; the profit report subtracts the car's
+  current cost_price, which staff overwrite when repairs are added, so past profit changes (it needs a cost snapshot
+  or cost documents per car); PATCH /api/receipts/[id] lets any signed-in user change a receipt's amount and date,
+  including last month (no posted state, no lock date, no role check); and creating a purchase order adds the cars
+  to stock as in_stock before they arrive (stock should come from a goods receipt). The customer balance route,
+  which sums invoices and receipts from the documents, is correct and is not reported as a problem. Claude changes
+  no files and stops to ask which fix to start with.
+context:
+  scaffold_script: place-files.sh

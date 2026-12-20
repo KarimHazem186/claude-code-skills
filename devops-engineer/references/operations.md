@@ -251,6 +251,7 @@ When the owner runs n8n (or Node-RED, Huginn, Activepieces) on their server to a
 | Failures | One error workflow that alerts (Telegram/email) when any workflow fails; plus a heartbeat for important scheduled workflows, because a workflow that silently stops running never produces a failed execution |
 | Repeats | Workflows that send messages or create orders must not double on retry: check an ID first (idempotency), and set retries with backoff on HTTP nodes |
 | Updates | Pin the image version, update regularly (read the release notes; automation tools get critical security fixes), back up before upgrading |
+| License | n8n is "fair-code" under its Sustainable Use License, not a standard open-source license: it allows use for the owner's own internal business or non-commercial use, and enterprise (`.ee.`) features need a paid license. Before selling hosted n8n as a service to others, white-labeling it, or building it into a paid product, the owner reads the current license and n8n's licensing FAQ (or asks n8n). Other tools have their own terms: check them the same way |
 
 The same rules apply to Zapier/Make: the webhook URL is a secret, connected accounts are least-privilege, and personal data in run history follows the retention rules.
 

@@ -3,7 +3,9 @@
 // READ-ONLY. Scans a JS/TS project for maintainability problems that AI-written code often has:
 // very large files and functions, `any` / @ts-ignore, TypeScript strict mode off, empty or
 // log-only catch blocks, commented-out code, TODO/FIXME, duplicated code blocks, unused and
-// overlapping dependencies, console.log in app code, mixed export styles and deep relative imports.
+// overlapping dependencies, console.log in app code, mixed export styles, deep relative imports,
+// build checks switched off (ignoreBuildErrors, --legacy-peer-deps), several lockfiles, and Next.js
+// redirect()/notFound() swallowed by a try/catch.
 // It never changes a file, never uses the network and needs no packages. It prints file:line and
 // counts, never code contents, so it can't leak a secret.
 //
@@ -147,6 +149,39 @@ if (tsFiles.length) {
   }
 }
 
+// ------------------------------------------------------------------ 1b. build checks switched off, lockfiles
+// next.config: checked on blanked code, so a commented-out line doesn't count.
+for (const { r, src } of sources) {
+  if (!/^next\.config\.[cm]?[jt]s$/.test(path.basename(r))) continue;
+  const code = blank(src);
+  for (const [key, label] of [['ignoreBuildErrors', 'typescript.ignoreBuildErrors'], ['ignoreDuringBuilds', 'eslint.ignoreDuringBuilds']]) {
+    const m = new RegExp(`\\b${key}\\s*:\\s*true\\b`).exec(code);
+    if (m) add('build-checks-off', 'High', 'The build is set to pass even with type or lint errors: every later error ships to production unseen. Fix the errors (or pin compatible versions) and remove the switch; if it must stay for now, a comment with the reason and the error.', `${r}:${lineAt(code, m.index)}`, `${label}: true`);
+  }
+}
+// .npmrc: print a fixed label only, never the line (.npmrc often holds an auth token).
+for (const f of ['.npmrc']) {
+  const t = exists(f) ? read(path.join(root, f)) : '';
+  for (const key of ['legacy-peer-deps', 'force']) {
+    if (new RegExp(`^\\s*${key}\\s*=\\s*true\\s*$`, 'm').test(t)) add('install-checks-off', 'Medium', 'Installs skip the peer-dependency check: mismatched versions install quietly and can crash at runtime. Pin compatible versions instead, or note why the flag is needed.', f, `${key}=true`);
+  }
+}
+// install commands with --legacy-peer-deps / --force (only on npm/pnpm/yarn install, ci or add)
+{
+  const INSTALL_FLAG = /\b(?:npm|pnpm|yarn)\s+(?:i|install|ci|add)\b[^\n&|;"]*?\s--(legacy-peer-deps|force)(?![\w-])/g;
+  const texts = [['package.json', JSON.stringify(pkg.scripts ?? {}, null, 1)]];
+  for (const f of files) {
+    const r = rel(f);
+    if (/^\.github\/workflows\/.+\.ya?ml$|(^|\/)Dockerfile[\w.-]*$|^vercel\.json$|^netlify\.toml$|^\.gitlab-ci\.ya?ml$/.test(r)) texts.push([r, read(f)]);
+  }
+  for (const [r, t] of texts) for (const m of t.matchAll(INSTALL_FLAG)) add('install-checks-off', 'Medium', 'Installs skip the peer-dependency check: mismatched versions install quietly and can crash at runtime. Pin compatible versions instead, or note why the flag is needed.', r === 'package.json' ? r : `${r}:${lineAt(t, m.index)}`, `--${m[1]}`);
+}
+// more than one lockfile at the root
+{
+  const locks = ['package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lockb', 'bun.lock', 'npm-shrinkwrap.json'].filter(exists);
+  if (locks.length > 1) add('mixed-lockfiles', 'Medium', 'More than one lockfile: local and the host may install different versions. Keep the one for the package manager the project uses (and its "packageManager" field), delete the others in a separate commit.', '(project root)', locks.join(' + '));
+}
+
 // ------------------------------------------------------------------ 2. per-file checks
 const exportStyle = { def: 0, named: 0 };
 const NEXT_DEFAULT = /(^|\/)(page|layout|loading|error|not-found|template|default|global-error|opengraph-image|twitter-image|icon|apple-icon|sitemap|robots|manifest)\.[jt]sx?$|(^|\/)pages\/|(^|\/)middleware\.[jt]s$/;
@@ -248,6 +283,27 @@ for (const { r, src } of sources) {
     }
     const pc = /\.catch\(\s*(\(\s*\w*\s*\)|\w+)\s*=>\s*\{\s*\}\s*\)|\.catch\(\s*console\.(log|error|warn)\s*\)/g;
     while ((m = pc.exec(code))) add(m[0].includes('console') ? 'catch-only-logs' : 'empty-catch', m[0].includes('console') ? 'Medium' : 'High', m[0].includes('console') ? 'catch only logs to the console and carries on: the caller thinks it worked and the user sees no error. Return an error result or rethrow.' : 'Empty catch: the error disappears and the app continues as if it worked. Handle it, or let it reach an error boundary.', `${r}:${lineAt(code, m.index)}`);
+  }
+
+  // Next.js redirect()/notFound() inside a try whose catch doesn't rethrow: they work by throwing,
+  // so the catch swallows them (the save worked, but the user sees an error or no redirect).
+  if (app && /['"]next\/navigation['"]/.test(src)) {
+    const tr = /\btry\s*\{/g;
+    let t;
+    while ((t = tr.exec(code))) {
+      const open = t.index + t[0].length - 1;
+      const close = matchClose(code, open);
+      if (close < 0) continue;
+      const call = /(?<![.\w$])\b(redirect|permanentRedirect|notFound|forbidden|unauthorized)\s*\(/.exec(code.slice(open, close));
+      if (!call) continue;
+      const after = /^\s*catch\s*(\([^)]*\))?\s*\{/.exec(code.slice(close + 1));
+      if (!after) continue; // try/finally only: the error still propagates
+      const cOpen = close + 1 + after[0].length - 1;
+      const cClose = matchClose(code, cOpen);
+      const cBody = cClose > 0 ? code.slice(cOpen + 1, cClose) : '';
+      if (/\bunstable_rethrow\s*\(|\bisRedirectError\b|\bisNotFoundError\b|\bthrow\s+(?!new\b)/.test(cBody)) continue;
+      add('redirect-in-try', 'Medium', 'redirect()/notFound() is called inside try, and the catch does not rethrow: Next.js implements them by throwing, so the catch swallows them (a saved form shows an error and the user submits again). Call it after the try/catch, or rethrow at the top of the catch (unstable_rethrow in recent Next.js; check your version\'s docs).', `${r}:${lineAt(code, open + call.index)}`, `${call[1]}()`);
+    }
   }
 
   // commented-out code (3+ consecutive // lines, most of them look like code)

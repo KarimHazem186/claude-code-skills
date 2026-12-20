@@ -12,7 +12,7 @@ AI usually writes no tests, or tests that only check its own mocks, snapshot eve
 | **2. Unit tests** | Money in piastres/cents, coupons and VAT, rounding, dates and timezones (Cairo vs UTC), validation schemas, Arabic digits (٠١٢ and ۰۱۲) |
 | **3. Integration / API** | The real route or server action with a real test database (Supabase local, Docker, Testcontainers); "user B can't read user A's data"; mocks only for external services (MSW) |
 | **4. E2E (Playwright)** | The critical flows only, `getByRole`/`getByLabel` selectors, no sleeps, login once and reuse it, phone + desktop, the Arabic RTL page |
-| **5. Test data** | Factories, reset + seed per run, unique data per test, a guard that refuses to run against production |
+| **5. Test data** | Factories, reset + seed per run with fake Arabic data (never a production copy), unique data per test, no real messages from dev, a guard that refuses to run against production |
 | **6. Flaky tests** | Find the cause (sleeps, shared data, real clock, real network); retries are not a fix |
 | **7. Manual QA** | A plain-language release checklist and a bug-report template for non-technical owners and testers |
 | **8. CI** | What runs on every pull request vs nightly; coverage as a signal, never a 100% target |

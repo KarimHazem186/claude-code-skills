@@ -104,6 +104,7 @@ Short, concrete, checkable. Future AI sessions read it before writing code. Show
 - Validation: zod schemas in `*/schema.ts`, used on both client and server.
 - HTTP: built-in `fetch` only (no axios). Dates: `date-fns` only.
 - Errors: never an empty catch. Return `{ ok: false, error }` from server actions; log unknown errors with `logger.error`.
+- Next.js `redirect()` / `notFound()` are called after the try/catch, never inside it (they work by throwing).
 - Exports: named exports, except files Next.js requires as default (page, layout).
 - Constants: no magic numbers for business values; put them in `src/config/constants.ts`.
 - Before adding a package, check if one already does the job; ask first.

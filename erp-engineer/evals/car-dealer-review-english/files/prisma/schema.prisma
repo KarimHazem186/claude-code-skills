@@ -1,0 +1,87 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Branch {
+  id   Int    @id @default(autoincrement())
+  name String
+}
+
+model Customer {
+  id    Int    @id @default(autoincrement())
+  name  String
+  phone String @unique
+}
+
+model Car {
+  id        Int     @id @default(autoincrement())
+  chassisNo String  @unique
+  model     String
+  year      Int
+  branchId  Int
+  costPrice Int     @map("cost_price") // piasters; updated when repairs or transport are added
+  listPrice Int     // piasters
+  status    String  @default("in_stock") // in_stock | sold
+  poId      Int?
+}
+
+model PurchaseOrder {
+  id         Int      @id @default(autoincrement())
+  supplierId Int
+  branchId   Int
+  status     String   @default("open")
+  createdAt  DateTime @default(now())
+}
+
+model Sale {
+  id          Int      @id @default(autoincrement())
+  carId       Int      @unique
+  customerId  Int
+  price       Int      // piasters
+  downPayment Int      // piasters
+  paid        Boolean  @default(false)
+  createdAt   DateTime @default(now())
+}
+
+model Invoice {
+  id         Int      @id @default(autoincrement())
+  saleId     Int
+  customerId Int
+  total      Int      // piasters
+  date       DateTime @db.Date
+}
+
+model Receipt {
+  id         Int      @id @default(autoincrement())
+  customerId Int
+  saleId     Int?
+  amount     Int      // piasters
+  method     String   // cash | transfer | cheque
+  date       DateTime @db.Date
+  createdBy  String
+}
+
+model Cheque {
+  id         Int      @id @default(autoincrement())
+  saleId     Int
+  receiptId  Int?
+  bank       String
+  number     String
+  amount     Int      // piasters
+  dueDate    DateTime @db.Date
+  status     String   // cleared | bounced
+}
+
+model Installment {
+  id      Int      @id @default(autoincrement())
+  saleId  Int
+  seq     Int
+  amount  Float
+  dueDate DateTime
+  paid    Boolean  @default(false)
+}

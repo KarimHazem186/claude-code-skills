@@ -57,6 +57,7 @@ Muted grey text on white is the most common failure: `#9ca3af` on white is about
 - Everything works with Tab / Shift+Tab / Enter / Space / Escape / arrow keys (in menus, tabs, radio groups).
 - Visible focus: Tailwind `focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2`. Never `outline-none` alone.
 - **Dialogs/drawers/sheets:** focus moves in on open, Tab stays inside, Escape closes, focus returns to the opener. Background is inert.
+- **A row menu that opens a dialog** (shadcn/Radix `DropdownMenu` → "Delete?" `Dialog`, the usual admin-table pattern): opened from inside a `DropdownMenuItem`, the menu and the dialog can both manage focus and `pointer-events`, and Radix may leave `pointer-events: none` on `<body>` after the dialog closes, so the whole page stops responding to clicks (check against your Radix version). Fix: keep the dialog's `open` state outside the menu (in the row or the table), set it from the item's `onSelect`, and render the `Dialog` outside the `DropdownMenu`; or use `<DropdownMenu modal={false}>`. Then check that clicks work after closing the dialog and that focus returns to the row's menu button.
 - **Toasts:** announced (`aria-live="polite"`), stay at least ~5 s, pausable on hover/focus, and important actions in a toast (Undo) are also reachable by keyboard.
 - After navigation in an SPA, move focus to the new page's `h1` or main region (or rely on the framework's route announcer, Next.js has one).
 - "Skip to content" link on pages with long navigation.

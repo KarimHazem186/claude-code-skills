@@ -1,6 +1,6 @@
 # Admin tables, exports, dashboard numbers, privacy of the admin, phone and RTL
 
-Read this before building or reviewing an admin list or data table, an admin search box, a CSV/Excel export, dashboard KPIs ("today's orders", revenue, average order), or when the admin is slow, indexed by Google, or broken on a phone or in Arabic. Index and query tuning belong to `speed-engineer`, search matching to `search-engineer`, looks to `ux-designer`. Library APIs change: check current docs.
+Read this before building or reviewing an admin list or data table, an admin search box, a CSV/Excel export or download, dashboard KPIs ("today's orders", revenue, average order), a live orders screen (kitchen, cashier, dispatch), or when the admin is slow, indexed by Google, or broken on a phone or in Arabic. Index and query tuning belong to `speed-engineer`, search matching to `search-engineer`, looks to `ux-designer`. Library APIs change: check current docs.
 
 ---
 
@@ -23,8 +23,40 @@ Read this before building or reviewing an admin list or data table, an admin sea
 - **Owner-only for personal data** (`customers.export`); orders-only exports may be manager. Logged as an audit row (`customers.export`, filter, row count) without the data itself.
 - **Explicit column list** in the export query; never `select *`, never password hashes, reset tokens, OTPs, internal notes about other staff.
 - **Size:** stream the CSV from a route handler (`ReadableStream`, batches of 1,000 by cursor) for up to a set limit (e.g. 50,000 rows); larger → a background job that writes a file to private storage and sends a short-lived signed link. Never build the file in the browser from data fetched for the table.
-- CSV safety: prefix cells starting with `=`, `+`, `-`, `@` with `'` (spreadsheet formula injection); UTF-8 with BOM so Excel shows Arabic correctly.
+- **Cells an accountant can sum, and no formula injection.** Each column declares its type (`money`, `int`, `date`, `text`); never guess from `typeof`, because node-pg returns `numeric`, `bigint` and `SUM()` as strings and Prisma returns `Decimal`/`BigInt`. **Only text cells** that start with `=`, `+`, `-`, `@`, tab or CR get a `'` prefix (spreadsheet formula injection); a valid number never does, or every refund and credit note (`-500.00`) becomes text and the accountant's sums are wrong. **Amounts are plain numbers with Latin digits and a dot** (`-1234.50`: integer piasters formatted once, no thousands separators, no `toLocaleString('ar-EG')`, no "ج.م"), with the currency in the header (`Amount (EGP)`). **Dates are `YYYY-MM-DD` in Africa/Cairo.** A totals row, when present, is the same integer sum the report shows. UTF-8 with BOM so Excel shows Arabic. Helper below (tested with node).
+- **Arabic file names:** a raw Arabic name in `Content-Disposition` crashes the download (web `Response`: "Cannot convert argument to a ByteString"; Node `res.setHeader`: `ERR_INVALID_CHAR`). Send an ASCII fallback built from the date or number, plus the UTF-8 name: ``attachment; filename="sales-2026-12.xlsx"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase())}`` (tested in both). Details in `ux-designer`.
 - Exports aren't cached publicly (`Cache-Control: private, no-store`).
+
+```ts
+// lib/admin/export-csv.ts — columns: { key, header, type: 'money' | 'int' | 'date' | 'text' }
+const DANGEROUS = /^[=+\-@\t\r]/
+function moneyCell(v: number | bigint | string) {            // integer piasters → "-1234.50"
+  const s = String(v)
+  if (!/^-?\d+$/.test(s)) throw new Error(`BAD_MONEY ${s}`)  // "1,234" or "12.5" is a bug upstream
+  const neg = s.startsWith('-')
+  const d = (neg ? s.slice(1) : s).padStart(3, '0')
+  return `${neg ? '-' : ''}${d.slice(0, -2).replace(/^0+(?=\d)/, '')}.${d.slice(-2)}`   // -50 → "-0.50" (Math.trunc would lose the sign)
+}
+function intCell(v: number | bigint | string) { const s = String(v); if (!/^-?\d+$/.test(s)) throw new Error(`BAD_INT ${s}`); return s }
+function dateCell(v: Date | string) {                         // YYYY-MM-DD, Cairo day
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' })
+    .formatToParts(new Date(v)).map((x) => [x.type, x.value]))
+  return `${p.year}-${p.month}-${p.day}`
+}
+function textCell(v: unknown) { const s = v == null ? '' : String(v); return DANGEROUS.test(s) ? `'${s}` : s }
+const quote = (s: string) => (/[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s)
+const FMT = { money: moneyCell, int: intCell, date: dateCell, text: textCell }
+
+export function toCsv(columns: { key: string; header: string; type: keyof typeof FMT }[], rows: Record<string, any>[], totals?: Record<string, any>) {
+  const line = (r: Record<string, any>) => columns.map((c) => quote(r[c.key] == null && c.type !== 'text' ? '' : FMT[c.type](r[c.key]))).join(',')
+  const out = [columns.map((c) => quote(textCell(c.header))).join(','), ...rows.map(line)]
+  if (totals) out.push(line(totals))                           // totals = the report's own integer sums
+  return '\uFEFF' + out.join('\r\n') + '\r\n'
+}
+// Tested: money -50000 → -500.00, "-500" (string from pg) → -5.00, 123450n → 1234.50, -50 → -0.50, -5 → -0.05, 0 → 0.00;
+// text '=HYPERLINK("http://x","y")' → '=HYPERLINK(…) and '-2+3' → '-2+3; dates 2026-12-19T22:30Z → 2026-12-20, 2026-07-01T21:30Z → 2026-07-02.
+```
+For `.xlsx` (exceljs, SheetJS): write amounts as numeric cells (piasters / 100) with a `0.00` number format, dates as `YYYY-MM-DD` text or real date cells, and apply the `'` rule only to string cells; check the library's current docs for cell types.
 
 ## 3. Dashboard KPIs that match the database
 
@@ -57,6 +89,62 @@ Read this before building or reviewing an admin list or data table, an admin sea
 - `dir="rtl"` and `lang="ar"` on the admin root when Arabic; logical CSS (`ms-`/`me-`, `start`/`end`, Tailwind `rtl:` variants); the drawer opens from the right in RTL.
 - **A visible menu button on small screens** (the sidebar hidden with `hidden md:block` and no toggle is the classic bug); the button has an accessible label in both languages.
 - Wide tables: horizontal scroll inside a container, or cards per row on phones with the 3–4 key fields and an actions menu.
-- Numbers and dates: `Intl.NumberFormat('ar-EG', { style: 'currency', currency: 'EGP' })`, dates in the business time zone; keep order numbers and phone numbers left-to-right inside RTL text (`dir="ltr"` span / `<bdi>`).
+- Numbers and dates on screen (never in exports, see §2): `Intl.NumberFormat('ar-EG', { style: 'currency', currency: 'EGP' })`, dates in the business time zone; keep order numbers and phone numbers left-to-right inside RTL text (`dir="ltr"` span / `<bdi>`).
 - Big touch targets for cashier/kitchen screens; confirmation dialogs readable on a phone.
 - Looks, spacing and components → `ux-designer`.
+
+## 6. Live order screens (kitchen, cashier, dispatch)
+
+A kitchen or cashier tablet loses Wi-Fi or sleeps for a minute. Supabase Realtime (and a plain socket) doesn't replay what was sent while it was away, so those orders never appear and the customer waits. **Treat realtime as a "something changed" signal; the list always comes from the database.**
+
+- **Refetch the open orders** (server-side, the same guarded query as the table) on every `SUBSCRIBED` status (first join and every rejoin), on the window `online` event, on `visibilitychange` back to `visible`, and on a 15–30 s poll as a backup. Merge rows into a map **by id**, so a refetch and an event for the same order never show it twice.
+- **One channel per screen, removed in the effect cleanup** (`supabase.removeChannel(ch)`; sockets: `socket.off(...)` / `close()`). A `useEffect` that subscribes without cleanup opens a new channel per render: each order "dings" three times and the connection quota fills up. React StrictMode mounts twice in development, which shows this bug early. Channels are private with RLS and filtered to the staff member's branch from the session (`security-engineer`).
+- **Sound:** browsers block `audio.play()` until the user has interacted with the page (the promise rejects with `NotAllowedError`). Put a "Start shift / ابدأ الوردية" button that plays a short sound once; catch the rejection and show "tap to enable sound". A page reload needs the tap again. Never ding on the first load; on a refetch, ding only for ids not seen before.
+- **Screen on:** `navigator.wakeLock.request('screen')` where `'wakeLock' in navigator` (HTTPS only; check current browser support). The lock is released when the tab is hidden, so request it again on `visibilitychange`. Without it, the owner sets the tablet to never sleep (their step).
+- **Show the state:** "last updated 14:32" and a red banner while disconnected or when the last successful fetch is older than the poll interval.
+
+```tsx
+'use client'
+// One hook per live screen. fetchOpenOrders() calls a guarded server route/action (branch from the session).
+export function useLiveOrders(supabase, branchId: string, fetchOpenOrders: () => Promise<Order[]>) {
+  const [orders, setOrders] = useState<Map<string, Order>>(new Map())
+  const [online, setOnline] = useState(true)
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null)
+  const seen = useRef<Set<string> | null>(null)       // null until the first load: no ding for orders already there
+  const fetcher = useRef(fetchOpenOrders)             // latest fetcher in a ref: an inline arrow from the page
+  fetcher.current = fetchOpenOrders                   // doesn't change `refetch`, so the channel isn't re-subscribed every render
+
+  const refetch = useCallback(async () => {
+    try {
+      const rows = await fetcher.current()
+      const isNew = seen.current ? rows.some((o) => !seen.current!.has(o.id)) : false
+      seen.current = new Set([...(seen.current ?? []), ...rows.map((o) => o.id)])
+      setOrders(new Map(rows.map((o) => [o.id, o])))   // the DB list replaces the screen: closed orders drop off
+      setUpdatedAt(new Date()); setOnline(true)
+      if (isNew) playDing()                             // playDing catches NotAllowedError and shows "tap to enable sound"
+    } catch { setOnline(false) }
+  }, [])                                                // stable: reads the fetcher through the ref
+
+  useEffect(() => {
+    const ch = supabase.channel(`orders:${branchId}`, { config: { private: true } })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'orders', filter: `branch_id=eq.${branchId}` }, () => refetch())
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') refetch()          // first join AND every rejoin: catch up on what was missed
+        else setOnline(false)                           // CHANNEL_ERROR, TIMED_OUT, CLOSED
+      })
+    const onVisible = () => { if (document.visibilityState === 'visible') refetch() }
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('online', refetch)
+    const poll = setInterval(refetch, 20_000)
+    return () => {                                      // cleanup: exactly one channel per screen
+      supabase.removeChannel(ch)
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('online', refetch)
+      clearInterval(poll)
+    }
+  }, [supabase, branchId, refetch])
+
+  return { orders: [...orders.values()], online, updatedAt }
+}
+```
+Supabase Realtime API names, private channels and filters: check the current docs for your `supabase-js` version (`postgres_changes` also needs the table in the `supabase_realtime` publication and a select policy for the staff role). Test: open the screen, turn Wi-Fi off, place two orders, turn it on → both appear within one poll, each dings once; navigate away and back 5 times → still one channel.
