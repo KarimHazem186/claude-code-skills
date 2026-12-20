@@ -137,9 +137,9 @@ create or replace function public.search_products(
   p_limit int default 20,
   p_offset int default 0
 )
-returns table (id bigint, title text, price_cents int, category_id int, rank real)
+returns table (id bigint, title text, price_piasters int, category_id int, rank real)   -- the project's price column (store-engineer: price_piasters)
 language sql stable security invoker
-set search_path = public, extensions
+set search_path = public, extensions, pg_temp   -- pg_temp last (security-engineer)
 as $$
   with q as (
     select n,
@@ -147,7 +147,7 @@ as $$
            case when n = '' then null else plainto_tsquery('simple', n) end as tsq
     from (select public.normalize_search(left(coalesce(p_query, ''), 100)) as n) s
   )
-  select p.id, p.title, p.price_cents, p.category_id,
+  select p.id, p.title, p.price_piasters, p.category_id,
     (case when q.n = '' then 0
           when p.title_norm = q.n then 3
           when p.title_norm like q.esc || '%' then 2
@@ -160,11 +160,11 @@ as $$
     and p.deleted_at is null
     and (q.n = '' or p.fts @@ q.tsq or p.search_text ilike '%' || q.esc || '%')
     and (p_category_id is null or p.category_id = p_category_id)
-    and (p_min_price is null or p.price_cents >= p_min_price)
-    and (p_max_price is null or p.price_cents <= p_max_price)
+    and (p_min_price is null or p.price_piasters >= p_min_price)
+    and (p_max_price is null or p.price_piasters <= p_max_price)
   order by
-    case when p_sort = 'price_asc'  then p.price_cents end asc,
-    case when p_sort = 'price_desc' then p.price_cents end desc,
+    case when p_sort = 'price_asc'  then p.price_piasters end asc,
+    case when p_sort = 'price_desc' then p.price_piasters end desc,
     case when p_sort = 'newest'     then p.created_at  end desc,
     rank desc,
     p.id desc
@@ -180,7 +180,7 @@ $$;
 - `security definer` would skip RLS: only if truly needed, and then the function must filter by `auth.uid()`/tenant itself.
 - **Check the plan as the app's role.** With a select policy that has a real condition, `ilike`/`%`/`@@` are not leakproof, so the planner can't use the trigram or full-text index for `anon`/`authenticated` and scans the whole table (PostgreSQL 16, tested; `using (true)` is not affected). Run `set role anon; explain select ...; reset role;`. If it shows `Seq Scan` on a big table, switch the function to `security definer set search_path = public, extensions` (on Supabase `similarity()` lives in `extensions`; or `''` with every name schema-qualified), keep every visibility/tenant filter in its `where`, return only public columns, `revoke execute ... from public` and grant to `anon, authenticated`, and flag it for a security review.
 - A `language sql` function can be inlined and planned without the real query text; if `EXPLAIN ANALYZE` of the call is much slower than the bare query, use `language plpgsql` (normalizes the query once) or add `set plan_cache_mode = force_custom_plan`.
-- Large offsets get slow: past a few pages use keyset pagination (pass the last `(rank, id)` or `(price_cents, id)`), or "load more" with a cap.
+- Large offsets get slow: past a few pages use keyset pagination (pass the last `(rank, id)` or `(price_piasters, id)`), or "load more" with a cap.
 
 Calling it:
 

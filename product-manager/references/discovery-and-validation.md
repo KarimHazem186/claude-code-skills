@@ -1,6 +1,6 @@
 # Discovery, validation and success metrics
 
-Read this in Shape mode (problem, users, validation plan), when choosing success metrics or analytics events, and when the user asks "how do I know if people want this?".
+Read this in Shape mode (problem, users, validation plan), when choosing success metrics or analytics events, when the user asks "how do I know if people want this?", and when deciding pricing or the business model (§7).
 
 ---
 
@@ -100,3 +100,15 @@ Use these as questions to check with the user, not facts to put in the PRD:
 - **Devices:** mobile first, mostly Android, varied network quality; keep the first version light (`speed-engineer`).
 - **Language:** Arabic first for consumer apps, often with English terms mixed in; RTL done properly (`ux-designer`).
 - **Trust:** phone number is the usual identity; addresses are often descriptive (landmarks) rather than structured.
+
+## 7. Pricing and business model (decide before building billing)
+
+Prices themselves come from the user and real customers, never from you. What you bring is the questions and the order:
+
+- **Pick a unit the customer already thinks in:** per branch, per user, per employee on payroll, per order, per clinic. It should grow with the value they get and be easy to count on an invoice. Avoid units the customer can't predict (per API call) for small businesses.
+- **Monthly subscription vs one-time licence plus yearly maintenance.** For ERPs, POS and HR systems sold to Egyptian businesses, a one-time price plus a yearly support and updates fee is common, as is monthly SaaS; ask which the target customers already pay for (check, don't assume). On-premise installs usually go with the one-time model (`system-designer` multi-tenant.md §8).
+- **Setup and data-migration fees** as their own line: importing the customer's Excel, opening balances, training. They are real work and often the first revenue.
+- **Custom work** for one client is a separate quote; whether it then goes into the product for everyone is a product decision (Prioritize).
+- **B2B payment terms:** businesses usually pay by bank transfer or cheque against an invoice, often with net-30 terms and tax withheld at source, not by card at signup; the accountant confirms the invoicing and tax side. What happens when a client stops paying is in the contract (a lawyer), not a hidden switch.
+- **Test the price before building billing:** show the price to 5 real target customers (a one-page offer or a call), or take a deposit or a signed order. "Would you pay?" doesn't count; paying does.
+- **Write the decision down** (decisions log): unit, plans and what each includes, what's free, the trial, the date. Then hand the build to `payments-engineer` (subscriptions, invoices, plan limits).

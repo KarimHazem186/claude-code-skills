@@ -1,0 +1,59 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Employee {
+  id             Int          @id @default(autoincrement())
+  code           String       @unique
+  hireDate       DateTime     @db.Date
+  exitDate       DateTime?    @db.Date
+  salaryPiasters Int
+  punches        Punch[]
+  loans          Loan[]
+  payslips       Payslip[]
+}
+
+model Punch {
+  id         Int      @id @default(autoincrement())
+  employeeId Int
+  employee   Employee @relation(fields: [employeeId], references: [id])
+  punchedAt  DateTime
+}
+
+model Absence {
+  id         Int      @id @default(autoincrement())
+  employeeId Int
+  date       DateTime @db.Date
+  unpaid     Boolean  @default(true)
+}
+
+model Loan {
+  id                     Int      @id @default(autoincrement())
+  employeeId             Int
+  employee               Employee @relation(fields: [employeeId], references: [id])
+  monthlyInstallmentPiasters Int
+  remainingPiasters      Int
+}
+
+model PayrollRun {
+  id       Int       @id @default(autoincrement())
+  period   String    @unique // "2026-02"
+  status   String    @default("draft") // draft | approved | paid
+  payslips Payslip[]
+}
+
+model Payslip {
+  id                 Int        @id @default(autoincrement())
+  runId              Int
+  run                PayrollRun @relation(fields: [runId], references: [id])
+  employeeId         Int
+  employee           Employee   @relation(fields: [employeeId], references: [id])
+  grossPiasters      Int
+  deductionsPiasters Int
+  netPiasters        Int
+}

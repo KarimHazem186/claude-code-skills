@@ -314,5 +314,5 @@ for (const [rule, { severity, why, items }] of sorted) {
   if (items.length > MAX) console.log(`  … and ${items.length - MAX} more (use --max=${items.length})`);
 }
 if (adminFiles.length && !auditModel) console.log('\n[info] No audit-log model/table was found. Money, stock, price, role and settings changes should write one (same transaction).');
-console.log('\nNot checkable from the repo — confirm by hand: who really has which role in production, whether 2FA is enforced for owner/manager, staff session length and sign-out on role change, DB-level grants/RLS on the audit table, CDN/caching rules for admin routes, and what the dashboards count as revenue.');
+console.log('\nNot checkable from the repo — confirm by hand: who really has which role in production, whether 2FA is enforced for every staff account, staff session length and sign-out on role change, DB-level grants/RLS on the audit table, CDN/caching rules for admin routes, and what the dashboards count as revenue.');
 process.exitCode = 0;

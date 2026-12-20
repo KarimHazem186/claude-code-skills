@@ -14,7 +14,7 @@ It never invents law article numbers, fines, deadlines, authorities or company d
 | **2. Collect less, no personal data in logs/analytics/AI** | No national ID, exact birth date or card data unless needed; masked logs; analytics by internal id; AI prompts without names, phones and addresses |
 | **3. Privacy policy and terms** | Written from the inventory, Arabic (+ English), plain words, version and date, placeholders for company details, Egyptian law by name, no clauses against consumer law |
 | **4. Consent** | Tags only after opt-in, "Accept all" and "Reject all" equal on the first layer, unticked categories, reopenable settings; marketing per channel with records; no bought lists |
-| **5. Deletion and export** | In-app button + web link, identity check, DB + storage + email provider + analytics, orders kept but anonymized, request log, backups note, JSON/CSV export |
+| **5. Deletion and export** | In-app button + web link, identity check, DB + storage + email provider + analytics, orders anonymized, issued invoices kept unchanged, request log, backups note, JSON/CSV export |
 | **6. Retention** | OTP and tokens, logs, abandoned carts, inactive accounts, support messages, consent records, invoices, backups: a period and a job for each |
 | **7. Processors, transfers, breach** | Processors list with countries, DPAs, the Egyptian cross-border question, a one-page breach note with the 72-hour regulator and 3-working-day user deadlines |
 | **8. Store pages (Egypt)** | Seller identity, prices with VAT and delivery fees, returns within 14 days of receipt, refund within 7 days of the return, exceptions, shipping and complaints |

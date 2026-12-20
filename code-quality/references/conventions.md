@@ -69,6 +69,40 @@ Strict level only: forbid data access from UI. Add these two objects to the arra
     rules: { 'no-restricted-imports': 'off' } },
 ```
 
+**Multi-tenant app without RLS (any level):** the tenant-scoped client (`system-designer` multi-tenant.md section 0) only protects code that uses it. Two guard rails make bypassing it a build failure instead of a review comment:
+
+```js
+  // only src/platform/** may import the unscoped client
+  { files: ['src/**/*.{js,ts}'],
+    rules: { 'no-restricted-imports': ['error', { patterns: [
+      { group: ['**/db/platform', '**/db/platform.js'], message: 'Unscoped client: only in src/platform/**. Use req.db (forTenant).' },
+    ] }] } },
+  { files: ['src/platform/**', 'src/db/**'], rules: { 'no-restricted-imports': 'off' } },
+```
+
+```js
+// scripts/check-raw-sql.mjs, run in CI: node scripts/check-raw-sql.mjs src
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+const root = process.argv[2] ?? 'src', allowed = `db${sep}raw${sep}`;
+const bad = [];
+(function walk(dir) {
+  for (const f of readdirSync(dir)) {
+    const p = join(dir, f);
+    if (statSync(p).isDirectory()) { if (f !== 'node_modules') walk(p); continue; }
+    if (!/\.(m?[jt]sx?|cjs)$/.test(f)) continue;
+    readFileSync(p, 'utf8').split('\n').forEach((line, i) => {
+      const where = `${relative('.', p)}:${i + 1}`;
+      if (/\$(query|execute)RawUnsafe\b/.test(line)) bad.push(`${where} $…RawUnsafe is never allowed`);
+      if (/\$(query|execute)Raw\b/.test(line) && !relative(root, p).startsWith(allowed)) bad.push(`${where} raw SQL outside ${root}/db/raw/`);
+    });
+  }
+})(root);
+if (bad.length) { console.error(bad.join('\n')); process.exit(1); }
+```
+
+Tested: ESLint 9 flagged a route importing `db/platform.js` and allowed the same import in `src/platform/`; the script passed `$queryRaw` inside `src/db/raw/`, and failed on `$queryRaw` in a route and on `$queryRawUnsafe`/`$executeRawUnsafe` anywhere. It doesn't see `$queryRawTyped` (TypedSQL files): keep those `.sql` files in the same reviewed folder. Merge the import pattern into the project's existing `no-restricted-imports` entry (a later object with the same rule replaces the earlier one for those files).
+
 `no-floating-promises` needs type-aware linting (`parserOptions.projectService`); turn it on at Standard if lint time stays acceptable.
 
 If the project uses Biome instead of ESLint + Prettier, keep Biome; don't add a second linter.

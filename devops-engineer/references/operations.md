@@ -1,6 +1,6 @@
 # Operations: monitoring, logs, alerts, backups, recovery, runbook
 
-Read this before setting up monitoring, alerts, log or error-tracking limits, backups, file storage cleanup, pruning operational tables or zero-downtime deploys, and in Review and Incident modes.
+Read this before setting up monitoring, alerts, log or error-tracking limits, backups, file storage cleanup, pruning operational tables, zero-downtime deploys, a Redis job queue (BullMQ) or restoring one tenant's data, and in Review and Incident modes.
 
 ---
 
@@ -10,7 +10,7 @@ Read this before setting up monitoring, alerts, log or error-tracking limits, ba
 |---|---|---|---|
 | Uptime check on `/health` from outside | ✅ UptimeRobot, Better Stack, platform check | ✅ every 1 min, 2 regions | ✅ + synthetic user journeys |
 | Error tracking (frontend + backend) | ✅ Sentry (or similar) with release version | ✅ + alert on new/regressed issues | ✅ |
-| Logs | Platform logs | Structured JSON in one searchable place, 7–30 days (Better Stack, Axiom, Grafana Loki, CloudWatch, Papertrail, Elastic) | Central logging per service, retention by policy |
+| Logs | Platform logs | Structured JSON in one searchable place, 14–30 days (the same as `privacy-legal`) (Better Stack, Axiom, Grafana Loki, CloudWatch, Papertrail, Elastic) | Central logging per service, retention by policy |
 | Metrics | Platform dashboard | Request rate, error rate, p95 latency, CPU/memory/disk, DB connections | Prometheus + Grafana or Datadog/New Relic/Dynatrace; dashboards per service |
 | Tracing | — | Optional | OpenTelemetry → Jaeger/Tempo or a vendor |
 | Server (VPS) | Provider graphs | Disk/memory/CPU alerts (node exporter, Netdata, provider alerts) | Fleet monitoring (Prometheus, Zabbix) |
@@ -54,7 +54,7 @@ One bug can send the same error thousands of times a minute: a retry loop, a cro
 | Never log inside loops | Log one summary line after the loop (`processed 4,210 orders, 3 failed`), with the failed IDs |
 | Stop restart loops | A process that crashes on start and restarts forever logs the same stack trace forever: PM2 `exp_backoff_restart_delay` (or `max_restarts`), Docker already waits longer between restarts by itself (keep `restart: unless-stopped`, so a short crash never leaves the site down for good); in both cases the restart-count or uptime alert is what tells you to fix the cause |
 | Alert on volume | The logging service's usage alert, or a daily check of log size; a jump to several times a normal hour is a bug, not traffic |
-| Cap the bill | Ingestion and retention limits on the log SaaS (or a budget alert on the cloud account, owner-accounts.md section 3). Keep retention at 7–30 days |
+| Cap the bill | Ingestion and retention limits on the log SaaS (or a budget alert on the cloud account, owner-accounts.md section 3). Keep retention at 14–30 days (the period the privacy policy states) |
 
 When a flood happens: fix or switch off the looping code first (feature flag, pause the cron), then raise the quota only if real errors are being lost.
 
@@ -65,7 +65,7 @@ When a flood happens: fix or switch off the looping code first (feature flag, pa
 | Data | How | Retention |
 |---|---|---|
 | Managed Postgres/MySQL (Supabase, Neon, RDS, Cloud SQL…) | Turn on the provider's automatic backups; PITR for Production level when money/orders are involved. Also a periodic logical export (`pg_dump`) to separate storage if the plan's backups are short or you want provider independence | 7 daily + 4 weekly at least |
-| Self-hosted Postgres / MySQL | Nightly `pg_dump -Fc` / `mysqldump --single-transaction` to object storage or Drive (different provider/region from the server), encrypted | 7 daily + 4 weekly + 3 monthly |
+| Self-hosted Postgres / MySQL | Nightly `pg_dump -Fc` / `mysqldump --single-transaction` to object storage or Drive (different provider/region from the server), encrypted | 7 daily + 4 weekly (about 30 days off-site, the period the privacy policy states, `privacy-legal`); add monthly copies only if the policy states the longer period |
 | MongoDB | Atlas backups, or `mongodump --archive --gzip` | same |
 | Uploaded files | Bucket versioning or replication; or a nightly `rclone sync` to another bucket | Versions kept 30 days |
 | Supabase Storage (and storage without versioning) | **Not in the database backups**: those hold the file list (`storage.objects`), not the files. Copy the buckets nightly to another provider (rclone through Supabase Storage's S3-compatible endpoint); check Supabase's current docs for what its backups include and for the endpoint | 30 days at the destination |
@@ -80,7 +80,7 @@ Self-hosted DB: use [`templates/backup-db.sh`](../templates/backup-db.sh) (MySQL
 | Consistent dump | MySQL `--single-transaction` (InnoDB), Postgres `pg_dump -Fc`, Mongo `mongodump --archive --gzip`; dump checked before it counts (gzip test + "Dump completed" line / `pg_restore -l`) |
 | No passwords in the script or on the command line | MySQL option file, `PGPASSFILE`, mongodump `--config`, all `chmod 600`; or `DOCKER_CONTAINER` (uses the container's env) |
 | **Encrypt before it leaves the server** when it holds personal data (customers, orders, phones) | `age -r <public key>` (or gpg). Only the **public** key is on the server; the private key is kept off it (password manager + a printed/offline copy). Lost private key = unreadable backups. rclone `crypt` is an alternative (also hides file names) |
-| Local retention | `LOCAL_DAYS` (e.g. 7) |
+| Local retention | `LOCAL_DAYS` (e.g. 7). The privacy policy states the same pair (7 days on the server + 30 days off-site, `privacy-legal` rights-retention-consent.md §3): change both together |
 | **Remote retention** | `rclone delete --min-age 30d --include "<db>-*"` after each upload; without it Google Drive/S3 fills up forever and old customer data lingers. Or bucket lifecycle rules (S3/R2/B2) |
 | Off-server destination | rclone: Google Drive, S3, Backblaze B2, Cloudflare R2, another server (SFTP). Prefer object storage with versioning/object lock for Production level |
 | **Least-privilege remote** | Google Drive: a dedicated folder and `scope = drive.file` (rclone can then only see files it created), not full-Drive access from the server; a dedicated Google account is even better. S3/R2/B2: a key limited to one bucket, write-only if possible |
@@ -144,6 +144,8 @@ COMMIT;  -- or ROLLBACK
 6. Check side effects the bad write triggered (emails sent, stock moved, refunds) with `production-debugger` and the owning skill (`store-engineer`, `payments-engineer`), and add the guard that would have stopped it (scripts that refuse an `UPDATE`/`DELETE` without `WHERE`, a review step, a test).
 
 Tested on Postgres 16: a mass `UPDATE` plus a `DELETE`, then a later legitimate change to one row; the steps above restored every damaged row and left the later change untouched.
+
+**One tenant's mistake in a multi-tenant app** ("we deleted our March payroll"): the same steps, filtered by `tenant_id = X` everywhere. Restore to a side database, diff only that tenant's rows, show the owner a preview (counts per table), then copy back that tenant's rows **in dependency order** (parents before children) and its storage prefix (`tenants/X/`) from the backup or bucket versioning. Never roll the whole database back for one tenant: every other tenant would lose their newer data.
 
 ---
 
@@ -299,7 +301,7 @@ Other storage (S3, R2, local disk on a VPS): the same idea; list the keys, compa
 
 ## 11. Operational tables that grow forever
 
-Some tables get a row per request, webhook, message or job and are never read again after a few days: `webhook_events` (processed), `notification_logs` / `messages`, `idempotency_keys`, rate-limit rows, `job_runs`, the app's own `sessions` table, AI chat logs, events tracked into the database. Nobody prunes them, so on a small plan (Supabase free has a small database limit; check the current plan) they fill the disk in months, backups and restore tests get slow, and nobody can tell whether the orders or the logs ate the space.
+Some tables get a row per request, webhook, message or job and are never read again after a few days: processed payment webhook events (`payments-engineer`'s `PaymentEvent`), `messages_sent` and sent `outbox` rows (`notifications-engineer`), `idempotency_keys`, rate-limit rows, `job_runs`, the app's own `sessions` table, AI chat logs, events tracked into the database. Nobody prunes them, so on a small plan (Supabase free has a small database limit; check the current plan) they fill the disk in months, backups and restore tests get slow, and nobody can tell whether the orders or the logs ate the space.
 
 1. **A retention period per table, decided when the table is created** and confirmed with the owner (with `privacy-legal` for tables holding personal data), written next to it in the migration or the runbook. The first run on production is a dry-run count (`select count(*) … where <same condition>`) shown to the owner; the delete job is switched on only after the owner says yes:
 
@@ -307,29 +309,37 @@ Some tables get a row per request, webhook, message or job and are never read ag
 |---|---|---|
 | Processed webhook events, idempotency keys | 30–90 days, longer than the provider's retry window | A late retry must still be recognised as a duplicate |
 | Rate-limit counters | Hours | Only the current window matters |
-| Notification / message logs | 90 days to 1 year | Support questions ("did the SMS go out?"); they hold phones and emails, so the period is also `privacy-legal`'s |
+| Notification / message logs (`messages_sent`, sent `outbox` rows) | 90 days to 1 year | Support questions ("did the SMS go out?"); they hold phones and emails, so the period is also `privacy-legal`'s |
 | Job runs, cron history | 30 days | Debugging recent failures |
 | The app's own sessions table | A few days after expiry | Expired rows are useless (Supabase Auth manages its own tables: don't delete from `auth.*` by hand) |
-| Audit log, orders, invoices, ledger | **Not pruned here** | Business and legal records (`admin-dashboard`, `erp-engineer`, the accountant) |
+| Audit log, orders, invoices, ledger | **Not pruned here** | Business and legal records (`admin-dashboard`, `erp-engineer`, the accountant; periods in `privacy-legal` rights-retention-consent.md §3) |
 
 2. **Delete in batches, on a schedule, in a quiet hour.** One `DELETE` of a million rows holds locks, bloats the table and can time out. Delete a few thousand rows per run and run it often enough to keep up, at a time outside local 00:00–03:00 (the shared rule) and outside the backup window. Make sure the column you filter on is indexed (`received_at`, `created_at`, `expires_at`).
 
 ```sql
+-- payments-engineer's PaymentEvent (Prisma, no @@map: the table and columns are quoted, case-sensitive).
+-- Adapt the names to your own table. Prune only finished deliveries; keep 'received' and 'error' rows for follow-up.
+-- The filter column needs an index. With Prisma add @@index([receivedAt]) to the model (payments-engineer) so migrate
+-- doesn't see drift; this SQL line is for tables Prisma doesn't manage:
+create index if not exists payment_event_received_at on "PaymentEvent" ("receivedAt");
+
 -- One batch: run every 10 minutes between 03:00 and 04:59 UTC (05:00–06:59 Cairo in winter, 06:00–07:59 in summer time)
-delete from webhook_events
+delete from "PaymentEvent"
 where id in (
-  select id from webhook_events
-  where processed_at < now() - interval '90 days'
+  select id from "PaymentEvent"
+  where "receivedAt" < now() - interval '90 days'
+    and result in ('processed', 'duplicate', 'ignored', 'rejected')
   order by id
   limit 5000
 );
 
 -- On Supabase / Postgres with pg_cron (schedules are in UTC unless cron.timezone is set; check the current docs):
 select cron.schedule(
-  'prune-webhook-events',
+  'prune-payment-events',
   '*/10 3-4 * * *',
-  $$delete from webhook_events where id in (
-      select id from webhook_events where processed_at < now() - interval '90 days' order by id limit 5000)$$
+  $delete from "PaymentEvent" where id in (
+      select id from "PaymentEvent" where "receivedAt" < now() - interval '90 days'
+        and result in ('processed', 'duplicate', 'ignored', 'rejected') order by id limit 5000)$
 );
 ```
 
@@ -345,4 +355,28 @@ limit 10;
 
    Deleting rows frees space for new rows but usually doesn't shrink the file on disk; `VACUUM FULL` does, but it locks the table: only in a planned window with the owner's yes.
 
-Tested on Postgres 16: the batch delete removes at most the limit per run, and the size query lists the biggest tables. The `cron.schedule` call was not run here (no pg_cron in the test image).
+Tested on Postgres 16 with the Prisma-shaped `"PaymentEvent"` table (text cuid ids, quoted `"receivedAt"`): the batch delete removes at most the limit per run, only old rows with a finished `result` (old `received`/`error` rows and recent processed rows stay), and the size query lists the biggest tables. The `cron.schedule` call was not run here (no pg_cron in the test image).
+
+## 12. Redis for job queues (BullMQ)
+
+A queue that loses or repeats jobs is worse than no queue for payroll runs, invoices and messages. Check these whenever BullMQ (or another Redis queue) appears; confirm option names in the current BullMQ docs for the installed version.
+
+- **Redis with `maxmemory-policy noeviction`**, separate from the cache Redis (or at least a separate instance setting; the policy is per instance, not per DB number). Managed and shared Redis often default to an eviction policy that silently deletes job keys under memory pressure. BullMQ prints `IMPORTANT! Eviction policy is allkeys-lru. It should be "noeviction"` on start: treat it as a failure.
+- **A `prefix` per environment** (`bull:production`, `bull:staging`) or separate Redis per environment. Staging workers on the same Redis and default prefix take production jobs.
+- **A deterministic `jobId`** for anything that must run once: `payroll:{tenantId}:{period}`. A second `add` with the same id while the job still exists is ignored (a double click doesn't run payroll twice). Custom ids can't be plain integers.
+- **`attempts` with exponential backoff, and handlers idempotent at the database** (a unique key on what the job produces). A job can still run twice: a worker killed mid-job or an event loop blocked longer than the lock makes it "stalled" and it runs again.
+- **Graceful shutdown:** on `SIGTERM`, `await worker.close()` before exit, and give the process manager a stop timeout longer than the longest job (`push-to-deploy.md`).
+- **Keep and watch failures:** `removeOnComplete: { age: 7 days }`, `removeOnFail: { age: 30 days }` (not `true`, which deletes the evidence), and an alert on the failed count and on queue depth per queue (section 2).
+- **Per-tenant schedules** use `upsertJobScheduler('payslips:{tenantId}', { pattern, tz: tenant.timeZone }, template)` (calling it again updates instead of duplicating) and are removed with `removeJobScheduler` when the tenant leaves. Avoid local 00:00-03:00 (`time-and-timezones.md`).
+- **BullMQ 6 with ESM:** install `ioredis` yourself and pass a client instance (`connection: new IORedis(url, { maxRetriesPerRequest: null })`); connection options alone fail to load it.
+
+```js
+const connection = new IORedis(process.env.QUEUE_REDIS_URL, { maxRetriesPerRequest: null });
+const payroll = new Queue('payroll', { connection, prefix: `bull:${process.env.APP_ENV}` });
+await payroll.add('run', { tenantId, period }, {
+  jobId: `payroll:${tenantId}:${period}`, attempts: 5, backoff: { type: 'exponential', delay: 10_000 },
+  removeOnComplete: { age: 7 * 86400 }, removeOnFail: { age: 30 * 86400 },
+});
+```
+
+Tested with BullMQ 6.9 and Redis 7: the eviction warning appeared with `allkeys-lru`; two `add` calls with the same `jobId` left one waiting job; a queue with the `staging` prefix saw none of it; a numeric custom id was refused; `upsertJobScheduler` twice kept one scheduler with `tz: 'Africa/Cairo'` (next run 09:00 Cairo = 07:00 UTC) and `removeJobScheduler` removed it. Stalled-job re-runs and `SIGTERM` handling were not run here.

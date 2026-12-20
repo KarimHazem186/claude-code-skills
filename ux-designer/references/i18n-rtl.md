@@ -327,6 +327,7 @@ Never put a raw Arabic name or anything the user typed (a customer or product na
 
 - A visible "Print" button that calls `window.print()`, and the page prints in the same direction and font as on screen.
 - Check it in the browser's print preview in both languages: no cut-off table rows, no navigation, no dark background.
+- **80 mm thermal receipts in Arabic:** render the receipt as HTML (or an image made from it) from the invoice snapshot and print through the browser or a print agent, with `@page { size: 80mm auto; margin: 0 }`, a body width of about 72 mm, `dir="rtl"`, a bold Arabic font at 12-14 px, amounts and invoice numbers wrapped in `<bdi dir="ltr">`, and no colors or thin gray text (thermal heads drop them). Raw ESC/POS text mode usually prints Arabic letters separated and left to right. Test on the real printer with a long item name. The counter flow (scanner, drawer, printer) is `store-engineer`'s (price-lists-and-split-payments.md §3).
 
 ---
 

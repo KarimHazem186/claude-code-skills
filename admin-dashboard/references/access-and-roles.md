@@ -28,13 +28,14 @@ import { can, type Permission } from './permissions'
 export class AuthError extends Error { constructor(public status: 401 | 403) { super(String(status)) } }
 
 // getStaff(): read the session on the server, then load the CURRENT role from the DB
-// (or a claim you know is fresh). Return { id, role, branchId, disabled } or null; return null when the
-// session's sessionVersion ≠ the DB's sessionVersion (role changed or staff removed).
+// (or a claim you know is fresh) from the one staff table (§5: staff(user_id, role, branch_id, active)).
+// Return { id: user_id, role, branchId, active } or null; return null when the session's sessionVersion ≠ the
+// DB's sessionVersion (role changed or staff removed).
 export const getStaff = cache(async () => { /* auth() / supabase.auth.getUser() / your session */ })
 
 export async function requirePermission(permission: Permission) {
   const staff = await getStaff()
-  if (!staff || staff.disabled) throw new AuthError(401)
+  if (!staff || !staff.active) throw new AuthError(401)   // a disabled staff member (active = false) is not staff
   if (!can(staff.role, permission)) throw new AuthError(403)
   return staff // the actor: always from here, never from the request
 }
@@ -124,7 +125,8 @@ Enforce in the role-change endpoint, in one transaction, and log the change in t
 ## 5. Library notes (check current docs for your version)
 
 - **Auth.js / NextAuth v5:** put `role` on the session through the `jwt` and `session` callbacks (JWT strategy) or the `session` callback with a database adapter; read it on the server with `auth()`. `useSession()` in the client is for UI only.
-- **Supabase:** keep roles in a `user_roles` table with RLS on and no policies for `anon`/`authenticated` (otherwise users can grant themselves roles). Add a `user_role` claim with a Custom Access Token Hook; RLS policies call an `authorize('orders.refund')` function that reads `auth.jwt() ->> 'user_role'`. **Never store roles in `user_metadata`** (users can edit it). The service-role key bypasses RLS: server only, and then `auth.uid()` is null, so pass the actor explicitly to audit writes. RLS design → `security-engineer`.
+- **One staff table for every skill:** `staff(user_id uuid primary key references auth.users, role text not null, branch_id bigint references branches, active boolean not null default true)` (Prisma: `userId @id`, `branchId BigInt?`), the same shape `erp-engineer` and `security-engineer` query (`where user_id = … and active`); `branch_id` is `bigint` like erp's and booking's branches. Disabling staff sets `active = false` (§4 rule 6); every check reads `active`. Don't add a second `user_roles` table next to it.
+- **Supabase:** keep that `staff` table with RLS on and no write policies for `anon`/`authenticated` (otherwise users can grant themselves roles). Add a `user_role` claim from `staff.role` (only while `active`) with a Custom Access Token Hook; RLS policies call an `authorize('orders.refund')` function that reads `auth.jwt() ->> 'user_role'`. **Never store roles in `user_metadata`** (users can edit it). The service-role key bypasses RLS: server only, and then `auth.uid()` is null, so pass the actor explicitly to audit writes. RLS design → `security-engineer`.
 - **Prisma:** the role column is an enum; role checks happen in your guard, not in the schema. Prisma 7 removed `$use` middleware (client extensions replace it).
 - **Mongoose:** `role: { type: String, enum: ROLES, required: true }`; never `findByIdAndUpdate(id, req.body)`; use `select: false` on `passwordHash` in the schema.
 
@@ -133,7 +135,7 @@ Enforce in the role-change endpoint, in one transaction, and log the change in t
 The mechanics are `security-engineer`'s; make sure the admin uses them:
 
 - A separate staff login route (`/staff/login`), not linked from the public site, that only accepts staff accounts. Customers who sign in at the normal login never get admin access because of a URL.
-- **Second factor for owner and manager**: an authenticator app (TOTP) or an email code, whatever the auth library supports (Supabase MFA, Clerk, Better Auth plugins, Auth.js with a provider; check current docs). Money actions require a session that passed 2FA (Supabase: assurance level `aal2`).
+- **Second factor for every staff account** (owner, manager, cashier, kitchen, delivery: `security-engineer`'s rule for staff), set up at the first sign-in, with no "skip": an authenticator app (TOTP) or an email code, whatever the auth library supports (Supabase MFA, Clerk, Better Auth plugins, Auth.js with a provider; check current docs). The guard refuses every admin page and action until the session passed 2FA (Supabase: assurance level `aal2`); a staff member without a phone uses the email code. Disabling it for one person is an owner action, audited.
 - Lockout or growing delay after repeated failures, a rate limit on the staff login route, a generic error message.
 - Staff sessions shorter than customers' (e.g. 8–12 hours, idle timeout), "sign out everywhere" on role change, password reset or removal.
 - No shared logins ("cashier@" used by three people): every person their own account, or the audit log means nothing.
@@ -143,7 +145,7 @@ The mechanics are `security-engineer`'s; make sure the admin uses them:
 
 Build it only when support really needs to see what a customer sees (Operations level). Done carelessly, it lets any staff member take over a customer's account, and the customer gets blamed for what staff did.
 
-- **Who:** owner and a `support` role only (`users.impersonate` in the matrix). **Never impersonate staff or owners**; the target must be a customer account.
+- **Who:** owner and a `support` role only (`users.impersonate` in the matrix). **Never impersonate staff or owners** of the same business; the target must be a customer account. (A B2B SaaS, where every user is some tenant's staff, uses §7b instead.)
 - **Start:** the staff member types a reason (ticket number or a sentence); the server checks the permission, writes an audit row `impersonation.start` with the reason, and creates a separate impersonation session (e.g. `impersonation_sessions`: `id, staff_id, customer_id, reason, started_at, expires_at, ended_at`). Keep the staff member's own session; don't sign them in as the customer with the customer's credentials.
 - **Time-limited:** e.g. 30 minutes, then it ends by itself; "Stop viewing" ends it early (`impersonation.end` in the audit log).
 - **Read-only by default.** The guard sees the impersonation session and refuses every write. If support needs a write (fix an address, resend a receipt), allow only named actions from a short list.
@@ -153,6 +155,16 @@ Build it only when support really needs to see what a customer sees (Operations 
 - **Consent and privacy:** whether customers must be told or must agree (B2B contracts, health data) is a `privacy-legal` question; ask it once and record the answer in the Admin profile.
 - Don't "become" the customer by signing in as them (an admin-generated magic link, a password reset, a token signed with the auth secret): that session has the customer's full rights and no record of who is behind it. Read the customer's data on the server with the guard's impersonation context and an explicit `customer_id` filter.
 
+## 7b. B2B SaaS: platform support access to a tenant
+
+In a SaaS sold to companies (HR, ERP, booking for clinics), every user is a tenant's staff, so §7's "customers only" rule would block all support, and "just add support to the tenant" gives the platform permanent hidden access to every company's data.
+
+- **Platform staff are their own identity:** a `platform_staff` table with its own sign-in and 2FA, never a membership row inside a tenant, and never visible in the tenant's staff list.
+- **Access to tenant X is granted by X's owner:** an "allow support for 72 hours" switch, or a request from support that X's owner approves. It **expires on its own** (`support_grants: tenant_id, platform_staff_id, granted_by, reason, expires_at, revoked_at`); the guard checks a live grant on every request.
+- **Read-only by default.** Writes only from a short named list the owner agreed to (fix an import, re-run a failed job). **Still blocked:** revealing encrypted fields (national ID, bank details), exports, payroll and bank-file actions, changing users, roles, email or 2FA.
+- **The tenant sees it:** every action appears in **the tenant's own audit log** as "Platform support (name)" with the grant id, next to the platform's log, and a banner shows in the tenant's admin while a grant is live. Whether the contract or the DPA must say this is a `privacy-legal` question.
+- Platform admin screens that list tenants (billing, plan, usage) show counts and status, never the tenants' records.
+
 ## 8. Tests to hand to qa-engineer
 
-Customer session → every admin API 403 · signed out → 401 · cashier → refund/settings 403 · body with `role: "owner"` → role unchanged · self role change → 403 · demote the last owner → refused · removed staff's old session → rejected · each admin route file calls the guard (a simple test that greps route files) · while impersonating: change email/password → refused, any write not on the list → refused, session expired after the limit → refused, audit row has both staff and customer ids · impersonating a staff account → refused.
+Customer session → every admin API 403 · signed out → 401 · cashier → refund/settings 403 · body with `role: "owner"` → role unchanged · self role change → 403 · demote the last owner → refused · removed staff's old session → rejected · each admin route file calls the guard (a simple test that greps route files) · while impersonating: change email/password → refused, any write not on the list → refused, session expired after the limit → refused, audit row has both staff and customer ids · impersonating a staff account → refused · B2B SaaS: platform staff with no live grant → 403 on tenant data; with a grant → read works, export and reveal refused, the action shows in the tenant's audit log; an expired grant → refused.

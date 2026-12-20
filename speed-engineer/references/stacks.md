@@ -80,7 +80,10 @@ Then `drizzle-kit generate` makes the migration.
 **Indexes:**
 - InnoDB **creates an index on foreign key columns automatically** (if no usable index exists). So "missing FK index" is rare on MySQL; the common gaps are **composite indexes for filter + sort** and indexes for columns used without a foreign key (status, slug, email, tenant id in apps that don't declare FKs, e.g. PlanetScale/Vitess).
 - Composite order matters: equality columns first, then the sort/range column: `create index posts_user_created_idx on posts (user_id, created_at desc, id desc);` (descending indexes are real from MySQL 8.0).
+- **Multi-tenant:** the InnoDB FK index on `tenant_id` alone is not enough for lists. Tested on MySQL 8.4 with 20,000 rows in two tenants: `where tenant_id = 1 order by created_at desc, id desc limit 20` used the FK index and then sorted all ~10,000 rows of the tenant; after `create index inv_tenant_created on inv (tenant_id, created_at desc, id desc)` it read 20 rows from the index with no sort. Lead every list index with the tenant column.
 - Big live tables: `alter table posts add index ..., algorithm=inplace, lock=none;` (online DDL) or a tool like gh-ost / pt-online-schema-change. Ask before running anything on production.
+
+**Character set:** Arabic needs `utf8mb4` on the database, the tables and the connection; `latin1` or 3-byte `utf8` stores `????` or refuses emoji (`devops-engineer` push-to-deploy.md section 6 has the checks).
 
 **Check queries:** `EXPLAIN ANALYZE select ...` (MySQL 8.0.18+) or `EXPLAIN FORMAT=TREE`. Look for `type: ALL` / "Table scan" on big tables and "Using filesort" on paginated lists.
 

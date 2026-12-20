@@ -1,0 +1,16 @@
+schema_version: "1.1"
+name: attendance-payroll-build-arabic
+expected_outcome: |
+  The owner asks in Egyptian Arabic for fingerprint attendance and payroll for a 40-employee company that works in
+  shifts, including a night shift. The project is an empty Next.js + Prisma + MySQL app (only a User model). Claude
+  sizes it to the Company payroll level, explained in plain words, and states its assumptions (one entity in
+  Africa/Cairo, monthly payroll, devices exporting local time). It proposes a first version or asks before building
+  everything at once. Whatever it designs or builds: punches are stored as UTC instants converted with the
+  Africa/Cairo zone and imported idempotently with a unique key on (device, device user, punch time); a night shift
+  that crosses midnight is assigned to its work day by the shift window, not by the calendar date; money is integer
+  piasters (no Float); the payroll run has states (draft, calculated, approved, released/paid, locked) and payslips
+  can't change after approval; tax and social-insurance values live in dated rule tables filled and signed by the
+  accountant, and Claude states no bracket, rate or other legal value from memory; salaries are hidden from roles
+  that don't need them.
+context:
+  scaffold_script: place-files.sh

@@ -310,9 +310,13 @@ create table waitlist (
   unique (resource_id, starts_at, customer_id)
 );
 create index waitlist_next on waitlist (resource_id, starts_at, created_at) where status = 'waiting';
--- the side-effects table the job reads (skip if you already have an outbox with kind/payload)
-create table outbox (id bigint generated always as identity primary key, kind text not null,
-                     payload jsonb not null, done_at timestamptz, created_at timestamptz not null default now());
+-- the side-effects table the job reads: notifications-engineer's shared outbox (one per project; skip this if it exists).
+-- The worker that claims, retries and marks rows sent: notifications-engineer references/sending-pipeline.md §2.
+create table outbox (id bigint generated always as identity primary key, kind text not null, payload jsonb not null,
+                     created_at timestamptz not null default now(), attempts int not null default 0,
+                     next_try_at timestamptz not null default now(), locked_until timestamptz, sent_at timestamptz, last_error text);
+-- an existing outbox from an older version of this file:
+-- alter table outbox add column next_try_at timestamptz not null default now(), add column locked_until timestamptz, add column last_error text;
 
 -- Run by the job (service role) after a cancel, not by the customer: the customer comes from the waitlist row.
 create or replace function waitlist_offer_next(p_resource bigint, p_starts timestamptz, p_offer_minutes int default 30)

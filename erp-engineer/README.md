@@ -21,6 +21,8 @@ It uses the ORM and libraries already in the project (Prisma, Supabase, raw SQL,
 | **Cars and other serialized units** | Chassis numbers normalized and unique only on the lot (a car can be bought back), reserving one car without two reps selling it, customer deposits (عربون) applied, refunded or forfeited as documents, shared and late costs per car, releasing a car only when the money is collected |
 | **Banks, merges and money size** | Bank accounts with a ledger, transfers between accounts in one document, bank reconciliation, merging duplicate customers or suppliers, `bigint` amounts read safely in JavaScript, and a general ledger at Group level (with notes on fixed assets, cost centers and cash flow) |
 | **Batches, units, counts and staff money** | Batches with expiry sold FEFO (expired never sold), units of measure in whole base units, stocktaking as count documents with approved adjustments, low-stock suggestions, employee advances and custody (سلف وعهد) as documents, sales commission from collected money reversed next period, and when offline selling is (not) safe |
+| **Clearing, tax withheld and foreign currency** | Card, gateway, wallet and courier COD money in a clearing account settled net with the fee booked, tax withheld at source by customers (with the certificate) or from suppliers, small write-offs with approval, supplier invoices in USD or EUR with the rate kept and FX differences as documents |
+| **Moving in, several companies, year-end and more** | Moving from Excel mid-year (open invoices, running installment plans, year-to-date totals, freeze and parallel run), several companies in one system with intercompany sales left out of consolidation, a year-end checklist, quotations, warranty and repair tickets, and an exception report per cashier when the owner suspects theft |
 
 ## Back-office levels
 
@@ -30,7 +32,7 @@ It uses the ORM and libraries already in the project (Prisma, Supabase, raw SQL,
 | **Branches** | 2+ branches, cheques, installments, bank financing, purchases with partial deliveries | + stock per branch and transfers, per-branch numbering and boxes, PO → goods receipt → supplier invoice, cheques, installment schedules, approvals above limits, branch reports |
 | **Group** | Several companies or the accountant wants full accounts in the system | + a double-entry journal posted from documents, consolidated reports, budgets |
 
-Payroll, HR and tax filing are not part of any level: payroll and HR are a separate decision (often a ready-made tool), and tax filing stays with the accountant.
+Payroll, attendance, HR and tax filing are not part of any level: payroll, attendance and HR go to the `hr-payroll-engineer` skill, and tax filing stays with the accountant.
 
 ## Modes
 

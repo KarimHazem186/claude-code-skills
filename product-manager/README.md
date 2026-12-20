@@ -64,6 +64,7 @@ node "$HOME\.claude\skills\product-manager\scripts\spec-check.mjs" .
 It reads `PRD.md`, specs, backlog and roadmap files, `docs/**/*.md`, and the `## Product profile` in `CLAUDE.md`, and finds:
 - no problem statement, no target user, no non-goals, no success metric
 - user stories without a role, or without acceptance criteria
+- in long or AI-written specs: the same rule id with two different percentages, "Confirmed / مؤكد" with no source, legal or compliance claims, over-promises ("100%", "real-time"), and tax or insurance numbers with no source or date
 - vague requirements without a number ("fast", "easy", "user-friendly", "etc.", "and more", "سهل", "سريع")
 - an MVP / must-have list with more than ~7 items
 - TODO/TBD left inside the requirements

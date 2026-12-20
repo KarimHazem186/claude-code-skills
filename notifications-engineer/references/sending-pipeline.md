@@ -25,19 +25,54 @@ lib/messaging/
 // app/api/orders/route.ts (shape)
 const order = await db.transaction(async (tx) => {
   const o = await tx.order.create({ data });
-  await tx.outbox.create({ data: { type: 'order.created', entityId: o.id } }); // same transaction
+  await tx.outbox.create({ data: { kind: 'order.created', payload: { order_id: o.id } } }); // same transaction
   return o;
 });
 return Response.json({ orderId: order.id }); // the user never waits for the email provider
 ```
 
-A worker (cron every minute, or the queue's trigger) picks unsent outbox rows, sends, and marks them `sent_at`. With a queue tool instead of an outbox:
+**The one outbox table.** Every skill that writes side effects for a job uses this shape (booking's cancellations and waitlist offers, store's order messages, system-designer's outgoing webhooks with `kind = 'webhook.<event>'`), so one worker and one prune job serve them all:
+
+```sql
+create table outbox (
+  id           bigint generated always as identity primary key,
+  kind         text not null,                   -- 'order.created', 'booking.cancelled', 'webhook.order.created'
+  payload      jsonb not null,                  -- ids only ({"order_id": ...}); the worker reads fresh data
+  created_at   timestamptz not null default now(),
+  attempts     int not null default 0,
+  next_try_at  timestamptz not null default now(),
+  locked_until timestamptz,
+  sent_at      timestamptz,                     -- set when handled: the message sent, or the side effect done
+  last_error   text
+);
+create index outbox_pending on outbox (next_try_at) where sent_at is null;
+
+-- each worker run claims a batch; rows another worker holds are skipped
+with c as (
+  update outbox set attempts = attempts + 1, locked_until = now() + interval '5 minutes'
+  where id in (select id from outbox
+               where sent_at is null and next_try_at <= now() and (locked_until is null or locked_until < now())
+                 and attempts < 8
+               order by id limit 20 for update skip locked)
+  returning id, kind, payload, attempts)
+select * from c;
+-- success: update outbox set sent_at = now(), locked_until = null where id = $1;
+-- failure: update outbox set last_error = $2, locked_until = null,
+--            next_try_at = now() + interval '1 minute' * power(2, attempts) where id = $1;
+-- rows that reach attempts = 8 stay undone: show them on an admin "failed" list with a resend button
+```
+
+The outbox says **what to do**; `messages_sent` (§3) is the per-message send-once record. Sent rows are pruned with the message logs (`devops-engineer` operations.md §11; period from `privacy-legal`). On Supabase: RLS on with no client policy, only the worker's service role touches it.
+
+Tested on Postgres 16: two workers claiming at the same time get rows 1–20 and 21–30, a third gets none while they are locked; a failed row moves `next_try_at` into the future; a sent row is never claimed again.
+
+A worker (cron every minute, or the queue's trigger) runs the claim, sends, and sets `sent_at`. With a queue tool instead of an outbox:
 
 | Tool | Fits | Note |
 |---|---|---|
 | Inngest / Trigger.dev | Next.js on Vercel, no server to run | Retries and step functions built in; check current free tier |
 | QStash (Upstash) | Serverless HTTP callbacks | Retries; verify its signature on the receiving route |
-| BullMQ | Node server with Redis | You run a worker process |
+| BullMQ | Node server with Redis | You run a worker process; Redis with `noeviction`, a prefix per environment, `jobId` = the message idempotency key (`devops-engineer` operations.md section 12) |
 | pg-boss / Graphile Worker | Postgres already there, Node server | Queue in your DB |
 | Supabase Queues (pgmq) + cron / Edge Function | Supabase projects | Check current Supabase docs for setup |
 | `after()` / `waitUntil` | Next.js, low volume | Runs after the response but **no retries**: acceptable only with a try/catch and a "failed messages" table you can resend from |

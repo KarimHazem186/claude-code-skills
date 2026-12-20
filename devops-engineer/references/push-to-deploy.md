@@ -236,6 +236,29 @@ WHERE id IN (SELECT id FROM orders WHERE status_v2 IS NULL LIMIT 5000);
 
 Tested on Postgres 16. With Prisma or Drizzle, edit the generated SQL migration file before applying it. MySQL behaves differently: add `ALGORITHM=INPLACE, LOCK=NONE` to the `ALTER TABLE` so MySQL refuses instead of locking, and check your version's online DDL docs.
 
+**MySQL (and MariaDB) migrations, three more traps:**
+- **Even an instant or online `ALTER` needs a metadata lock.** If any open transaction has read the table (a long report, an idle session left in a transaction), the `ALTER` waits, and every new query on that table queues behind it: the app hangs. `lock_wait_timeout` defaults to one year (31536000). Start each MySQL migration with `SET SESSION lock_wait_timeout = 5;` and retry at a quiet time if it fails.
+- **DDL isn't transactional.** A Prisma migration with five statements that fails on the third leaves two applied. Keep one DDL change per migration where you can; if one fails halfway, fix the schema by hand to match the file and mark it with `prisma migrate resolve` (check the current docs), never re-run it blindly.
+- **`CHECK` constraints:** Prisma's schema can't express them. Add them in a `prisma migrate dev --create-only` migration (`ALTER TABLE payslips ADD CONSTRAINT payslips_net_nonneg CHECK (net_piasters >= 0);`). MySQL enforces CHECK only from 8.0.16 (older versions parse and ignore it); check later generated migrations don't drop them.
+- **Deadlocks are normal in InnoDB** and must be retried, not shown as a 500. Wrap money and stock transactions in a small retry (Prisma reports them as `P2034`, MySQL as error 1213):
+
+```js
+export async function withTxRetry(run, attempts = 3) {      // run = () => prisma.$transaction(async (tx) => { … })
+  for (let i = 1; ; i++) {
+    try { return await run(); }
+    catch (e) {
+      const retryable = e?.code === 'P2034' || /\b1213\b|deadlock/i.test(String(e?.message));
+      if (!retryable || i >= attempts) throw e;
+      await new Promise((r) => setTimeout(r, 40 * 2 ** i + Math.random() * 40));
+    }
+  }
+}
+```
+
+Tested on MySQL 8.4 with Prisma 6.19: with a transaction holding a read on the table, `ALTER … ALGORITHM=INSTANT` under `lock_wait_timeout = 5` failed after 5 s (error 1205); without it, a plain `SELECT count(*)` from a third session waited 13 s behind the queued `ALTER`; `CHECK (amount_piasters >= 0)` and `CHECK (status in (…))` refused bad rows (error 3819); two transactions updating two rows in opposite order failed one with `P2034`, and with `withTxRetry` both completed. The whole transaction is re-run, so keep its body free of outside calls (send emails after it commits).
+
+**MySQL character set for Arabic:** create the database with `CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci` (MySQL 8 default; MariaDB names differ, check its docs). Databases from cPanel, old MariaDB or a migrated server are often `latin1` or 3-byte `utf8`/`utf8mb3`. Check with `SHOW CREATE DATABASE app;` and `SELECT table_name, table_collation FROM information_schema.tables WHERE table_schema = 'app';`, and insert `'متجر 😀'` in a smoke test. Tested on MySQL 8.4: a `latin1` column refuses the Arabic ("Incorrect string value", or stores `????` when strict mode is off), a `utf8mb3` column takes Arabic but refuses the emoji, and a `mysql` client or import script connected as `latin1` stores double-encoded text silently (`--default-character-set=utf8mb4` on the CLI and in dumps). `_ci` collations make unique keys case-insensitive (`A@example.com` and `a@example.com` collide), which is usually what you want for emails and codes.
+
 **Read every generated migration before it runs anywhere with real data.** Migration tools compare two schemas; they don't know your intent. Open the `.sql` file and look for `DROP COLUMN`, `DROP TABLE`, `DROP TYPE` and `ALTER … TYPE`. Any drop you didn't plan is a stop: fix the migration, don't apply it.
 - **A rename in the schema file can become drop + add.** Renaming `phone` to `mobile` in `schema.prisma` is generated as dropping `phone` and adding an empty `mobile` (Prisma's "customizing migrations" guide covers this case; check your SQL), so every customer's phone is gone after `migrate deploy`. Either keep the column and rename only the field (`mobile String? @map("phone")`, no migration at all), or create the migration without applying it (`prisma migrate dev --create-only`), replace the drop/add with `ALTER TABLE "Customer" RENAME COLUMN "phone" TO "mobile";`, then apply. If old and new app versions run together during the deploy, a rename breaks the old one: use expand → contract (add `mobile`, write both, backfill, switch reads, drop `phone` in a later deploy).
 - **drizzle-kit asks** whether a column or table was created or renamed from another one when `generate` sees one disappear and one appear. Answer "renamed" for a rename; "created" drops the old one with its data. Read the generated SQL afterwards anyway.

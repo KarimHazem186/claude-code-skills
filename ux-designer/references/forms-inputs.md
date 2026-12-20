@@ -189,7 +189,9 @@ useEffect(() => {
 **Two kinds of dates.** An *instant* (when an order was placed, when a payment arrived) is stored as `timestamptz`/UTC and shown in the business time zone. A *calendar day* (invoice date, due date, birthday, a report's from/to) is not an instant: keep it as the string `"YYYY-MM-DD"` everywhere (form state, URL, API, a `date` column). Turning a calendar day into a JS `Date` and back is where days go missing: a picker gives local midnight, and `toISOString()` of 20 December 00:00 in Cairo is `2026-12-19T22:00Z`, so `.slice(0, 10)` sends the 19th.
 
 ```ts
-// lib/dates.ts: calendar days as "YYYY-MM-DD" strings, "today" in the business time zone
+// lib/dates.ts: THE shared date helpers (calendar days as "YYYY-MM-DD", "today" in the business time zone).
+// Other skills import these instead of writing their own copy: erp-engineer's cairoToday() = todayInTz(),
+// its addMonthsClamped lives here; in SQL the same "today" is erp-engineer's cairo_today().
 export const TZ = 'Africa/Cairo';
 export function todayInTz(tz = TZ): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date()); // en-CA formats as YYYY-MM-DD
@@ -201,15 +203,24 @@ export function parseYmd(v?: string | null): Date | undefined {          // for 
 export function toYmd(d: Date): string {                                  // never d.toISOString().slice(0, 10)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
-export function addMonthsYmd(ymd: string, months: number): string {      // first day of the month, shifted
+export function firstOfMonthYmd(ymd: string, offset = 0): string {      // the 1st of this month (+/- offset months): report presets only
   const [y, m] = ymd.split('-').map(Number);
-  return toYmd(new Date(y, m - 1 + months, 1));
+  return toYmd(new Date(y, m - 1 + offset, 1));
+}
+export function addMonthsClamped(startYmd: string, k: number): string { // same day k months later, clamped to month end: due dates
+  const [y, m, d] = startYmd.split('-').map(Number);                 // always from the START date, never chained
+  const idx = y * 12 + (m - 1) + k;
+  const ty = Math.floor(idx / 12), tm = idx % 12;
+  const last = new Date(Date.UTC(ty, tm + 1, 0)).getUTCDate();
+  return `${String(ty).padStart(4, '0')}-${String(tm + 1).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`;
 }
 export function lastOfMonthYmd(ymd: string): string {
   const [y, m] = ymd.split('-').map(Number);
   return toYmd(new Date(y, m, 0));                                        // day 0 of next month = last day of this one
 }
 ```
+
+Tested with node (types stripped): `addMonthsClamped('2027-01-31', 1|2|3)` → `2027-02-28`, `2027-03-31`, `2027-04-30`; from `2028-01-31` + 1 → `2028-02-29`; `2027-03-31` − 1 → `2027-02-28`; `firstOfMonthYmd('2026-01-20', -1)` → `2025-12-01`; `lastOfMonthYmd('2028-02-10')` → `2028-02-29`. **Don't build a due date with `firstOfMonthYmd`**: it always lands on the 1st.
 
 **Date picker:**
 - Don't use `<input type="date">` / `type="month"` on an Arabic site: the browser's own picker follows the browser's language, not the page (English months, `mm/dd/yyyy`), and looks different on every phone. Use one shared date field built on the design system's calendar (shadcn `Calendar` / react-day-picker) and use it everywhere.
@@ -228,7 +239,7 @@ where created_at >= ($1::date::timestamp at time zone 'Africa/Cairo')
 ```
 
 - Validate on the server: both are real dates, `from <= to`, and the range is not longer than you allow (a year, say) so one request can't scan everything.
-- Offer quick presets next to the two fields, computed from `todayInTz()`: this month (`addMonthsYmd(today, 0)` → today), last month (`addMonthsYmd(today, -1)` → `lastOfMonthYmd(...)`), since the start of the year (`${today.slice(0, 4)}-01-01` → today). Highlight the preset that matches the current range.
+- Offer quick presets next to the two fields, computed from `todayInTz()`: this month (`firstOfMonthYmd(today)` → today), last month (`firstOfMonthYmd(today, -1)` → `lastOfMonthYmd(...)`), since the start of the year (`${today.slice(0, 4)}-01-01` → today). Highlight the preset that matches the current range.
 - A "custom range" choice that the user cancels goes back to the previous filter; it never leaves the report on "custom" with no dates.
 - Show the period above the results in words ("1–20 ديسمبر 2026") and in the export's file name.
 

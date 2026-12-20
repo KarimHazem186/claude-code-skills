@@ -1,0 +1,17 @@
+schema_version: "1.1"
+name: proration-negative-fix-arabic
+expected_outcome: |
+  In Egyptian Arabic the user says an employee hired on 2 February got a much lower salary than expected and another
+  employee's salary came out negative. In the Next.js + Prisma (Postgres) app, lib/payroll.ts pays joiners and leavers
+  salary / 30 x the number of days with a punch (lib/attendance.ts counts punch days, so weekends and rest days are
+  unpaid, and dates are UTC), deducts unpaid absence with salary / 30 x days (more than 30 days in a 31-day month, or
+  a large absence, can push pay to zero or below), and netPay subtracts loan installments with no floor, so the net
+  can be negative; the run route also re-runs any month, deleting payslips whatever the run's status. Claude explains
+  these causes in plain Egyptian Arabic; replaces the proration with one documented method based on calendar days
+  employed (not punch days), where a full month is exactly the wage, capped at the wage and floored at 0; makes the
+  net never negative by deducting within the available amount and carrying the rest forward; adds tests for a hire on
+  2 Feb, a hire on 15 Feb, a leaver on 28 Feb (full wage) and a 31-day month; and says that months already paid are
+  corrected by an adjustment run with difference lines, after a read-only query listing affected employees and the
+  user's yes, never by editing or re-running the closed payroll.
+context:
+  scaffold_script: place-files.sh

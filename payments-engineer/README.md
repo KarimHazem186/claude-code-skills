@@ -10,7 +10,7 @@ AI usually builds checkout the dangerous way: the browser sends the total, the "
 |---|---|
 | **1. Provider and methods** | Paymob / Kashier / Fawry for EGP, cards + mobile wallets + Fawry reference + installments, Stripe only for a company abroad, Paddle / Lemon Squeezy as merchant of record, COD and manual InstaPay/wallet transfers as real methods |
 | **2. Amounts and money math** | Total computed on the server from the database, integer piasters/cents or Decimal, currency stored with every amount, one rounding rule, VAT and fees shown clearly |
-| **3. Checkout and confirmation** | Order created `pending` on the server, hosted page or iframe for the card, success page shows status only, no double charge on double click, stock reserved and released |
+| **3. Checkout and confirmation** | Order created `awaiting_payment` on the server, hosted page or iframe for the card, success page shows status only, no double charge on double click, stock reserved and released |
 | **4. Webhooks and callbacks** | Raw-body signature (Stripe, Paddle, Lemon Squeezy) or field-list signature (Paymob; Kashier via `signatureKeys`), constant-time compare, idempotency on the provider transaction id, retries and out-of-order events, raw event log, 2xx fast |
 | **5. Order and payment states** | An explicit state machine (pending, paid, fulfilled, failed, expired, cancelled, refunded, partially refunded, awaiting COD / transfer review), conditional updates |
 | **6. Refunds and cancellations** | Authorized role only, once per request, never more than paid, recorded with who and why |
@@ -93,8 +93,8 @@ payments-engineer/
 ├── SKILL.md                                   rules, questions, Payments levels, modes, self-check
 ├── references/
 │   ├── providers.md                           Paymob, Kashier, Fawry, Stripe, Paddle, Lemon Squeezy, COD and manual transfers (checked Dec 2026)
-│   ├── flows.md                               data model, state machine, checkout, charging in another currency, both webhook kinds, callback URLs that must not redirect, status page, refunds, money test cases
-│   └── subscriptions-and-reconciliation.md    subscription states and events, plan limits and downgrades (entitlements), trial reuse, expiry job, daily reconciliation, payouts and marketplaces, disputes and chargebacks
+│   ├── flows.md                               data model, Decimal pitfalls, state machine, checkout, zero totals, fee gross-up, charging in another currency, both webhook kinds, callback URLs that must not redirect, status page, refunds, money test cases
+│   └── subscriptions-and-reconciliation.md    subscription states and events, periods and proration on your own schedule, plan limits and downgrades (entitlements), trial reuse, expiry job, daily reconciliation, payouts and marketplaces, disputes and chargebacks
 └── scripts/
     └── pay-check.mjs                          read-only payments checker
 ```

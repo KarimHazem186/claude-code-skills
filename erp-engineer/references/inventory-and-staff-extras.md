@@ -1,6 +1,6 @@
 # Batches and expiry, units of measure, stocktaking, low stock, employee advances and custody, sales commission, offline selling
 
-Read this when the business tracks batches with expiry dates (pharmacy, food, cosmetics), sells one item in several units (piece, strip, box, carton), counts its stock (جرد), wants a low-stock alert or a reorder list, gives employees advances or custody (سلف وعهد), pays salespeople a commission on what they collect, or asks to sell while the internet is down. It builds on `documents-and-balances.md` (documents, `post_document`, `allocate`, the lock date) and `stock-cash-and-reports.md` (`stock`, `stock_movements`, `stock_in`, `stock_out`, `cash_move`, `approval_limits`, `approval_requests`, `staff`). Selling at checkout stays with `store-engineer`, which calls the batch functions below instead of `stock_out` for batch-tracked items; an offline queue in a mobile app belongs to `mobile-engineer`; payroll itself is out of scope.
+Read this when the business tracks batches with expiry dates (pharmacy, food, cosmetics), sells one item in several units (piece, strip, box, carton), counts its stock (جرد), wants a low-stock alert or a reorder list, gives employees advances or custody (سلف وعهد), pays salespeople a commission on what they collect, or asks to sell while the internet is down. It builds on `documents-and-balances.md` (documents, `post_document`, `allocate`, the lock date) and `stock-cash-and-reports.md` (`stock`, `stock_movements`, `stock_in`, `stock_out`, `cash_move`, `approval_limits`, `approval_requests`, `staff`). Selling at checkout stays with `store-engineer`, which calls the batch functions below instead of `stock_out` for batch-tracked items; an offline queue in a mobile app belongs to `mobile-engineer`; payroll itself (salaries, the pay run, payslips) belongs to `hr-payroll-engineer`.
 
 The SQL below was run on Postgres 16 on top of those references, including: FEFO picking the earliest unexpired batch and splitting a sale across two batches, an expired batch refused (and a batch expiring today still sold), two sessions selling the last units of a batch at the same moment (the second waited, then was refused), a batch-tracked item moved without its batch (refused), the same batch number with another expiry (refused), a return going back to its own batch, a fractional base quantity (refused by the line check), a unit factor changed in place (refused), a stock count with a sale made between opening and counting, posting a count above the approval limit (refused without an approval, refused with a self-approval, posted with another manager's), editing a posted count (refused), count lines written directly to hide a loss or keep an old approval (recomputed, approval voided), an employee custody settled by a cash return and an expense and an advance repaid by a payroll deduction and cash, a settlement above the open custody (refused), a first custody above the employee's limit (refused), employee documents faked through the plain posting path (refused), two custodies given to one employee at the same moment (the second waited, then was refused), the low-stock list with an open purchase order, a commission reversed in the next period after a cheque bounced, a cheque re-deposit's receipt allocated (refused) and a counter sale's commission net of a refund. The JavaScript was run with Node 24.
 
@@ -42,7 +42,7 @@ alter table stock_movements add column batch_id bigint references batches;
 
 -- a tracked item never moves without its batch (plain stock_in / stock_out are refused for it),
 -- and an untracked item never gets a batch (its batch rows would only grow: plain stock_out doesn't touch them)
-create function require_batch() returns trigger language plpgsql as $$
+create function require_batch() returns trigger language plpgsql set search_path = public, pg_temp as $$
 declare tracked boolean := (select batch_tracked from items where id = new.item_id);
 begin
   if new.batch_id is null and tracked then
@@ -59,7 +59,7 @@ end $$;
 create trigger stock_movements_batch before insert on stock_movements for each row execute function require_batch();
 
 -- receiving: find or create the batch; the same number with another expiry is refused
-create function batch_for(p_item bigint, p_batch_no text, p_expiry date) returns bigint language plpgsql as $$
+create function batch_for(p_item bigint, p_batch_no text, p_expiry date) returns bigint language plpgsql set search_path = public, pg_temp as $$
 declare b batches;
 begin
   insert into batches (item_id, batch_no, expiry_date) values (p_item, upper(btrim(p_batch_no)), p_expiry)
@@ -73,8 +73,8 @@ end $$;
 
 -- every increase of a tracked item: total + average cost (stock row locked first, like stock_in), then the batch
 create function stock_in_batch(p_item bigint, p_branch bigint, p_batch bigint, p_qty bigint, p_cost bigint,
-                               p_kind text, p_date date, p_ref_type text, p_ref bigint, p_user uuid)
-returns void language plpgsql as $$
+                               p_kind text, p_date date, p_ref_type text, p_ref bigint, p_user uuid, p_ref_uuid uuid default null)
+returns void language plpgsql set search_path = public, pg_temp as $$   -- a store return passes the order's uuid
 begin
   if p_qty <= 0 then raise exception 'qty must be positive' using errcode = 'P0001'; end if;
   insert into stock as s (item_id, branch_id, qty, avg_cost_piasters) values (p_item, p_branch, p_qty, p_cost)
@@ -83,14 +83,14 @@ begin
          qty = s.qty + excluded.qty;
   insert into stock_batches as b (item_id, branch_id, batch_id, qty) values (p_item, p_branch, p_batch, p_qty)
   on conflict (item_id, branch_id, batch_id) do update set qty = b.qty + excluded.qty;
-  insert into stock_movements (item_id, branch_id, kind, qty, unit_cost_piasters, movement_date, ref_type, ref_id, created_by, batch_id)
-  values (p_item, p_branch, p_kind, p_qty, p_cost, p_date, p_ref_type, p_ref, p_user, p_batch);
+  insert into stock_movements (item_id, branch_id, kind, qty, unit_cost_piasters, movement_date, ref_type, ref_id, ref_uuid, created_by, batch_id)
+  values (p_item, p_branch, p_kind, p_qty, p_cost, p_date, p_ref_type, p_ref, p_ref_uuid, p_user, p_batch);
 end $$;
 
 -- a named batch out (transfer, supplier return, write-off of an expired batch, count adjustment); returns the average cost
 create function stock_out_batch(p_item bigint, p_branch bigint, p_batch bigint, p_qty bigint,
                                 p_kind text, p_date date, p_ref_type text, p_ref bigint, p_user uuid)
-returns bigint language plpgsql as $$
+returns bigint language plpgsql set search_path = public, pg_temp as $$
 declare cost bigint;
 begin
   if p_qty <= 0 then raise exception 'qty must be positive' using errcode = 'P0001'; end if;   -- a negative qty would add stock
@@ -106,8 +106,8 @@ end $$;
 
 -- the sale: FEFO across unexpired batches, all or nothing. Returns the picks for the sale line.
 create function stock_out_fefo(p_item bigint, p_branch bigint, p_qty bigint, p_kind text, p_date date,
-                               p_ref_type text, p_ref bigint, p_user uuid, p_min_days int default 0)
-returns table (pick_batch_id bigint, pick_qty bigint, pick_unit_cost bigint) language plpgsql as $$
+                               p_ref_type text, p_ref bigint, p_user uuid, p_min_days int default 0, p_ref_uuid uuid default null)
+returns table (pick_batch_id bigint, pick_qty bigint, pick_unit_cost bigint) language plpgsql set search_path = public, pg_temp as $$
 declare cost bigint; left_ bigint := p_qty; b record; take bigint;
 begin
   if p_qty <= 0 then raise exception 'qty must be positive' using errcode = 'P0001'; end if;
@@ -121,8 +121,8 @@ begin
     exit when left_ = 0;
     take := least(left_, b.qty);
     update stock_batches sb set qty = sb.qty - take where sb.item_id = p_item and sb.branch_id = p_branch and sb.batch_id = b.batch_id;
-    insert into stock_movements (item_id, branch_id, kind, qty, unit_cost_piasters, movement_date, ref_type, ref_id, created_by, batch_id)
-    values (p_item, p_branch, p_kind, -take, cost, p_date, p_ref_type, p_ref, p_user, b.batch_id);
+    insert into stock_movements (item_id, branch_id, kind, qty, unit_cost_piasters, movement_date, ref_type, ref_id, ref_uuid, created_by, batch_id)
+    values (p_item, p_branch, p_kind, -take, cost, p_date, p_ref_type, p_ref, p_ref_uuid, p_user, b.batch_id);
     pick_batch_id := b.batch_id; pick_qty := take; pick_unit_cost := cost;
     return next;
     left_ := left_ - take;
@@ -206,7 +206,7 @@ begin
 end $$;
 ```
 
-At checkout `store-engineer`'s atomic path calls `stock_out_fefo` for a tracked item (and `stock_out` for the rest) in the order's transaction, and saves each returned pick, in order, on the order line. A return calls `stock_in_batch` with the pick's batch and unit cost. A recall ("who bought batch X") is a query over those picks.
+At checkout `store-engineer`'s atomic path calls `stock_out_fefo` for a tracked item (and `stock_out` for the rest) in the order's transaction, with the order's uuid as `p_ref_uuid => order_id` and `p_ref` null, and saves each returned pick, in order, on the order line. A return calls `stock_in_batch` with the pick's batch and unit cost. A recall ("who bought batch X") is a query over those picks.
 
 ```sql
 -- one row per FEFO pick of a sale line (store-engineer's order_lines); append-only like the line itself
@@ -483,7 +483,7 @@ Tested: a cycle count of 2 items (100 and 40 on hand); a sale of 5 between openi
 **Rules**
 - **The employee is a party** (`kind = 'employee'`) with the same append-only ledger and statement as a customer. Their balance is what they owe or still hold.
 - **An advance (سلفة) or a custody (عهدة) given from a cash box is a document against the employee**, posted with a cash `payout` from the box's open shift. It is **not an expense**: profit doesn't change.
-- **Settling a custody** is one of: **cash returned** (a `custody_return` document with a cash `receipt` into the box), **expense receipts against it** (a `custody_expense` document per receipt, each with a **category** and the receipt photo, under the **same approval limits as expenses**; this is where the expense hits the reports). A payroll deduction never settles a custody. **Repaying an advance:** cash (`advance_repayment`) or a payroll deduction. Payroll itself (salaries, the deduction schedule) is out of scope: the deduction is only recorded here as a document.
+- **Settling a custody** is one of: **cash returned** (a `custody_return` document with a cash `receipt` into the box), **expense receipts against it** (a `custody_expense` document per receipt, each with a **category** and the receipt photo, under the **same approval limits as expenses**; this is where the expense hits the reports). A payroll deduction never settles a custody. **Repaying an advance:** cash (`advance_repayment`) or a payroll deduction. Payroll itself (salaries, the deduction schedule) belongs to `hr-payroll-engineer`: the deduction is only recorded here as a document, posted from its locked pay run.
 - Each settlement points to the advance or custody it settles (`applies_to`) and **can't exceed what is still open** on it. Nothing is edited; a wrong settlement is cancelled and entered again: one server function calls `cancel_document` and, for a cash return or repayment, posts the opposite `cash_move` in the same transaction. An advance or custody with posted settlements can't be cancelled until they are.
 - **Open custody never goes above the employee's limit, the first custody included:** the check runs with the employee's row locked, so two custodies given at the same moment can't both pass. Set the limit (`employee_limits`) before the first custody; with no limit, every custody is refused.
 - **Employee documents only exist against employees:** a DB trigger refuses the six employee document types for anyone else (and other documents against an employee except an `opening` balance), only a settlement can point at an advance or custody (`applies_to`), and the six types are posted only by `post_employee_document` (another trigger refuses them through the plain `post_document`), so a receipt can't reduce a custody and nothing skips the limit, the approvals or the cash move.
@@ -661,7 +661,7 @@ Tested: min 10 / max 50 with 8 on hand → suggest 42; with 30 more on an approv
 - **Rates in a rules table** with effective dates, in **basis points** (250 = 2.5%), per salesperson or a default; never overlapping; a rule is never edited once used, it is ended and a new one added, and neither the end nor a new rule may fall inside a period already run. Commission per line is rounded half up to the piaster.
 - **Each period's statement is stored** (append-only lines) when it is run, after the period ends. **The next run compares** what is collected now with what was already paid per receipt and invoice, and adds the difference: a receipt cancelled (un-allocated first), a **cheque bounced or returned**, or an allocation moved becomes a **negative line in the next period**. A closed period never changes.
 - Whether a cheque counts when received or only when cleared is the owner's policy (`p_only_cleared`). With "when received", a bounce reverses it next period. A re-deposited cheque counts again through its original receipt; the extra receipt the re-deposit posts can't be allocated (`allocate` refuses it, `documents-and-balances.md` §6) and never earns commission, so the same cheque isn't paid twice.
-- **The statement is a report.** Paying it is an expense document (or part of payroll, out of scope); the run itself moves no money.
+- **The statement is a report.** Paying it is an expense document (or a line in the pay run, `hr-payroll-engineer`); the run itself moves no money.
 
 ```sql
 alter table documents add column salesperson_id uuid;   -- set on the draft invoice, fixed once posted
@@ -711,7 +711,7 @@ create table commission_lines (
   salesperson_id      uuid not null,
   receipt_id          bigint references documents,                -- credit sale: the receipt and the invoice it paid
   invoice_id          bigint references documents,
-  order_id            bigint,                                     -- counter sale: store-engineer's orders.id
+  order_id            uuid,                                       -- counter sale: store-engineer's orders.id (uuid)
   base_piasters       bigint not null check (base_piasters <> 0),   -- + collected, - reversed
   rate_bp             int not null,
   commission_piasters bigint not null,
@@ -721,7 +721,7 @@ create table commission_lines (
 
 -- counter sales collected (second source). Empty until the store's orders share this database: then replace it (below)
 create view commission_counter_collected as
-select null::uuid as salesperson_id, null::bigint as order_id, null::date as paid_date, null::bigint as collected_piasters
+select null::uuid as salesperson_id, null::uuid as order_id, null::date as paid_date, null::bigint as collected_piasters
  where false;
 create trigger commission_runs_append_only before update or delete on commission_runs for each row execute function append_only();
 create trigger commission_lines_append_only before update or delete on commission_lines for each row execute function append_only();
@@ -743,7 +743,7 @@ begin
              coalesce(t.order_id, p.order_id) as order_id,
              coalesce(p.rate, t.rate) as rate, coalesce(t.collected, 0) - coalesce(p.paid, 0) as delta
         from (  -- collected now: allocations of posted receipts dated up to the period end, cheque not bounced or returned
-              select i.salesperson_id as sp, a.receipt_id, a.invoice_id, null::bigint as order_id,
+              select i.salesperson_id as sp, a.receipt_id, a.invoice_id, null::uuid as order_id,
                      sum(a.amount_piasters)::bigint as collected,                        -- sum() is numeric: cast, or the division below rounds
                      commission_rate(i.salesperson_id, r.document_date) as rate
                 from allocations a
@@ -761,7 +761,7 @@ begin
               select salesperson_id as sp, receipt_id, invoice_id, order_id, sum(base_piasters)::bigint as paid, max(rate_bp) as rate
                 from commission_lines group by 1, 2, 3, 4) p
           on coalesce(p.receipt_id, 0) = coalesce(t.receipt_id, 0) and coalesce(p.invoice_id, 0) = coalesce(t.invoice_id, 0)
-         and coalesce(p.order_id, 0) = coalesce(t.order_id, 0)
+         and p.order_id is not distinct from t.order_id
     ) x
    where x.delta <> 0;
   return run;
@@ -788,7 +788,7 @@ select o.salesperson_id, o.id as order_id,
  group by o.salesperson_id, o.id;
 ```
 
-Tested: a 2.5% default rule, then 3% for one rep from November; October: a 10,000.00 EGP receipt by cheque allocated to rep A's invoice → 250.00; November: the cheque bounces and a 4,000.00 cash receipt is allocated to another of rep A's invoices → lines −10,000.00 / −250.00 and +4,000.00 / +120.00, so November's statement is −130.00 and October's stays 250.00; running November again → refused; a run for a period not yet ended → refused; an overlapping rule and editing a used rule's rate → refused; after November is run, a new rule from 15 November or ending rep A's rule on 10 November → refused, ending it on 31 December → allowed. With `p_only_cleared` the deposited October cheque earns nothing (it would count in the run after it clears). For rep B, a cheque that bounced and was re-deposited in October earns once through its original receipt (75.00 on 3,000.00); allocating the re-deposit's receipt to a second invoice → refused. A counter sale for rep A in December paid 1,000.00 cash (100.00 refunded) and 200.00 store credit → one line of 900.00 / 27.00 at 3%.
+Tested: a 2.5% default rule, then 3% for one rep from November; October: a 10,000.00 EGP receipt by cheque allocated to rep A's invoice → 250.00; November: the cheque bounces and a 4,000.00 cash receipt is allocated to another of rep A's invoices → lines −10,000.00 / −250.00 and +4,000.00 / +120.00, so November's statement is −130.00 and October's stays 250.00; running November again → refused; a run for a period not yet ended → refused; an overlapping rule and editing a used rule's rate → refused; after November is run, a new rule from 15 November or ending rep A's rule on 10 November → refused, ending it on 31 December → allowed. With `p_only_cleared` the deposited October cheque earns nothing (it would count in the run after it clears). For rep B, a cheque that bounced and was re-deposited in October earns once through its original receipt (75.00 on 3,000.00); allocating the re-deposit's receipt to a second invoice → refused. A counter sale for rep A in December paid 1,000.00 cash (100.00 refunded) and 200.00 store credit → one line of 900.00 / 27.00 at 3%. Re-run (2026-12) with `order_id uuid` against `store-engineer`'s `orders` and `order_payments`: a 1,000.00 cash counter sale at 3% → one line 1,000.00 / 30.00 keyed by the order's uuid.
 
 ## 7. Selling offline (no internet)
 

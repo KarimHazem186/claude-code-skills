@@ -1,6 +1,6 @@
 # Serialized units: chassis numbers, reservations and deposits, costs per car, release only when paid
 
-Read this when the business sells one-of-a-kind units tracked one by one (a car by chassis/VIN, a motorcycle, a phone or a machine by serial number or IMEI): checking the chassis number, buying back a car you sold, reserving one specific car, a customer deposit (عربون), transport or repair bills shared by several cars or arriving after the car was sold, and the exit permit (إذن خروج) that hands the car over. It builds on `documents-and-balances.md` (documents, `post_document`, `allocate`, the lock date) and `stock-cash-and-reports.md` (`append_only_dated`, `cash_move`, `approval_requests`). Selling at a store checkout stays with `store-engineer`, but **any path that sells a unit must use the same conditional update as `sell_unit` below**.
+Read this when the business sells one-of-a-kind units tracked one by one (a car by chassis/VIN, a motorcycle, a phone or a machine by serial number or IMEI): checking the chassis number, buying back a car you sold, reserving one specific car, a customer deposit (عربون), transport or repair bills shared by several cars or arriving after the car was sold, the exit permit (إذن خروج) that hands the car over, and warranty and repair tickets for a unit the customer brings back (§6). It builds on `documents-and-balances.md` (documents, `post_document`, `allocate`, the lock date) and `stock-cash-and-reports.md` (`append_only_dated`, `cash_move`, `approval_requests`). Selling at a store checkout stays with `store-engineer`, but **any path that sells a unit must use the same conditional update as `sell_unit` below**.
 
 The SQL below was run on Postgres 16 on top of those two references, including: a car reserved by two reps at the same moment (the second update waited, then changed 0 rows), selling a car reserved for someone else (refused) and after the reservation expired (allowed), the deposit applied to the invoice, a refund and a forfeit (forfeit without an approval refused), a shared bill posted across a car in stock and a car already sold, shares that don't add up (refused), editing a posted cost document or its lines (refused), buying back a sold car with the same chassis number, a duplicate chassis number with spaces and lower case (refused), delivery with a credit note allocated instead of money (refused), a second car on the same invoice (refused), and delivery with a cheque in hand (refused), after it cleared (allowed), with an approved override (allowed) and with a self-approved override (refused). The JavaScript was run with Node 24.
 
@@ -320,3 +320,73 @@ Tested: a 1,000,000.00 EGP sale paid by a cash receipt of 400,000.00 and a chequ
 ## 5. Who sees cost and profit
 
 Purchase cost, cost of sales, margin and profit are hidden from roles that shouldn't see them (sales reps) **on the server, in every output**: API responses, search results, audit before/after values, journal views, prints and exports. Removing a column from the screen is not enough. The rule and its tests belong to `admin-dashboard`.
+
+## 6. Warranty and repair tickets (a phone shop, a car service, appliances)
+
+**What goes wrong:** the customer brings a phone back "under warranty" and nobody can say when it was sold or until when it is covered; the repair is a note on WhatsApp, the parts used leave stock with no record, and a paid repair is never invoiced. The same `units` row holds a phone's IMEI or an appliance's serial in its serial column.
+
+**Rules**
+- **The warranty end is fixed at the sale**, per unit: `sale date + the item's warranty months` (the clamped add-month from `cheques-installments-financing.md` §2), in an insert-only row. The terms (months, what is covered) are the owner's and the manufacturer's; never assume them.
+- **A repair ticket** is linked to the unit and the customer, with the problem as received and the unit's condition and accessories (photo optional). States: `received → diagnosing → waiting_parts → ready → delivered`, or `cancelled`; each change is a conditional update with an append-only event row, and the customer can be told at each step (`notifications-engineer`).
+- **"Under warranty" is decided at intake from the warranty row and the Cairo date**, never typed by staff; overriding it (physical damage, an expired warranty honoured as goodwill) needs a reason and the manager's permission.
+- **Parts used leave stock** as `repair_part` movements referencing the ticket. **A paid repair is an invoice** (`store-engineer` issues it; on credit it is mirrored here) before `delivered`; a warranty repair is not invoiced to the customer, and its parts are a cost (or a claim to the supplier, its own document).
+- A ticket can't be delivered while unpaid (the same idea as the release gate in §4).
+
+```sql
+alter table items add column warranty_months int check (warranty_months >= 0);   -- set by the owner per model
+create table unit_warranties (
+  unit_id      bigint primary key references units,
+  customer_id  bigint not null references parties,
+  sold_on      date not null,
+  warranty_end date not null check (warranty_end >= sold_on)   -- addMonthsClamped(sold_on, months) on the server
+);
+create trigger unit_warranties_guard before update or delete on unit_warranties for each row execute function append_only();
+
+create table repair_tickets (
+  id              bigint generated always as identity primary key,
+  unit_id         bigint not null references units,
+  customer_id     bigint not null references parties,
+  branch_id       bigint not null references branches,
+  received_on     date not null default cairo_today(),
+  problem         text not null,
+  status          text not null default 'received'
+                  check (status in ('received','diagnosing','waiting_parts','ready','delivered','cancelled')),
+  under_warranty  boolean not null,
+  warranty_override_reason text,
+  invoice_id      bigint references documents       -- the paid repair's invoice (mirrored when on credit)
+);
+create table repair_events (
+  ticket_id bigint not null references repair_tickets,
+  from_status text not null, to_status text not null,
+  at timestamptz not null default now(), by_user uuid not null, note text
+);
+create trigger repair_events_guard before update or delete on repair_events for each row execute function append_only();
+
+create function open_repair(p_unit bigint, p_customer bigint, p_branch bigint, p_problem text) returns bigint language sql as $$
+  insert into repair_tickets (unit_id, customer_id, branch_id, problem, under_warranty)
+  select p_unit, p_customer, p_branch, p_problem,
+         coalesce((select w.warranty_end >= cairo_today() and w.customer_id = p_customer from unit_warranties w where w.unit_id = p_unit), false)
+  returning id
+$$;
+
+create function move_repair(p_ticket bigint, p_to text, p_user uuid, p_note text default null) returns void language plpgsql as $$
+declare t repair_tickets;
+begin
+  select * into t from repair_tickets where id = p_ticket for update;
+  if not found then raise exception 'ticket % not found', p_ticket using errcode = 'P0001'; end if;
+  if (t.status, p_to) not in (('received','diagnosing'), ('diagnosing','waiting_parts'), ('waiting_parts','diagnosing'),
+                              ('diagnosing','ready'), ('ready','delivered'), ('received','cancelled'), ('diagnosing','cancelled'),
+                              ('waiting_parts','cancelled')) then
+    raise exception 'ticket % cannot go from % to %', p_ticket, t.status, p_to using errcode = 'P0001';
+  end if;
+  if p_to = 'delivered' and not t.under_warranty and not exists (
+       select 1 from documents d where d.id = t.invoice_id and d.status = 'posted') then
+    raise exception 'paid repair %: invoice it before delivery', p_ticket using errcode = 'P0001';
+  end if;
+  update repair_tickets set status = p_to where id = p_ticket;
+  insert into repair_events (ticket_id, from_status, to_status, by_user, note) values (p_ticket, t.status, p_to, p_user, p_note);
+end $$;
+-- parts: perform stock_out(part_item, branch, qty, 'repair_part', cairo_today(), 'repair_ticket', ticket_id, user);
+```
+
+Tested: a phone sold today with 12 months' warranty → `under_warranty` true at intake; the same phone with a warranty that ended yesterday → false; delivering a paid repair with no invoice → refused, with a posted invoice → delivered; going from `received` straight to `ready` → refused; a part used → one `repair_part` movement and stock down by 1; editing a warranty row or an event → refused.

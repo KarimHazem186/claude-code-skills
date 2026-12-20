@@ -57,11 +57,11 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
 import { PostHog } from 'posthog-node'
 export const posthogServer = new PostHog(process.env.NEXT_PUBLIC_POSTHOG_KEY!, { host: 'https://eu.i.posthog.com' })
 
-// inside the verified payment webhook, in the branch that changed the order to paid
+// wherever paid_at is first set (verified payment webhook, counter pay_order, COD delivery), in the branch that set it
 await posthogServer.captureImmediate({
   distinctId: order.userId,
   event: 'order_completed',
-  properties: { order_id: order.id, amount_cents: order.amountCents, currency: order.currency, items: order.itemCount },
+  properties: { order_id: order.id, amount_piasters: Number(order.totalPiasters), currency: order.currency, items: order.itemCount },
 })
 ```
 
@@ -113,6 +113,8 @@ skipTrailingSlashRedirect: true,
 
 **Purchases and dedupe:** GA4 deduplicates purchase events with the same `transaction_id` (web streams only, per Google). Use the order id; **never send an empty string** (Google dedupes all purchases with `transaction_id=""` together).
 
+**`value` is in major units, with `currency`:** `gtag('event', 'purchase', { transaction_id: order.id, value: order.totalMinor / 10 ** MINOR_DIGITS[order.currency], currency: order.currency, items })`. EGP 15000 piasters → `value: 150`; keep `amount_piasters` (minor units) in your own events. Copying piasters into `value` makes revenue and Google Ads conversion value 100× too high. Check one test purchase in DebugView shows 150, not 15000.
+
 **Server-side (Measurement Protocol):** `POST https://www.google-analytics.com/mp/collect?measurement_id=…&api_secret=…` from the server only (`api_secret` is a secret). Send the browser's `client_id` (from the `_ga` cookie, saved at checkout) so the purchase joins the session; without it the purchase is detached from its traffic source. Use the same `transaction_id` as any browser purchase.
 
 **Verify:** DebugView (add `debug_mode: true` to test events; Google's MP examples also set a positive `engagement_time_msec`). Measurement Protocol hits may not show in DebugView with a made-up `client_id`: test with a real one. Standard reports can lag by hours.
@@ -142,6 +144,7 @@ Residency is chosen per project at creation and can't be changed (a new project 
 Only when the user runs those ads.
 - **Load the pixel after marketing consent** where consent is needed. One `fbq('init')` in one place.
 - **Server-side purchase** through the Conversions API from the verified payment webhook; access token server-only.
+- **`value` in major units with `currency`** (`custom_data: { value: 150, currency: 'EGP' }` for 15000 piasters; same `MINOR_DIGITS` table as `payments-engineer` flows.md §3a), for the pixel and the server event alike; the Test Events tool should show 150, not 15000.
 - **Dedupe:** Meta discards a duplicate when the pixel's `eventID` equals the server's `event_id` and the event names match, for the same pixel within 48 hours (per Meta's docs). Generate the id once (e.g. `order_<id>`), pass it to the browser for the pixel and use it on the server.
 - Matching parameters (hashed email/phone, `fbp`/`fbc` cookies) improve attribution but are personal data: only with consent and a stated purpose, and the user decides.
 - TikTok's Events API follows a similar pixel + server pattern with an event id for dedupe: **check TikTok's current docs** for field names before coding.

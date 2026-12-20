@@ -15,22 +15,23 @@ Lane: login/auth logic and session security belong to `security-engineer`. This 
 | Expiry | 5–10 minutes | Short window to guess or reuse |
 | Attempts | ≈5 wrong tries, then the code is dead | Stops guessing 1,000,000 combinations |
 | Resend cooldown | ≈60 s, growing after each resend | Stops "resend" spam |
-| Caps | per number (e.g. 3–5/hour, 10/day), per IP (e.g. 10/hour), **global daily cap** with an alert | The global cap is what saves the bill when the attacker rotates numbers and IPs |
+| Caps | per number strict (e.g. 3–5/hour, 10/day), per IP **loose** (e.g. 30–50/hour) with an alert when one IP sends to many different numbers, **global daily cap** with an alert | Many Egyptian mobile users share one IP (carrier NAT), so a tight per-IP limit blocks real customers; the per-number and global caps do the real work (`security-engineer`, client IP rule) |
 | Countries | allow-list of countries you serve (e.g. Egyptian mobiles `^\+20(10|11|12|15)\d{8}$`) | Blocks premium/international ranges used in toll fraud |
-| Logs | `otp_sent` with user id or masked number (`+2010*****123`) | The code in logs = account takeover for anyone with log access |
+| Logs | `otp_sent` with user id or masked number (`+2010•••••678`, `privacy-legal`'s `maskPhone()`) | The code in logs = account takeover for anyone with log access |
 | Response | Same reply whether or not the number/email exists | Avoids revealing who has an account |
 
 ```ts
 // shape: route that sends a code
 const phone = normalizeE164(body.phone);                    // +2010xxxxxxxx
 if (!ALLOWED.test(phone)) return json({ error: 'unsupported_number' }, 400);
-await limitOrThrow([`otp:phone:${phone}`, 3, '1h'], [`otp:ip:${ip}`, 10, '1h'], ['otp:global', DAILY_CAP, '1d']);
+await limitOrThrow([`otp:phone:${phone}`, 3, '1h'], [`otp:ip:${ip}`, 40, '1h'], ['otp:global', DAILY_CAP, '1d']);
 await cooldownOrThrow(`otp:cooldown:${phone}`, 60);
 const code = crypto.randomInt(100000, 1000000).toString();
 await db.otp.create({ data: { phone, codeHash: hmacSha256(process.env.OTP_HMAC_SECRET, `${phone}:${code}`), expiresAt: inMinutes(5) } });
 // last line = autofill line (see below); APP_HOST is the site's exact host, e.g. 'example.com'
 try { await sendSms(phone, `كود التفعيل: ${code}\n\n@${APP_HOST} #${code}`); } catch { return json({ error: 'send_failed' }, 502); }
-console.info('otp_sent', { phone: mask(phone) });
+console.info('otp_sent', { phone: maskPhone(phone) });   // privacy-legal's helper: +2010•••••678
+// and alert when one IP asks codes for many different numbers in an hour (pumping from one source)
 ```
 
 **SMS autofill line (WebOTP).** Ending the SMS with `@example.com #482913` lets Android Chrome fill the code into the web page (the page side is `ux-designer`'s, forms-inputs.md §3c), and recent iPhones use the same domain-bound format to offer the code only on that domain (check current Safari docs). Rules: it is the **last line**; `@` + the exact host the user has open (no `https://`, no port, no path; `www.example.com` and `example.com` differ, and staging needs its own host); one space; `#` + the code. For a page inside a cross-origin iframe, the line is `@top-host #code @iframe-host`. The same SMS also works with the Android SMS User Consent API in the app (`mobile-engineer`); the SMS Retriever API instead needs an app hash in the message (check its current format). The extra line adds about 20 characters, which matters for Arabic SMS (§3: about 70 per segment), so keep the first line short.

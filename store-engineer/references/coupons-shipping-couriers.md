@@ -44,6 +44,29 @@ Per-customer limit: count redemptions for that `customer_key` inside the same tr
 
 **Discount math**: percent on in-scope lines, capped by `max_discount`; fixed spread across in-scope lines in proportion to their totals (store each line's `discountShare` so refunds are exact); never below zero per line; free shipping sets shipping to 0 as its own rule (not a fixed discount equal to the fee). Offers (automatic, e.g. "2nd item 50%") apply before coupons unless the owner says otherwise.
 
+**Shares add up exactly.** Rounding each line's share on its own loses piasters (100.00 over three 50.00 lines → 33.33 × 3 = 99.99). Round down, then hand the leftover piasters one each to the lines with the largest remainders (ties: the first line), so the shares sum to the discount and no share exceeds its line. Use the same helper for a percent coupon capped by `max_discount`, a cart-level offer, or a store-credit amount spread over lines:
+
+```ts
+// lib/store/split.ts. total and weights in integer piasters; BigInt so total × weight can't lose precision.
+export function splitProportional(total: number, weights: number[]): number[] {
+  if (!Number.isSafeInteger(total) || total < 0) throw new Error('BAD_TOTAL');
+  if (weights.some((w) => !Number.isSafeInteger(w) || w < 0)) throw new Error('BAD_WEIGHT');
+  const W = weights.reduce((s, w) => s + BigInt(w), 0n);
+  if (W === 0n) throw new Error('NO_WEIGHT');
+  if (BigInt(total) > W) throw new Error('MORE_THAN_LINES');          // a discount never makes the lines negative
+  const parts = weights.map((w, i) => ({ i, q: (BigInt(total) * BigInt(w)) / W, r: (BigInt(total) * BigInt(w)) % W }));
+  let left = BigInt(total) - parts.reduce((s, p) => s + p.q, 0n);      // fewer than weights.length piasters
+  for (const p of [...parts].sort((a, b) => (b.r > a.r ? 1 : b.r < a.r ? -1 : a.i - b.i))) {
+    if (left === 0n) break;
+    p.q += 1n; left -= 1n;
+  }
+  return parts.map((p) => Number(p.q));
+}
+// splitProportional(10000, [5000, 5000, 5000]) → [3334, 3333, 3333]; (1000, [100, 200, 700]) → [100, 200, 700]
+```
+
+Tested with node (2026-12): the two examples above; 14,999 over three 5,000 lines → 5,000 + 5,000 + 4,999; 2,000 random cases always sum to the discount with every share between 0 and its line; zero weights or a discount above the lines' total → error.
+
 **Abuse**: rate-limit the apply endpoint per IP and per customer (e.g. 10/min); don't say whether a code "exists but expired" vs "doesn't exist" for value-carrying codes if guessing is a concern; generate codes with `crypto.randomBytes`, not sequential.
 
 ## 2. Shipping fees
@@ -89,4 +112,5 @@ Other couriers (J&T, Mylerz, R2S…): only what their current docs say.
 ## 5. COD settlement
 
 - The courier pays out collected COD minus its fees on a schedule with a report. Import the report (CSV/API), match by tracking number/your reference, mark `cod_collected_at` and the fee per order, and list mismatches (delivered but not settled, amount differs, settled but order not delivered) for the owner.
+- With `erp-engineer`: each delivered COD order is already a `sale` of its gross amount into that courier's clearing account (`paid_at` was set at delivery, `pricing-stock-orders.md` §5); the imported report is posted once with erp's `post_clearing_settlement` (the matched movements, the courier's fee, the net transferred to the bank), so the fee is booked and the bank line matches (erp `banks-and-general-ledger.md` §3b).
 - Never set an order "paid" from a guess; for online payments the money side is `payments-engineer`'s reconciliation.

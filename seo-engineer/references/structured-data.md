@@ -48,7 +48,7 @@ const productLd = {
   offers: {
     '@type': 'Offer',
     url: `${SITE_URL}/${locale}/products/${p.slug}`,
-    price: (p.priceCents / 100).toFixed(2), // stored in piasters; must equal the price shown on the page. A Decimal/numeric column: use its string value directly
+    price: (p.pricePiasters / 100).toFixed(2), // stored in piasters; must equal the price shown on the page. A Decimal/numeric column: use its string value directly
     priceCurrency: 'EGP',
     availability: p.stock > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
     itemCondition: 'https://schema.org/NewCondition',

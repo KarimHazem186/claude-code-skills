@@ -59,14 +59,20 @@ Run the suite with a fixed `TZ` (e.g. `TZ=UTC` in the test script) and test the 
 ### Arabic input edge cases (rule owned by ux-designer)
 
 ```ts
+// phones are stored in E.164 (shared convention), so the expected value is +20..., never the local 010...
 it.each([
-  ['٠١٠٢٣٤٥٦٧٨٩', '01023456789'],   // Arabic-Indic
-  ['۰۱۰۲۳۴۵۶۷۸۹', '01023456789'],   // Persian (Eastern Arabic) digits
-  ['010 2345-6789', '01023456789'], // spaces and dashes
-  ['01٠٢٣٤٥٦٧٨٩', '01023456789'],   // mixed
-  [' ٠١٠٢٣٤٥٦٧٨٩ ', '01023456789'], // pasted with spaces
+  ['٠١٠٢٣٤٥٦٧٨٩', '+201023456789'],     // Arabic-Indic
+  ['۰۱۰۲۳۴۵۶۷۸۹', '+201023456789'],     // Persian (Eastern Arabic) digits
+  ['010 2345-6789', '+201023456789'],   // spaces and dashes
+  ['01٠٢٣٤٥٦٧٨٩', '+201023456789'],     // mixed
+  [' ٠١٠٢٣٤٥٦٧٨٩ ', '+201023456789'],   // pasted with spaces
+  ['+20 10 2345 6789', '+201023456789'], // already international
+  ['0020 102 345 6789', '+201023456789'], // 00 prefix
 ])('normalizes %s', (input, out) => expect(normalizePhone(input)).toBe(out));
+it.each(['01323456789', '0102345678', '+966501234567'])('rejects %s', (input) => expect(normalizePhone(input)).toBeNull()); // Egypt-only profile
 ```
+`normalizePhone` is the app's own: digits normalized, spaces and dashes removed, `+20`/`0020` prefixes accepted, result in E.164 (`ux-designer`'s zod schema in forms-inputs.md §1 turns a local `010…` into the same `+20…`; drop the two international rows if the app accepts local input only). Tested with node against a 6-line implementation of that shape: all seven inputs give `+201023456789` and the three bad numbers give `null`; a test that expects `01023456789` is testing the wrong contract.
+
 Also: Arabic decimal `٫` and comma `،` in prices, tatweel `ـ` and diacritics in search, `أ/إ/آ → ا` if search normalizes them, Arabic + English mixed text.
 
 ### Validation schemas
@@ -118,6 +124,31 @@ expect(await db.order.count({ where: { cartId } })).toBe(1);
 - `supabase start` runs Postgres, Auth and the API locally; `supabase db reset` re-applies migrations and `seed.sql` (local only).
 - Create test users with the local admin API in setup, then **run the test with a client signed in as that user** (anon key + session). A test using the service-role key bypasses RLS and proves nothing about permissions.
 - RLS checks: user A inserts a row; user B `select` returns 0 rows; B `update`/`delete` affects 0 rows; anonymous gets nothing.
+
+### Two tenants (B2B SaaS, especially with no RLS)
+
+In a multi-tenant app the leaks hide in lists, counts, exports, reports, search, dashboards, workers and raw SQL, not in "open record by id". Seed **two tenants with look-alike data** (same employee names, same codes, same invoice numbers) so a leak can't hide behind "that row looks like mine".
+
+```ts
+// same names and codes in both; every B row also carries a marker no A row has (emails @b.example.com, notes "B-only")
+const A = await seedTenant('A', { emailDomain: 'a.example.com' }), B = await seedTenant('B', { emailDomain: 'b.example.com' });
+it.each(['/employees', '/payslips?period=2026-03', '/reports/payroll', '/search?q=Mona', '/dashboard/kpis', '/exports/employees.csv'])
+  ('%s as tenant A shows nothing of tenant B', async (path) => {
+    const res = await request(app).get(`/t/${A.slug}${path}`).set('Authorization', `Bearer ${A.adminToken}`);
+    expect(res.status).toBe(200);
+    expect(res.text).not.toContain('b.example.com');                // integer ids can't be searched for in JSON reliably
+    expect(res.text).not.toContain('B-only');
+  });
+it('the payroll worker for tenant A leaves tenant B unchanged', async () => {
+  const before = await snapshotRows(B.id);
+  await runProcessor('payroll', { tenantId: A.id, period: '2026-03' });
+  expect(await snapshotRows(B.id)).toEqual(before);
+});
+```
+
+- **Schema test** (Prisma): read `Prisma.dmmf.datamodel.models`; every model has `tenantId` except an explicit allowlist of global tables; every unique key includes `tenantId`; every relation between tenant models has `tenantId` in its `fields`. Tested on Prisma 6.19: a `@@unique([code])` and a relation on `[employeeId]` alone were both reported. Code: `system-designer` multi-tenant.md section 0 describes the rules it checks.
+- **Raw SQL grep in CI:** `$queryRawUnsafe` anywhere, or `$queryRaw`/`$executeRaw` outside the raw-SQL folder, fails the build (`code-quality`, conventions).
+- **The guard itself:** the scoped client throws with no tenant; a write by tenant A with tenant B's id (update, nested `connect`) fails and B's row is unchanged; an update whose body carries `tenantId` is refused.
 
 ### Mocking: only external services, at the network edge (MSW v2)
 

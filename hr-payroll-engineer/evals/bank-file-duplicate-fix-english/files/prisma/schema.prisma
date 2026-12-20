@@ -1,0 +1,43 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Employee {
+  id          Int       @id @default(autoincrement())
+  code        String    @unique
+  name        String
+  ibanLast4   String?
+  ibanEnc     String?   // encrypted by lib/crypto
+  payslips    Payslip[]
+}
+
+model PayrollRun {
+  id        Int       @id @default(autoincrement())
+  period    String    @unique
+  status    String    @default("draft") // draft | approved | paid
+  approvedBy String?
+  payslips  Payslip[]
+}
+
+model Payslip {
+  id          Int        @id @default(autoincrement())
+  runId       Int
+  run         PayrollRun @relation(fields: [runId], references: [id])
+  employeeId  Int
+  employee    Employee   @relation(fields: [employeeId], references: [id])
+  netPiasters BigInt
+  payoutMethod String    @default("bank") // bank | cash
+  @@unique([runId, employeeId])
+}
+
+model DownloadLog {
+  id        Int      @id @default(autoincrement())
+  runId     Int
+  userId    String
+  createdAt DateTime @default(now())
+}

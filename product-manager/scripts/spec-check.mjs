@@ -4,6 +4,9 @@
 // README.md, CLAUDE.md "## Product profile") for common gaps: no problem statement, no target user,
 // no non-goals, no success metric, user stories without a role or without acceptance criteria,
 // vague requirements without a number, too many "must" items, TODO/TBD left, no edge/error states.
+// For long (often AI-written) specs and BA documents it also flags: the same rule id with two different
+// percentages, "Confirmed / مؤكد" with no source or date, legal/compliance claims, over-promises, and
+// legal-looking numbers (tax, insurance, brackets, caps) stated with no source or date.
 // It never changes a file, never connects to the network and needs no packages.
 //
 // How to run (Node 18+):
@@ -40,7 +43,7 @@ const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return 
 // ------------------------------------------------------------------ patterns
 const L = '\\p{L}';
 const word = (alts) => new RegExp(`(^|[^${L}])(${alts})(?=$|[^${L}])`, 'iu');
-const PRODUCT_NAME = /(prd|spec|requirement|product|feature|backlog|roadmap|mvp|brief|stories|story|scope)/i;
+const PRODUCT_NAME = /(prd|brd|spec|requirement|product|feature|backlog|roadmap|mvp|brief|stories|story|scope|business[-_ ]?analysis|blueprint|business[-_ ]?rules|payroll[-_ ]?rules)/i;
 const PRODUCT_HEADING = /(user stor|stories|requirement|\bmvp\b|non[- ]?goals?|out of scope|acceptance|problem|north[- ]star|product profile|backlog|roadmap|المشكلة|متطلبات|المتطلبات|قصص المستخدم|خارج النطاق)/iu;
 const VAGUE = word('fast|faster|quick|quickly|easy|easily|simple|user[- ]friendly|intuitive|seamless|seamlessly|scalable|robust|modern|etc\\.?|and more|and so on|سهل|سهلة|بسهولة|سريع|سريعة|بسرعة|بسيط|بسيطة|حديث|مودرن|إلخ|الخ|وغيرها|وغيره');
 const HAS_NUMBER = /[0-9٠-٩۰-۹]/;
@@ -55,6 +58,22 @@ const MUST_SECTION = /(\bmust\b|\bmvp\b|\bv1\b|launch|in[- ]scope|\bP0\b|لاز�
 const NOT_MUST_SECTION = /(non|out of|won'?t|\bnot\b|later|nice|could|should|next|خارج|بعدين|مش)/iu;
 const MUST_ROW = /\|\s*(must|must[- ]have|P0)\s*\|/i;
 const EDGE = /(edge case|error|empty state|empty|fail|invalid|expired|offline|not found|limit|timeout|unhappy|already|duplicate|cancel|خطأ|غلط|فشل|فاضي|مفيش|حالة|منتهي)/iu;
+
+// long-spec review: claims that need a source, a lawyer or a worked example
+// "confirmed" as a status (Status: Confirmed, | Confirmed |, (مؤكد), ✅ Confirmed), not "the booking is confirmed"
+const CONF_WORD = '(confirmed|verified|approved|signed[- ]off|final|مؤكد|مؤكدة|مؤكده|معتمد|معتمدة|نهائي)';
+const CONFIRMED = new RegExp('((status|state|الحالة|حالة)\\s*\\**\\s*[:：|=-]\\s*\\**\\s*' + CONF_WORD + '|\\|\\s*\\**\\s*' + CONF_WORD + '\\s*\\**\\s*\\||[(\\[]\\s*' + CONF_WORD + '\\s*[)\\]]|✅\\s*' + CONF_WORD + '|(^|[^\\p{L}])(تم التأكيد|تم الاعتماد)(?=$|[^\\p{L}]))', 'iu');
+const SOURCE = /(https?:\/\/|\bsource\b|\bper\s|according to|\blaw\s*(no\.?|number|\d)|\barticle\b|\bart\.\s*\d|decree|confirmed by|approved by|signed off by|accountant|lawyer|(?<![\p{L}])[وب]?(المادة|مادة|قانون|قرار|مصدر|المصدر|محاسب|المحاسب|محامي|المحامي|بتاريخ|حسب|طبقا|طبقاً|وفقا|وفقاً)(?![\p{L}])|[0-9٠-٩]{4}-[0-9٠-٩]{2}-[0-9٠-٩]{2}|[0-9٠-٩]{1,2}\/[0-9٠-٩]{1,2}\/[0-9٠-٩]{2,4})/iu;
+const LEGAL_CLAIM = word('compliant|compliance with|in compliance|bank[- ]grade|military[- ]grade|legally (approved|binding|valid)|certified|متوافق|متوافقة|مطابق للقانون|مطابقة للقانون|معتمد قانونيا|امتثال كامل');
+const OVERPROMISE = word('guarantee|guaranteed|guarantees|100 ?%|real[- ]time|zero[- ]downtime|never fails?|always accurate|error[- ]free|AI predicts|يضمن|مضمون|مضمونة|١٠٠ ?٪|100 ?٪|لحظي|لحظيا|بدون أي أخطاء|بدون اخطاء|دقة كاملة');
+const DISCOUNT_LINE = /(coupon|discount|refund|off\b|cashback|خصم|كوبون|استرداد|مرتجع)/iu;
+const quoted = (line, idx) => ((line.slice(0, idx).match(/["“”«»]/g) ?? []).length % 2) === 1; // inside "…": an example, not a claim
+const LEGAL_NUMBER_CONTEXT = /(\btax|social insurance|insurance (share|cap|ceiling|salary|wage|contribution)|bracket|minimum wage|labou?r law|overtime|end of service|martyrs|ضريب|تأمينات|التأمين الاجتماعي|أجر تأميني|الأجر التأميني|شريحة|شرائح|الحد الأدنى للأجور|قانون العمل|ساعة إضافية|الساعة الإضافية|ساعات إضافية|العمل الإضافي|نهاية الخدمة|الشهداء)/iu;
+const PERCENT_OR_AMOUNT = /([0-9٠-٩]+(?:[.,٫][0-9٠-٩]+)?\s*(%|٪|percent|في المائة|بالمائة))|([0-9٠-٩][0-9٠-٩,٬]{2,}\s*(egp|le\b|l\.e|ج\.?م|جنيه|pounds?))/iu;
+const RULE_ID = /\b[A-Z]{2,}(?:-[A-Z0-9]{1,8})*-\d{1,4}[a-z]?\b/g;
+const PCT_VALUES = /([0-9٠-٩]+(?:[.,٫][0-9٠-٩]+)?)\s*(%|٪)/g;
+const toAscii = (x) => x.replace(/[٠-٩]/g, (c) => c.charCodeAt(0) - 0x660).replace(/[,٫]/g, '.');
+const NO_CLAIM_SECTION = /(open question|assumption|risk|to confirm|to verify|أسئلة|افتراضات|مخاطر|للتأكيد)/iu;
 
 const HEAD_PROBLEM = /(problem|pain|why|المشكلة|الألم|ليه)/iu;
 const LINE_PROBLEM = /^\s*[-*]?\s*\**(problem|pain point|المشكلة)\**\s*[:：]/iu;
@@ -128,6 +147,21 @@ for (const d of docs.filter((x) => x.kind === 'product')) {
     if (TODO.test(l.raw) && !OPEN_Q_SECTION.test(l.path)) add('todo-left', 'Medium', 'TODO/TBD left inside the requirements: an undecided point hidden in the middle of the spec. Decide it, or move it to an "Open questions" section with who decides and by when.', at(l), l.raw);
   }
 
+  // long-spec review: unsourced "confirmed", legal claims, over-promises, legal numbers without a source
+  for (const l of content) {
+    if (NO_CLAIM_SECTION.test(l.path)) continue;
+    const c = l.raw.match(CONFIRMED);
+    if (c && !SOURCE.test(l.raw)) add('confirmed-without-source', 'High', 'Marked "Confirmed / مؤكد" with no source on the line: no law article, no accountant or client name and date, no link. Add the source and date, or downgrade it to "Assumption:" until someone confirms it.', at(l), `"${c[0].trim()}" — ${l.raw}`);
+    const lc0 = l.raw.match(LEGAL_CLAIM);
+    const lc = lc0 && !quoted(l.raw, lc0.index + lc0[1].length) ? lc0 : null;
+    if (lc) add('legal-or-compliance-claim', 'High', 'A legal or compliance claim ("compliant with the labour law / PDPL", "bank-grade encryption", "certified"). Only a lawyer can confirm it: send it to privacy-legal and a lawyer, and keep it out of client-facing text until then.', at(l), `"${lc[2]}" — ${l.raw}`);
+    const op0 = l.raw.match(OVERPROMISE);
+    const op = op0 && !quoted(l.raw, op0.index + op0[1].length) && !(/100/.test(op0[2]) && DISCOUNT_LINE.test(l.raw)) ? op0 : null;
+    if (op && !lc) add('over-promise', 'Medium', 'A promise the system may not keep ("guaranteed", "100%", "real-time", "error-free"). Replace it with a measurable target (e.g. "updates within 1 minute", "matches the accountant\'s sheet for the test month").', at(l), `"${op[2]}" — ${l.raw}`);
+    if (LEGAL_NUMBER_CONTEXT.test(l.raw) && PERCENT_OR_AMOUNT.test(l.raw) && !SOURCE.test(l.raw))
+      add('legal-number-without-source', 'Medium', 'A tax, insurance, bracket, cap or labour-law number with no source or date on the line. These change by law and by year: add the source (law or decree, accountant) and the date it was checked, keep it as configurable dated data, or mark it "to confirm".', at(l), l.raw);
+  }
+
   // user stories: with a role, and with acceptance criteria
   const storyIdx = [];
   P.forEach((l, k) => { if (!l.code && !l.heading && STORY.test(l.raw)) storyIdx.push(k); });
@@ -162,6 +196,25 @@ for (const d of docs.filter((x) => x.kind === 'product')) {
     add('no-edge-cases', 'Medium', 'User stories exist but no edge cases, errors or empty states are mentioned: AI will build only the happy path. Add what happens on invalid input, limits, failure and no data.', d.r);
 }
 
+// the same rule id with different percentages in different places (e.g. PAY-OT-01 = 135% here, 150% there)
+const ruleVals = new Map();
+for (const d of docs.filter((x) => x.kind === 'product')) {
+  for (const l of d.parsed) {
+    if (l.code || l.heading) continue;
+    const ids = [...new Set(l.raw.match(RULE_ID) ?? [])];
+    const pcts = [...l.raw.matchAll(PCT_VALUES)].map((m) => String(Number(toAscii(m[1]))));
+    if (ids.length !== 1 || !pcts.length) continue; // one rule id on the line, with a percentage
+    if (!ruleVals.has(ids[0])) ruleVals.set(ids[0], []);
+    ruleVals.get(ids[0]).push({ where: `${d.r}:${l.i + 1}`, key: [...new Set(pcts)].sort().join('/') });
+  }
+}
+for (const [id, rows] of ruleVals) {
+  const keys = new Set(rows.map((x) => x.key));
+  const sets = rows.map((x) => new Set(x.key.split('/')));
+  const disjoint = sets.some((a, i) => sets.some((b, j) => j > i && ![...a].some((v) => b.has(v))));
+  if (keys.size > 1 && disjoint) add('same-rule-two-values', 'High', 'The same rule id appears with different percentages in different places: one of them is wrong, and the code will follow whichever the AI reads first. Keep one definition and refer to it by id elsewhere.', rows.map((x) => x.where).join(', '), `${id}: ${[...keys].join(' vs ')}`);
+}
+
 // ------------------------------------------------------------------ project-level checks
 const all = docs.flatMap((d) => d.parsed.filter((l) => !l.code).map((l) => ({ ...l, r: d.r })));
 const heads = all.filter((l) => l.heading);
@@ -193,5 +246,5 @@ for (const [rule, { severity, why, items }] of sorted) {
   for (const it of items.slice(0, MAX)) console.log(`  - ${it.where}${it.text ? '  ' + it.text : ''}`);
   if (items.length > MAX) console.log(`  … and ${items.length - MAX} more (use --max=${items.length})`);
 }
-console.log('\nNot checkable by a script — judge by reading: is the problem real and validated, is the MVP one core flow, do the metrics measure value, does the scope fit the time.');
+console.log('\nNot checkable by a script — judge by reading: is the problem real and validated, is the MVP one core flow, do the metrics measure value, does the scope fit the time; in a long or AI-written spec, does every calculation rule have a worked example with numbers, and do two different rule ids say the same thing differently.');
 process.exit(0);

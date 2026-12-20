@@ -1,6 +1,6 @@
 # Exposure and platform
 
-Read this when a table, page, file or function is readable without login or by every user (public profiles, store pages, reviews, guest order status, invoices, share links), when adding database functions (RPC), uploads or storage buckets, when the app uses Firebase, when it fetches URLs that users give it, when writing `'use server'` files, CORS settings or Supabase Realtime channels, when an outside tool (n8n, Zapier, a POS) needs access, when adding Google Maps or Places, or in an audit's dependency check.
+Read this when a table, page, file or function is readable without login or by every user (public profiles, store pages, reviews, guest order status, invoices, share links), when adding database functions (RPC), uploads or storage buckets, when the app uses Firebase, when it fetches URLs that users give it, when writing `'use server'` files, CORS settings or Supabase Realtime channels, when an outside tool (n8n, Zapier, a POS) needs access, when adding Google Maps or Places, when encrypting a field (national ID, bank account, provider keys), or in an audit's dependency check.
 
 ## 1. A public read exposes every column
 
@@ -52,7 +52,7 @@ const tokenHash = createHash('sha256').update(token).digest('hex'); // goes in t
 // lookup: where token_hash = sha256(token from URL) and expires_at > now() and revoked_at is null
 ```
 
-- **Minimum personal data:** masked phone (`+20 10x xxx xx45`), area or city instead of the full address, no email.
+- **Minimum personal data:** masked phone (`+2010•••••678`, `privacy-legal`'s `maskPhone()`), area or city instead of the full address, no email.
 - **Expires** (for example 30 days after delivery) and **can be revoked** (a new link replaces the old one).
 - **A wrong or expired token returns 404**, the same as a missing order, and the endpoint is rate-limited.
 - Logged-in customers still open their orders through the normal owner check, not the token.
@@ -346,3 +346,46 @@ The browser key (`NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`) is public by design: anyone 
 - **Set a daily quota cap per API and a billing budget alert.** A budget alert only emails; the quota cap is what stops the spending.
 - **Places Autocomplete with session tokens:** one token per search session (created when the user starts typing, ended when they pick a place), so the keystrokes and the place details are billed as one session instead of per request. Debounce input, restrict to Egypt (`componentRestrictions: { country: 'eg' }` or the newer API's equivalent), and request only the fields needed. Check the current Google docs for pricing and the exact option names, which changed with the new Places API.
 - Cache geocoding and distance results per address or pin on the server instead of calling them on every cart render (store the result with the address).
+
+## 13. Field-level encryption (national ID, bank account, provider keys)
+
+Asked to "encrypt the national ID", AI usually writes AES-CBC with a fixed IV, a key in the code, or MySQL `AES_ENCRYPT(col, 'key')`. The last one puts the key in the SQL text, so it lands in the general and slow query logs, the Prisma query log and any APM trace. Encrypt in the app instead:
+
+```js
+// src/lib/field-crypto.js (server only)
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
+// FIELD_KEYS="v2:<base64 32 bytes>,v1:<base64 32 bytes>" newest first, from env or a KMS (never the DB or the code)
+// FIELD_HASH_KEY="<base64 32 bytes>" a separate key for the lookup column
+const keys = new Map(process.env.FIELD_KEYS.split(',').map((kv) => { const [v, b] = kv.split(':'); return [v, Buffer.from(b, 'base64')]; }));
+const current = [...keys.keys()][0];
+const hashKey = Buffer.from(process.env.FIELD_HASH_KEY, 'base64');
+
+export function encryptField(plain, aad) {            // aad binds the value to its place: `${tenantId}:employees.national_id`
+  const iv = randomBytes(12);                          // a new random IV for every value
+  const c = createCipheriv('aes-256-gcm', keys.get(current), iv);
+  c.setAAD(Buffer.from(aad));
+  const ct = Buffer.concat([c.update(String(plain), 'utf8'), c.final()]);
+  return [current, iv.toString('base64'), c.getAuthTag().toString('base64'), ct.toString('base64')].join(':');
+}
+export function decryptField(stored, aad) {
+  const [v, iv, tag, ct] = stored.split(':');
+  const d = createDecipheriv('aes-256-gcm', keys.get(v), Buffer.from(iv, 'base64')); // unknown version → throws
+  d.setAAD(Buffer.from(aad)); d.setAuthTag(Buffer.from(tag, 'base64'));
+  return Buffer.concat([d.update(Buffer.from(ct, 'base64')), d.final()]).toString('utf8'); // tampered → throws
+}
+export const needsReencrypt = (stored) => !stored.startsWith(current + ':');
+export function lookupHash(value, tenantId) {          // normalize, then HMAC: for search and uniqueness
+  const n = String(value).replace(/[\u0660-\u0669]/g, (d) => d.charCodeAt(0) - 0x660)
+    .replace(/[\u06F0-\u06F9]/g, (d) => d.charCodeAt(0) - 0x6F0).replace(/[\s-]/g, '');
+  return createHmac('sha256', hashKey).update(`${tenantId}:${n}`).digest('hex');
+}
+```
+
+- **Columns:** `national_id_enc varchar(255)` (the `v1:iv:tag:ciphertext` string) and `national_id_hash char(64)` with `@@unique([tenantId, nationalIdHash])`. Search "find employee by national ID" by the hash, never by decrypting every row.
+- **Rotation:** add the new key first in `FIELD_KEYS`; new writes use it, old values still decrypt, and a batch job re-encrypts rows where `needsReencrypt` is true. Remove the old key only when no row uses it. The hash key rotates only with a full recompute of the hash column.
+- **Never** `AES_ENCRYPT`/`pgp_sym_encrypt` with the key in the query, a fixed IV, ECB/CBC without authentication, or a key in the repo or the database.
+- **Decrypt in one server path only**, the one that shows the value. Screens show the last 4 digits (`****4567`); the full "reveal" is permission-checked and written to the audit log. Encrypted values (and their plaintext) never go into logs, exports, the search index (`search-engineer`) or AI prompts (`ai-features-engineer`).
+- **Don't encrypt what the app must sum, sort or filter by range**, such as salaries and amounts: hide those by role (role-aware selects and `redact()`, `admin-dashboard` access-and-roles) and keep the database itself private.
+- Per-tenant provider keys (payment, SMS, WhatsApp) use the same functions with `aad = ${tenantId}:provider_keys.paymob`.
+
+Tested with node 24: two encryptions of the same value differ; a value written with key `v1` still decrypts after `v2` becomes current and is flagged for re-encryption; a value copied to another tenant's row (different `aad`) and a changed byte both throw; `٢٩٠٠١٠١١٢٣٤٥٦٧` and `2900 1011-234567` give the same hash, and the same number gives different hashes in two tenants. Add a startup check that every key is 32 bytes.

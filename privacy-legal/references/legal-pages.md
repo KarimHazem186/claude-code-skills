@@ -22,7 +22,7 @@ Build it from what the code really does, then write every page from it. A page w
 |---|---|---|---|---|---|---|
 | Name, phone, address | `profiles`, `addresses` (Supabase, region from the dashboard) | Deliver orders | Contract | Shipping company; Paymob (billing) | Account life + see orders | Account deletion job |
 | Email | `auth.users`; Resend contacts | Login, order emails, newsletter (if opted in) | Contract / consent | Resend (US, check region) | Account life | Delete user + Resend contact |
-| Order history, invoices | `orders`, `order_items` | Accounting and tax | Legal obligation | Paymob (payment status) | Period set by law/accountant | Anonymized on account deletion |
+| Order history, invoices | `orders`, `order_items` | Accounting and tax | Legal obligation | Paymob (payment status) | Period set by law/accountant | Orders anonymized on account deletion; issued invoices kept unchanged until the period ends |
 | Usage events | PostHog | Improve the product | Consent (opt-in banner; EU and Egypt) | PostHog (EU or US cloud, check project) | Per PostHog setting | Delete person in PostHog |
 
 Rules:
@@ -40,7 +40,7 @@ Write it in **the users' language**: Arabic (Egyptian users) and English if the 
 3. **بنستخدمها في إيه / Why:** each purpose with its basis (to deliver your order; to send order updates; marketing only if you agreed; to prevent fraud; to meet legal duties).
 4. **مين بيشوفها / Who we share it with:** the processors from the inventory, by name or category with what each gets ("Paymob to process payments: we never see or store your card number"). "We don't sell your data" only if true.
 5. **نقل البيانات برا مصر / Transfers outside Egypt:** which providers store data where; the safeguards ("verify with your lawyer which licence or consent the Egyptian law requires").
-6. **بنحتفظ بيها قد إيه / Retention:** from the retention table; orders/invoices for the period required by law; **backups expire on their own schedule (e.g. 30 days) and deleted data disappears from them when they expire.**
+6. **بنحتفظ بيها قد إيه / Retention:** from the retention table; orders/invoices for the period required by law; **backups expire on their own schedule (e.g. 7 days on the server + 30 days off-site, as `devops-engineer` set it) and deleted data disappears from them when they expire.**
 7. **حقوقك / Your rights:** know, access, correct, delete, withdraw consent, object to marketing, complain (to the Personal Data Protection Center in Egypt; to an EU authority for EU users). How to use them: in-app button + email. That you may need to confirm identity.
 8. **الكوكيز / Cookies:** short, link to the cookie policy.
 9. **الأطفال / Children:** the app isn't for under-`[age]`s, or how parental consent works.

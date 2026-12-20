@@ -1,0 +1,49 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id         String    @id @default(cuid())
+  email      String    @unique
+  role       String    @default("staff") // staff | hr | owner
+  employeeId Int?      @unique
+  employee   Employee? @relation(fields: [employeeId], references: [id])
+}
+
+model Employee {
+  id         Int       @id @default(autoincrement())
+  code       String    @unique
+  name       String
+  department String
+  hireDate   DateTime
+  exitDate   DateTime?
+  salary     Float
+  iban       String?
+  user       User?
+  payslips   Payslip[]
+}
+
+model PayrollRun {
+  id       Int       @id @default(autoincrement())
+  period   String    // "2026-11"
+  status   String    @default("draft") // draft | approved | paid
+  payslips Payslip[]
+}
+
+model Payslip {
+  id         Int        @id @default(autoincrement())
+  runId      Int
+  run        PayrollRun @relation(fields: [runId], references: [id])
+  employeeId Int
+  employee   Employee   @relation(fields: [employeeId], references: [id])
+  daysWorked Int
+  bonus      Float      @default(0)
+  gross      Float
+  tax        Float
+  net        Float
+}

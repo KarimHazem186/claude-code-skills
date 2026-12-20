@@ -142,7 +142,10 @@ export function containsPhone(text) {
 AI shows every driver's position to any signed-in user and keeps tracking after the shift. **A customer sees only the driver of their own order, only while it is on the way. Dispatch sees drivers on shift. A driver writes only their own row, only while on shift.** One row per driver, overwritten (upsert); the history trail, if any, is a separate table with a short retention (`privacy-legal` sets the period; how often the app sends is `mobile-engineer`'s and the write load `speed-engineer`'s).
 
 ```sql
-create table staff (user_id uuid primary key references auth.users, role text not null check (role in ('admin','dispatcher','driver')), active boolean not null default true);
+-- the same staff table admin-dashboard defines (access-and-roles.md); role names here are this example's,
+-- admin-dashboard's matrix uses owner/manager/...; branch_id references branches when the project has them (erp, booking)
+create table staff (user_id uuid primary key references auth.users, role text not null check (role in ('admin','dispatcher','driver')),
+  branch_id bigint, active boolean not null default true);
 create table driver_shifts (driver_id uuid primary key references auth.users, on_shift boolean not null default false);
 create table orders (id bigint generated always as identity primary key, customer_id uuid not null references auth.users,
   driver_id uuid references auth.users, status text not null);

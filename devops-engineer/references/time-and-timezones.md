@@ -73,7 +73,7 @@ Day boundaries are computed **in the business zone**, then converted to UTC for 
 ```js
 import { fromZonedTime } from 'date-fns-tz';
 const tz = 'Africa/Cairo';                                   // from the store's settings, not hard-coded per server
-const today = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date());  // "2026-12-13" in Cairo
+const today = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date());  // "2026-12-13" in Cairo; = ux-designer's todayInTz() in lib/dates.ts: import it if the project has it
 const start = fromZonedTime(`${today}T00:00:00`, tz);        // 2026-12-12T22:00:00Z in winter
 const end = new Date(start.getTime() + 24 * 3600e3);         // on DST-change days, compute the next day's midnight the same way instead
 // WHERE created_at >= start AND created_at < end

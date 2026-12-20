@@ -129,7 +129,7 @@ create table driver_cash (
   driver_id int not null references drivers,
   kind text not null check (kind in ('collected', 'handover', 'shortage', 'adjustment')),
   amount_piasters bigint not null,                 -- collected +, handover / shortage −
-  order_id bigint references orders,
+  order_id uuid references orders,                 -- orders.id is uuid (pricing-stock-orders.md §4)
   recorded_by uuid,                                -- the cashier/manager for a handover
   reason text,
   created_at timestamptz not null default now(),
@@ -143,7 +143,8 @@ create index on driver_cash (driver_id, created_at);
 
 -- delivered (COD): one statement, so the cash row exists only if this driver's delivery really happened
 with d as (
-  update orders set status = 'delivered', delivered_at = now()
+  update orders set status = 'delivered', delivered_at = now(),
+         paid_at = case when payment_method = 'cod' then coalesce(paid_at, now()) else paid_at end  -- COD: the cash came in now
    where id = $1 and driver_id = $me and status = 'out_for_delivery' /* and the code matched */
   returning id, driver_id, total_piasters, payment_method
 ), c as (
@@ -161,7 +162,7 @@ update orders set driver_id = $me, status = 'assigned', assigned_at = now()
         or (select coalesce(sum(amount_piasters), 0) from driver_cash where driver_id = $me) + total_piasters
            <= (select cod_limit_piasters from drivers where id = $me and active));
 ```
-Tested on Postgres 16: "delivered" by another driver, from `assigned`, or a second time → 0 orders updated and no cash row; the real delivery → one `collected` row; a second driver's claim of the same order → `UPDATE 0`; the "collected" row inserted twice for one order → unique violation; a driver holding 450.00 with a 1,000.00 limit can't claim a 700.00 COD order; after a 400.00 handover and a 50.00 shortage (with reason) the balance is 0 and the claim succeeds; a shortage without a reason and any delete are refused.
+Tested on Postgres 16: "delivered" by another driver, from `assigned`, or a second time → 0 orders updated and no cash row; the real delivery → one `collected` row; a second driver's claim of the same order → `UPDATE 0`; the "collected" row inserted twice for one order → unique violation; a driver holding 450.00 with a 1,000.00 limit can't claim a 700.00 COD order; after a 400.00 handover and a 50.00 shortage (with reason) the balance is 0 and the claim succeeds; a shortage without a reason and any delete are refused. Re-run (2026-12) with `orders.id uuid`: the COD delivery sets `paid_at` and writes one `collected` row; a card order delivered → no cash row, `paid_at` untouched; another driver's delivery → 0 rows.
 
 ## 6. Tests to hand to qa-engineer
 

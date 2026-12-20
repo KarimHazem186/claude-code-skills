@@ -19,14 +19,14 @@ Questions (from the Product profile):
 | user_signed_up | Q1, Q2 | server: app/(auth)/actions.ts | after the users row is created | method (email/google), utm_source, utm_campaign |
 | onboarding_completed | Q1 | client: app/onboarding/page.tsx | last step saved (server action returned ok) | steps_skipped |
 | checkout_started | Q1 | client: components/CheckoutButton.tsx | Pay clicked | item_count, cart_value_band |
-| order_completed | Q1, Q2 | server: app/api/webhooks/paymob/route.ts | order moved to paid (verified, once) | order_id, amount_cents, currency, item_count, is_first_order |
+| order_completed | Q1, Q2 | server: where `paid_at` is first set: the payment webhook, the counter's pay_order route, the COD delivery | money came in (verified, once); COD when the cash is collected | order_id, amount_piasters, currency, payment_method, item_count, is_first_order |
 
 Identity: identify(users.id) after login/signup and on load; reset() on logout. Server distinct id = users.id.
 Never in properties: email, phone, name, address, national id, tokens, full URLs with query strings.
 Environments: dev → project "app-dev" (or no tracking); production → "app-prod".
 ```
 
-**Naming:** `object_action`, snake_case, past tense (`project_created`, `invite_sent`). Properties snake_case, same name and type everywhere (`plan` is always the plan code string). Amounts as integer minor units plus currency, or a band (`0-500`, `500-2000`) when exact values aren't needed. Don't encode values in names (`clicked_pro_plan` → `plan_selected { plan: 'pro' }`).
+**Naming:** `object_action`, snake_case, past tense (`project_created`, `invite_sent`). Properties snake_case, same name and type everywhere (`plan` is always the plan code string). Amounts as integer minor units plus currency, or a band (`0-500`, `500-2000`) when exact values aren't needed. **Exception: GA4 `purchase` and Meta/TikTok `Purchase` take `value` in major units** (150.00, not 15000) with `currency`: `value: amountMinor / 10 ** MINOR_DIGITS[currency]` (the same digits table as `payments-engineer` flows.md §3a: EGP 2, KWD/BHD/OMR 3), from the order total after discounts. Sending `amount_piasters` (minor units) as `value` makes ROAS and value-based bidding 100× wrong. Don't encode values in names (`clicked_pro_plan` → `plan_selected { plan: 'pro' }`).
 
 **How many events:** Minimal level usually 3–8. If a proposed event doesn't answer a written question, leave it out.
 
@@ -39,7 +39,7 @@ Fire the event in the code path where the fact becomes true, **inside the branch
 ```ts
 // app/api/webhooks/paymob/route.ts (sketch; verification and idempotency are payments-engineer's)
 const updated = await db.order.updateMany({
-  where: { id: orderId, status: 'pending' },          // only the first verified delivery wins
+  where: { id: orderId, status: 'awaiting_payment' }, // only the first verified delivery wins (store-engineer's state names)
   data: { status: 'paid', paidAt: new Date() },
 })
 if (updated.count === 1) {
@@ -47,7 +47,7 @@ if (updated.count === 1) {
     await posthogServer.captureImmediate({
       distinctId: order.userId,
       event: 'order_completed',
-      properties: { order_id: order.id, amount_cents: order.amountCents, currency: order.currency, is_first_order },
+      properties: { order_id: order.id, amount_piasters: Number(order.totalPiasters), currency: order.currency, payment_method: order.method, is_first_order }, // Number(): a bigint breaks JSON
     })
   } catch (e) {
     console.error('analytics failed', { orderId: order.id })   // never fail the webhook because of analytics
@@ -55,6 +55,7 @@ if (updated.count === 1) {
 }
 ```
 
+- **The same event in the other places money comes in**, each inside its own once-only branch: the counter's `pay_order` (`store-engineer`), and **COD when the cash is collected** (the delivered transition sets `paid_at` where `paid_at is null`; fire when that update changed 1 row). Without the COD path, most Egyptian revenue never reaches the tool. `order_placed` (COD chosen) can be its own event, but it is not revenue: refused deliveries never pay.
 - **Signup:** after the user row is created (server action, auth callback, or a database trigger/webhook for Supabase Auth), not on the form submit.
 - **The client event that stays:** the intent (`checkout_started`, `signup_form_submitted` if the form's drop-off matters).
 - **Guest checkout:** pass the anonymous id from the browser (PostHog `posthog.get_distinct_id()`, GA4 `client_id` from `_ga`) with the checkout request, store it on the order, and use it as the server event's id so the funnel joins.
@@ -94,21 +95,38 @@ For Minimal level, and to check any analytics number. Postgres / Supabase (adjus
 select date_trunc('day', created_at at time zone 'Africa/Cairo') as day, count(*) as signups
 from users group by 1 order by 1 desc limit 30;
 
-select date_trunc('day', paid_at at time zone 'Africa/Cairo') as day,
-       count(*) as orders, sum(amount_cents) / 100.0 as revenue
-from orders where status in ('paid', 'fulfilled') group by 1 order by 1 desc limit 30;
+-- revenue per Cairo day and currency: counted when the money came in (paid_at: online on paid, the counter's
+-- pay_order, COD when the cash was collected at delivery; store-engineer sets it once), refunds subtracted on the
+-- refund's own day (a closed day never changes). Not a status list: a status list like ('paid','fulfilled')
+-- silently drops partially refunded and delivered COD orders.
+with money as (
+  select paid_at as at, currency, total_piasters as amount
+    from orders where paid_at is not null
+  union all
+  select r.created_at, o.currency, -r.amount_piasters       -- the refund's day (its provider-confirmed date if you store one)
+    from refunds r join payments p on p.id = r.payment_id join orders o on o.id = p.order_id   -- refunds hang off the payment
+   where r.status = 'succeeded'
+)
+select (at at time zone 'Africa/Cairo')::date as day, currency, round(sum(amount) / 100.0, 2) as net_revenue
+from money group by 1, 2 order by 1 desc, 2 limit 60;
+-- one total across currencies only with the rate stored on each order (payments-engineer flows.md §3a), never today's rate.
+-- Tested on Postgres 16 (2026-12): a card order at 23:30 Cairo on Dec 1 → Dec 1; one at 00:30 Cairo → Dec 2;
+-- a delivered COD order (paid_at set at delivery) → its delivery day; a COD order shipped but not yet delivered,
+-- a refused one and a cancelled one → not counted; a 50.00 refund on Dec 3 → -50.00 on Dec 3 (Dec 2 unchanged);
+-- a requested (unconfirmed) refund → not subtracted; USD on its own row.
+-- Count orders the same way: count(*) from orders where paid_at is not null.
 
 -- share of signups with a first paid order within 7 days, by signup week
 select date_trunc('week', u.created_at at time zone 'Africa/Cairo') as week, count(*) as signups,
        count(*) filter (where exists (
-         select 1 from orders o where o.user_id = u.id and o.status in ('paid','fulfilled')
+         select 1 from orders o where o.user_id = u.id and o.paid_at is not null
            and o.paid_at < u.created_at + interval '7 days')) as ordered_within_7d
 from users u group by 1 order by 1 desc limit 12;
 
 -- orders by first-touch channel (utm saved on the user at signup)
 select coalesce(u.utm_source, 'direct/unknown') as source, count(o.id) as orders
 from orders o join users u on u.id = o.user_id
-where o.status in ('paid','fulfilled') and o.paid_at > now() - interval '30 days'
+where o.paid_at > now() - interval '30 days'
 group by 1 order by 2 desc;
 ```
 

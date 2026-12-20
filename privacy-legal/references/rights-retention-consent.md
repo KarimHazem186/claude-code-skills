@@ -1,6 +1,6 @@
-# Account deletion, data export, retention jobs, consent records, PII in logs, the breach note and a business customer leaving a SaaS
+# Account deletion, data export, retention jobs, consent records, PII in logs, the breach note, a business customer leaving a SaaS, employees of a business customer, and data requests from authorities
 
-Read this before building or reviewing account deletion or data export, answering "a customer asked us to delete her data", writing retention/cleanup jobs, adding marketing consent or consent records, cleaning personal data out of logs, analytics or AI prompts, when writing the breach response note, for clinic records, children's data and live location, before copying production data to a laptop, dev or staging, and when a business customer leaves a multi-tenant SaaS (export, grace period, deletion, what the platform keeps). Deadlines and duties come from `laws-and-duties.md`; don't invent them here.
+Read this before building or reviewing account deletion or data export, answering "a customer asked us to delete her data", writing retention/cleanup jobs, adding marketing consent or consent records, cleaning personal data out of logs, analytics or AI prompts, when writing the breach response note, for clinic records, children's data and live location, before copying production data to a laptop, dev or staging, and when an employee of a business customer asks the platform to delete or export their data, when the police, prosecution, a court or the tax authority asks for data, and when a business customer leaves a multi-tenant SaaS (export, grace period, deletion, what the platform keeps). Deadlines and duties come from `laws-and-duties.md`; don't invent them here.
 
 ---
 
@@ -17,24 +17,28 @@ Read this before building or reviewing account deletion or data export, answerin
 | Profile (name, phone, birth date, avatar URL), addresses, saved preferences | **Delete** | No reason to keep |
 | Auth user (`auth.users` / users table), sessions, refresh tokens, push tokens | **Delete** (Supabase: `auth.admin.deleteUser(id)` on the server with the service role) | Account ends |
 | Uploaded files (avatar, documents) in Storage/Cloudinary/S3 | **Delete the objects**, not only the DB row | Files survive otherwise |
-| Orders, invoices, payments | **Keep but anonymize**: set `user_id` null (or to a "deleted user" placeholder), replace name/phone/address with «محذوف» / `deleted`, keep totals, dates, items, invoice number | Tax and accounting records must be kept for the period set by law; ask the accountant, don't invent the number |
+| Orders, delivery addresses, contact fields not printed on an issued invoice | **Anonymize now**: set `user_id` null (or to a "deleted user" placeholder), replace name/phone/address with «محذوف» / `deleted`, keep totals, dates, items, order number | The order is still needed for accounting and returns; the person isn't |
+| **Issued invoices, credit notes, append-only payment rows and posted accounting documents** (`store-engineer`'s invoices and `order_payments`, `erp-engineer`'s posted documents and ledgers; an ordinary, editable payments table with a payer name/email that no issued invoice shows is anonymized like orders) | **Keep unchanged** for the legal retention period, buyer snapshot included (a tax invoice must keep the data it was issued with, e.g. a B2B tax number). They are append-only on purpose: **never disable or bypass their triggers to anonymize them.** When the period ends, the retention job deletes or anonymizes them through its own role | Legal obligation (tax and accounting); the period comes from the accountant, don't invent the number |
+| Customer who still owes money: open balance, installments or cheques in the back office (`erp-engineer`) | Delete the login, marketing data and anything not needed for the debt; **keep the party record and its documents** (and the contact details needed to collect) until it is settled and the legal period ends; the customer is told what is kept and why | Legal claim / contract; **what may be kept and for how long is the lawyer's call**, ask before deciding |
 | Reviews, posts, messages to other users | Delete, or keep as "deleted user" when removing them would break others' threads (say which in the policy) | Product decision: ask |
 | Support tickets | Delete or anonymize after the retention period | |
 | Email provider contacts/audiences (Resend, Mailchimp, Brevo) | **Remove the contact** (keep a hashed suppression entry if they unsubscribed, so you never email them again) | Processor holds a copy |
 | Analytics person (PostHog, Mixpanel) | **Delete the person** via the provider's API or dashboard; stop sending events with their id | Processor holds a copy |
 | Error tracking (Sentry), CRM, search index (Algolia/Meilisearch), AI vector store | Delete records for that user id | Copies |
 | Payment provider (Paymob, Stripe) | Usually keep: the provider is bound by its own legal retention; delete the customer object only if the provider allows and nothing is owed | |
-| Backups | **Not edited.** They expire on their schedule (e.g. 30 days); if a backup is restored, re-run deletions from the deletion log | Say this in the policy |
+| Backups | **Not edited.** They expire on their schedule (e.g. 7 days on the server + 30 days off-site, as `devops-engineer` sets it); if a backup is restored, re-run deletions from the deletion log | Say this in the policy |
 
 **How to build it (server-side, one job):**
 1. `POST /api/account/delete` (or a server action): authenticated user only, deletes **their own** id (never an id from the body), re-auth checked.
-2. In one transaction: anonymize orders, delete profile/addresses/etc. Then outside the transaction: delete storage objects, call each processor's delete API, delete the auth user last.
+2. In one transaction: anonymize orders (never issued invoices or posted documents: they stay as issued), delete profile/addresses/etc. Then outside the transaction: delete storage objects, call each processor's delete API, delete the auth user last.
 3. Processor calls are **retried** (queue or a `deletion_requests` table with status per step); a failed PostHog call must not leave the account half-deleted silently.
 4. **Log the request** in `deletion_requests` (user id hash, requested_at, completed_at, steps done): the Egyptian regulations expect a register of requests. Keep the identifiers each pending step needs (email, analytics distinct id, search object id) in that row only until every step has succeeded, then clear them and keep only the hash and step statuses.
 5. Tell the user what was deleted, what was kept and why, and when backups expire.
 6. A grace period ("your account will be deleted in 14 days; log in to cancel") is allowed if stated; the default is to delete now.
 
-Supabase note: with `on delete cascade` from `auth.users` to `profiles`, deleting the auth user deletes the profile, but **orders must not cascade-delete** (use `on delete set null` and anonymize first).
+Supabase note: with `on delete cascade` from `auth.users` to `profiles`, deleting the auth user deletes the profile, but **orders must not cascade-delete** (use `on delete set null` and anonymize first). **Only mutable rows (orders, profiles) get `on delete set null`.** Postgres runs `set null` as an UPDATE on the referencing row, so an append-only invoice or posted document with a foreign key to `auth.users` makes the user deletion fail on its trigger. Issued invoices point at the order or the party and carry the buyer snapshot, not the login.
+
+Tested on Postgres 16: an `invoices` table with `user_id ... references users on delete set null` and an append-only trigger makes `delete from users` fail ("invoices are append-only"); with the invoice pointing at `orders(id)` (orders `user_id ... on delete set null`), the same delete succeeds, the order's `user_id` becomes null and the invoice row is unchanged.
 
 ## 2. Data export ("give me my data")
 
@@ -51,13 +55,18 @@ Supabase note: with `on delete cascade` from `auth.users` to `profiles`, deletin
 | Password reset / magic link tokens | Expire within an hour; delete after use | same |
 | Sessions | Per auth setting; delete expired | auth provider / job |
 | Abandoned carts (with guest phone/email) | e.g. 30–90 days | delete or strip contact details |
-| Server and app logs | e.g. 14–30 days | log platform retention setting (`devops-engineer` sets it) |
+| Server and app logs | e.g. 14–30 days | log platform retention setting (`devops-engineer` sets it; both skills use the same 14–30 days) |
+| Audit log (who changed what) | As long as the records it explains (invoices, refunds, payroll: per the accountant); sign-in and page-view rows shorter. Keep the user's id, not their email or phone | `admin-dashboard`'s retention job (audit-and-dangerous-actions.md §3); never deleted to "delete everything" |
+| IP and user agent in the audit log | The log period (14–30 days) | `admin-dashboard` keeps them in a separate `audit_log_net` table that its retention job deletes after this period, so the append-only audit row is **never edited** (audit-and-dangerous-actions.md §1, §3) |
+| Security events (sign-ins, failures, lockouts, 2FA changes; `security-engineer`) | e.g. 90 days–1 year; the IP stays with the row for that period for security and fraud checks (legitimate interest; say it in the policy) | delete whole rows in batches |
+| Notification / message logs (`messages_sent`, sent `outbox` rows) | e.g. 90 days–1 year (the same as `devops-engineer` operations.md §11) | delete in batches |
+| AI request logs (metadata, no full prompts) | e.g. 30 days (`ai-features-engineer`) | delete in batches |
 | Error tracking events | e.g. 30–90 days | provider setting |
 | Support messages | e.g. 1–2 years after closing | anonymize |
 | Inactive accounts | e.g. warn after 2 years, delete after 2 years + 30 days (product decision) | email warning, then the deletion job |
 | Marketing consent records | **3 years from the last marketing message** (Egypt, per the 2026 guidance) | keep, then delete |
-| Orders / invoices | the period required by tax/accounting law (ask the accountant) | anonymize, never silently delete |
-| Backups | e.g. 7 daily + 4 weekly (whatever `devops-engineer` set) | rotation; state it in the policy |
+| Orders / invoices | the period required by tax/accounting law (ask the accountant) | orders anonymized on account deletion; issued invoices and posted documents kept unchanged, then deleted or anonymized when the period ends; never silently delete |
+| Backups | e.g. 7 days on the server + 30 days off-site (7 daily + 4 weekly; whatever `devops-engineer` set, the two skills use the same example) | rotation; state it in the policy |
 | Medical records (clinic notes, prescriptions, results) | **The period the medical rules require: check the current rules with a lawyer or the doctors' syndicate; don't invent a number of years** | kept (or anonymized) after account deletion; a logged job deletes them when the period ends (§8) |
 | Driver live position | Overwritten (one row per driver); not visible to the customer after delivery | the app stops sending at shift end |
 | Driver location trail (if kept) | Short, e.g. 30 days, for disputes (product decision; state it) | scheduled delete |
@@ -75,8 +84,22 @@ Implement jobs with `pg_cron` (Supabase), a Vercel Cron route protected by a sec
 
 - **Don't collect** national ID, exact birth date, precise location, gender or a second phone unless a feature needs it today; age check → "I'm over 18" or birth year; delivery → address, not live location.
 - **Card data never touches the app**: hosted checkout/iframe of Paymob/Stripe; store only the provider's token/reference and last 4 (`payments-engineer` owns PCI).
-- **National ID** (if a regulated feature truly needs it): encrypted column or a vault, access-logged, never logged, never in analytics, masked in the UI (last 4).
-- **Logs:** never `console.log(req.body)`, the user object, tokens or passwords. Use a logger with redaction (pino `redact`, or a `mask()` helper): `a***@gmail.com`, `+20 10** *** *123`. Log ids, not identities.
+- **National ID** (if a regulated feature truly needs it): encrypted column (AES-256-GCM in the app with an HMAC lookup column, `security-engineer` exposure-and-platform.md §13) or a vault, access-logged, never logged, never in analytics, masked in the UI (last 4).
+- **Logs:** never `console.log(req.body)`, the user object, tokens or passwords. Use a logger with redaction (pino `redact`, or the mask helpers below): `a***@gmail.com`, `+2010•••••678`. Log ids, not identities. **This is the one masked-phone format for every skill** (logs, admin screens, receipts, a driver's view, quoting logs in a bug report); other skills call `maskPhone()` instead of writing their own.
+
+  ```js
+  // lib/privacy/mask.js: input is the stored E.164 phone
+  export function maskPhone(e164) {                 // '+201012345678' -> '+2010•••••678'
+    const d = String(e164 ?? '').replace(/\D/g, '');
+    if (d.length < 8) return '•••';
+    return '+' + d.slice(0, 4) + '•'.repeat(d.length - 7) + d.slice(-3);
+  }
+  export function maskEmail(email) {                // 'amira@gmail.com' -> 'a***@gmail.com'
+    const [u, dom] = String(email ?? '').split('@');
+    return dom ? `${u.slice(0, 1)}***@${dom}` : '***';
+  }
+  ```
+  Tested with node: `+201012345678` → `+2010•••••678`, `+966501234567` → `+9665•••••567`, empty, `null` and too short → `•••`; `amira@gmail.com` → `a***@gmail.com`. Show it inside `<bdi dir="ltr">` on Arabic pages (`ux-designer`).
 - **Analytics:** identify by an internal id, no email/phone/name as event or person properties; no personal data in URLs (query strings end up in analytics and logs).
 - **AI providers (OpenAI, Anthropic…):** send only what the feature needs; strip or replace names, phones, emails, addresses before the prompt ("Customer [A] ordered…"); check the provider's data-retention/training settings in its current docs; name the provider in the privacy policy. `ai-features-engineer` builds the feature.
 - **Backups:** encrypted, access-limited, retention stated; restores re-apply the deletion log.
@@ -145,3 +168,26 @@ When the app is a platform for other businesses (clinics, shops, schools), the d
 - **What the platform itself keeps after deletion:** its own records about the business as a customer (the subscription invoices it issued, payments, the contract, the cancellation and the deletion log entry), for the period the accountant gives. Not the business's customers' personal data.
 - **Individual requests in between:** if one of the business's customers asks the platform directly to delete their data, pass it to the business (the controller) and help it act; don't silently ignore it or decide alone (state this in the terms).
 - After deletion, send the business a short confirmation: what was deleted, the date, and when backups expire.
+- **Selling copies or on-premise installs** (one deployment per client, or the client's own server): who owns the client's data, who owns the code and any custom work, the client's exit export, and what happens if the client stops paying (never a hidden kill switch) are contract terms for a lawyer; the technical options are in `system-designer` (multi-tenant.md section 8).
+
+### Employees of a business customer (HR, payroll, attendance SaaS)
+
+When the app's users are a business customer's **staff**, the employer is the controller and the platform is its processor. The consumer deletion flow in section 1 doesn't apply as is: an employee's "delete my account" must not wipe or anonymize the payroll, contract and attendance records the employer is legally bound to keep.
+
+- **An employee can leave the tenant:** membership removed, sessions ended, and the login identity deleted if they belong to no other tenant. The employee records (contract, payslips, attendance, leave) stay under the **employer's** retention.
+- **Delete and export requests about employee records go to the tenant admin**, who decides and acts with the tools the app gives them (export of one employee's data, deletion or anonymization after the retention period). A request that reaches the platform is forwarded to the tenant admin and logged in `deletion_requests`; the employee is told it was passed to their employer.
+- **Retention of employee and payroll records follows labour, social insurance and tax law** (years): the employer's lawyer or accountant sets the periods, configured per tenant; never invent the number. The payroll rules themselves are `hr-payroll-engineer`'s.
+- **The terms and the DPA say who does what:** the employer answers its employees' requests; the platform provides the tools, acts only on the employer's instructions and helps within a stated time.
+
+## 11. When an authority asks for data (police, prosecution, court, tax authority)
+
+A letter or a visit asking for "all invoices and customer data for 3 years" is answered carefully, with a lawyer, not by an engineer exporting the database:
+
+1. **Check it is official and in writing:** who is asking, under which authority, for which person or records, which period. A phone call or a WhatsApp message is not enough; ask for the written request.
+2. **Involve the lawyer** before giving anything, and the accountant for a tax audit.
+3. **Give only what is named,** for the stated period and the named people; nothing "while we're at it".
+4. **Export from the app** (the same export tools, run by the owner), with the audit log of who exported what and when. For a tax audit, the posted documents and the audit log are the evidence; the retention years come from the accountant.
+5. **Log the disclosure** in the requests register: date, authority, reference number, what was given, who approved it.
+6. **Preserve, don't change:** once a request or a dispute arrives, don't delete or edit the related records, even if their normal retention period ends; pause the retention job for them (a legal hold flag) until the lawyer says the matter is closed.
+
+On a multi-tenant platform, a request about a tenant's customers is usually for the tenant (the controller); tell the lawyer, and inform the tenant unless the lawyer says the law forbids it.

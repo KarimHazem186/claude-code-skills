@@ -88,7 +88,7 @@ export const codeHash = (code) =>
 
 ## 5. Signup offers: first order, free trial, referral
 
-One person with Gmail dots (`a.hmed@`), `+tag` aliases (`ahmed+2@`), disposable emails or a new SIM can look like 50 new customers. So "new customer" is decided by **who the person is**, not by "a new account":
+One person with Gmail dots (`mo.na@`), `+tag` aliases (`mona+2@`), disposable emails or a new SIM can look like 50 new customers. So "new customer" is decided by **who the person is**, not by "a new account":
 
 - **Claim keys:** the verified phone in E.164 (COD needs a phone anyway), the normalized email, and, when the payment provider returns one, the card fingerprint. Optionally the delivery address (normalized) for physical goods.
 - **Record the claim in the order transaction** with a unique constraint, so two parallel "first orders" can't both win:
@@ -96,7 +96,7 @@ One person with Gmail dots (`a.hmed@`), `+tag` aliases (`ahmed+2@`), disposable 
 ```sql
 create table offer_claims (
   offer text not null,                       -- 'first_order', 'referral_reward', 'trial' (payments-engineer), …
-  claim_key text not null,                   -- 'phone:+201001234567', 'email:ahmedali@gmail.com', 'card:<fingerprint>'
+  claim_key text not null,                   -- 'phone:+201001234567', 'email:monaali@gmail.com', 'card:<fingerprint>'
   order_id uuid references orders,
   created_at timestamptz default now(),
   primary key (offer, claim_key)
@@ -121,7 +121,7 @@ export function normalizeEmailKey(email) {
   if (!local) return null;
   return `${local}@${domain}`;
 }
-// normalizeEmailKey(' Ahmed.Ali+promo@GMail.com ') → 'ahmedali@gmail.com'
+// normalizeEmailKey(' Mona.Ali+promo@GMail.com ') → 'monaali@gmail.com'
 ```
 
 - Block disposable email domains for offers using a maintained list (keep it updated), or simply require a verified phone for any signup reward.
@@ -142,5 +142,5 @@ export function normalizeEmailKey(email) {
 - Return line 1 of an order on Monday and line 2 on Wednesday → both returns give back their share; repeating either one does nothing.
 - `customer_balances` equals the sum of `balance_entries` after the tests.
 - Gift card: 30 wrong codes from one IP → rate-limited; a used code and a wrong code get the same message.
-- First-order offer with `ahmed.ali+1@gmail.com` after `ahmedali@gmail.com` already used it → refused; the same phone on a new account → refused; after the first order is cancelled → allowed again.
+- First-order offer with `mona.ali+1@gmail.com` after `monaali@gmail.com` already used it → refused; the same phone on a new account → refused; after the first order is cancelled → allowed again.
 - Referral where the referred account has the referrer's phone → no reward; a legit referral → reward only after delivery + return window.

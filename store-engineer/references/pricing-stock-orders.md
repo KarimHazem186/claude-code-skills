@@ -31,7 +31,9 @@ export async function computeTotals(db, lines: LineInput[], opts: { couponCode?:
   // shipping VAT: shippingLine(fee, config.shippingVatRate, pricesIncludeVat) below; its own invoice line, 0 until the accountant says it is taxable
   // total: prices include VAT → subtotal − discount + shipping.lineTotal (VAT is inside, only reported)
   //        VAT added on top   → subtotal − discount + line VAT + shipping.lineTotal (fee + its VAT)
-  return { lines: [/* unitPrice, qty, discountShare, vat, lineTotal, name, sku */], subtotal, discount, shipping /* { fee, vat, lineTotal } */, vat /* lines + shipping */, total };
+  // per line, `paid` = what the customer pays for that line: lineTotal after its discount share, plus its VAT when VAT is
+  // added on top (already inside when prices include VAT). Snapshot it with vatRate: returns refund from it (returns-tax-import.md §1)
+  return { lines: [/* unitPrice, qty, discountShare, vat, vatRate, lineTotal, paid, name, sku */], subtotal, discount, shipping /* { fee, vat, lineTotal } */, vat /* lines + shipping */, total };
 }
 ```
 
@@ -43,6 +45,8 @@ export async function computeTotals(db, lines: LineInput[], opts: { couponCode?:
 ```ts
 // lib/store/pricing.ts (same file)
 // Integer division rounded half up (amounts are never negative here).
+// Credit notes and negative adjustments: compute on the positive amount and negate, -roundDiv(Math.abs(n), d), so half up
+// is half away from zero for both signs (roundDiv(-5, 2) is -2, not -3, and a credit note's VAT wouldn't cancel the invoice's).
 const roundDiv = (n: number, d: number) => Math.floor((2 * n + d) / (2 * d));
 
 // The delivery fee as its own invoice line. vatRate: from config, null until the accountant says it is taxable.
@@ -112,6 +116,8 @@ declare v_order uuid; v_customer uuid := auth.uid(); l jsonb; v_rows int;
 begin
   if v_customer is null then raise exception 'not_signed_in'; end if;  -- the customer comes from the session, never a parameter
   -- recompute prices from public.products here (never trust p_lines prices)
+  -- with erp-engineer: insert the order FIRST (its uuid is the stock movement's reference) and decrement through
+  -- public.stock_out instead of variants.stock (§4)
   for l in select value from jsonb_array_elements(p_lines) order by value->>'variant_id' loop  -- fixed order: no deadlocks
     update public.variants set stock = stock - (l->>'qty')::int
      where id = (l->>'variant_id')::uuid and stock >= (l->>'qty')::int;
@@ -134,12 +140,23 @@ Add a DB guard too: `CHECK (stock >= 0)` (SQL) — a bug then fails loudly inste
 | Payment | Take stock | Give back |
 |---|---|---|
 | COD | When the order is placed | On cancel (before shipping), on refused delivery when the parcel returns, on return after inspection |
-| Online | Reserve at `awaiting_payment` with `reservedUntil` (e.g. 15–30 min) | Payment failed or expired: a job releases it; on `paid` the reservation becomes the sale |
+| Online | Reserve at `awaiting_payment` until `expires_at` (`payments-engineer` sets it: at least the provider's payment-session lifetime, a Fawry reference's own expiry) | `failed` or `expired`: the side effect releases it; on `paid` the reservation becomes the sale |
 
-- **Restore inside the state change, once:** `const CANCELLABLE = Object.keys(TRANSITIONS).filter((s) => TRANSITIONS[s].includes('cancelled'))`, then `updateMany({ where: { id, status: { in: CANCELLABLE } }, data: { status: 'cancelled', stockRestored: true } })`, and only if `count === 1` give the stock back, in the same transaction. A second cancel matches 0 rows and does nothing. `awaiting_payment → cancelled` releases the reservation; the other states restore the sold stock.
-- The release job uses the same conditional update (`WHERE status = 'awaiting_payment' AND reserved_until < now()`), so it can't race with a late `paid` event. A payment that arrives after release goes to `payments-engineer`'s "paid after expiry" path (re-take stock if available, otherwise refund).
+- **Restore inside the state change, once:** `const CANCELLABLE = Object.keys(TRANSITIONS).filter((s) => TRANSITIONS[s].includes('cancelled'))`, then `updateMany({ where: { id, status: { in: CANCELLABLE } }, data: { status: 'cancelled', stockRestored: true } })`, and only if `count === 1` give the stock back, in the same transaction. A second cancel matches 0 rows and does nothing. `awaiting_payment → cancelled` releases the reservation; the other states restore the sold stock. `expired` and `failed` can't go to `cancelled` (their stock is already back), so a late cancel never restores twice.
+- The release job uses the same conditional update (`WHERE status = 'awaiting_payment' AND expires_at < now()` → `expired`, after `payments-engineer`'s job asked the provider), so it can't race with a late `paid` event. A verified payment that arrives after that is `expired → paid` (§5).
 - **Stock movements ledger (Growing+):** `stock_movements(id, variant_id, qty_change, kind: sale|return|adjustment|reservation|release, order_id, reason, actor_id, created_at)`, written in the same transaction as the change. The stock column stays the fast number; the ledger explains it. Manual adjustments require a reason (and an audit row via `admin-dashboard`).
 - **With `erp-engineer` (stock per branch, average cost):** the sale decrement goes through its stock movement function for the order's branch (`stock_out(item, branch, qty, 'sale', …)`, same transaction as the order), and the order line saves the unit cost it returns, so profit uses that snapshot. Reservations are holds on sellable stock, not stock movements: nothing is written to its movements until the reservation becomes the sale. For a batch-tracked item (`erp-engineer`), the sale calls `stock_out_fefo` and saves each pick in `order_line_batches` (erp `inventory-and-staff-extras.md` §1).
+  - **The ids that link them:** `orders.id` is `uuid` everywhere (erp, drivers, payments point at it); `order_lines.id` is `bigint` identity (erp's `order_line_batches` points at it); each sellable variant maps to one erp item with `variants.item_id bigint references items` (the stock and cost live on the item per branch; `variants.stock` is then not decremented as well). The order's uuid goes in erp's `p_ref_uuid`, named, with `p_ref` null:
+
+```sql
+-- inside place_order (security definer, search_path = ''), after inserting the order, per merged line in the fixed variant order:
+select v.item_id into v_item from public.variants v where v.id = (l->>'variant_id')::uuid;
+v_cost := public.stock_out(v_item, v_branch, (l->>'qty')::bigint, 'sale', public.cairo_today(), 'order', null, v_customer,
+                           p_ref_uuid => v_order);        -- erp's functions set their own search_path, so this works from ''
+-- the order line saves v_cost as unit_cost_piasters
+```
+
+  Tested on Postgres 16 (2026-12) with erp-engineer's reference schema and functions (its example and report queries left out) and this skill's `order_payments` / `pay_order` loaded together, through a `place_order`-shaped `security definer` function with `search_path = ''` (adapted: it inserts the order and lines and calls the functions as above): 2 plain units → one `sale` movement with `ref_uuid` = the order; 4 units of a batch item → FEFO picks 3 + 1 saved in `order_line_batches`; then `pay_order` → one `sale` cash movement in the open shift, `paid_at` set; an oversell → refused, no order written. The same call into an erp-style function **without** its own `search_path` fails with "relation stock does not exist".
 
 ### Staff edits, stock counts, imports and sales outside the site
 
@@ -162,7 +179,7 @@ select id, $2, 'adjustment', $3, $4 from u;       -- 0 rows inserted → would g
 ```ts
 // units still on the shelf but already sold or reserved (not yet shipped)
 const committed = await tx.orderLine.aggregate({
-  where: { variantId: id, order: { status: { in: ['awaiting_payment', 'pending', 'paid', 'confirmed', 'preparing'] } } },
+  where: { variantId: id, order: { status: { in: ['awaiting_payment', 'awaiting_transfer_review', 'pending', 'paid', 'confirmed', 'preparing'] } } },
   _sum: { quantity: true },
 });
 const newStock = countedOnShelf - (committed._sum.quantity ?? 0);
@@ -183,12 +200,17 @@ await tx.stockMovement.create({ data: { variantId: id, qtyChange: newStock - see
 
 ## 5. Order states
 
+**One map for the project, here.** `payments-engineer` uses these names and owns only the moves into `paid`, `failed`, `expired` (from its verified event, status query and expiry job) and the refunds; it doesn't add a second `transition()` on the same column.
+
 ```ts
 // lib/store/order-states.ts
 export const TRANSITIONS = {
-  awaiting_payment: ['paid', 'cancelled'],          // 'paid' only from payments-engineer's verified event (online); at the counter, pay_order
-  paid:       ['confirmed', 'cancelled'],
-  pending:    ['confirmed', 'cancelled'],           // COD
+  awaiting_payment: ['paid', 'failed', 'expired', 'cancelled'],   // online, unpaid. paid/failed/expired only from payments-engineer; at the counter, pay_order
+  awaiting_transfer_review: ['paid', 'expired', 'cancelled'],     // manual InstaPay/wallet transfer, an admin confirms (payments-engineer)
+  expired:    ['paid'],                              // a verified payment that arrived late: re-take the stock (below), else refund
+  failed:     [],                                    // provider says failed; late money on it (or on cancelled) → refund, never revive
+  paid:       ['confirmed', 'cancelled'],            // cancelled after paid → refund request in the outbox (payments-engineer)
+  pending:    ['confirmed', 'cancelled'],            // COD, waiting for the confirmation call
   confirmed:  ['preparing', 'cancelled'],
   preparing:  ['shipped', 'cancelled'],
   shipped:    ['delivered', 'delivery_failed'],
@@ -207,14 +229,17 @@ export async function transition(tx, orderId, from, to, actor) {
 ```
 
 - The route takes `to` (and a reason when cancelling) from the body, reads `from` from the DB, and calls `transition`. **Never `update({ data: { status: body.status } })`.**
-- Side effects that leave the DB (SMS, courier call, refund API) go to an **outbox** row written in the same transaction and sent by a worker, so a retry never sends twice.
+- Side effects that leave the DB (SMS, courier call, refund API) go to an **outbox** row (`notifications-engineer`'s `outbox(id, kind, payload, created_at, sent_at, attempts)`, one per project) written in the same transaction and sent by a worker, so a retry never sends twice.
 - Keep a `order_status_history(order_id, from, to, actor_id, reason, at)` table; staff permissions per transition come from `admin-dashboard`.
+- **`paid_at` is the one "money came in" fact**, set once (`… SET paid_at = now() WHERE id = $1 AND paid_at IS NULL`) in three places: `→ paid` from the verified online event, `pay_order` at the counter, and for **COD when the customer hands over the cash**: the `shipped → delivered` side effect (courier) or the driver's delivery with its `collected` row (`restaurant-and-own-delivery.md` §5). A COD order doesn't pass through the `paid` status (it is already shipped); `paid_at` is what revenue, `admin-dashboard`'s KPIs and `analytics-engineer`'s `order_completed` read, so COD sales are counted on the day the cash was collected. The courier's later settlement (`cod_collected_at`, fee) is reconciliation of that money (§6), not a second sale.
+- **Late payment:** `expired → paid` re-takes the stock with the same conditional decrement in the payment's transaction; if any line is gone, the order stays `expired`, the payment is recorded, and it goes on the refund list (`payments-engineer`, with the owner's yes). `cancelled` and `failed` stay terminal: money arriving on them is refunded the same way.
+- **Refund states live on the payment rows** (`payments-engineer`'s payment status and refunded amount; at the counter `order_payments.refunded_piasters`); the order itself only moves `returned → refunded` at the end of a return, or stays `cancelled`.
 
 ## 6. Cash on delivery
 
 - Confirmation step for new customers, high totals or past refusals: a call or WhatsApp message (`notifications-engineer`), order stays `pending` until confirmed; auto-cancel unconfirmed orders after N hours (releases stock once).
 - Count refused/failed deliveries per phone number; above a threshold, require confirmation or online payment. Phone numbers are personal data: don't print them in logs.
-- COD collected by the courier is reconciled against its settlement report (see couriers reference); mark `cod_collected_at` per order from the report, not by hand guesses. COD collected by the shop's **own drivers** is a per-driver cash ledger with handovers (`restaurant-and-own-delivery.md` §5), and their states (`ready → assigned → out_for_delivery`) are added to the `TRANSITIONS` map above, not a second state machine.
+- COD collected by the courier is reconciled against its settlement report (see couriers reference); mark `cod_collected_at` per order from the report, not by hand guesses. With `erp-engineer`, the delivered COD order is a sale into the courier's clearing account at the gross amount, and the imported report posts the fee and the net to the bank there (erp `banks-and-general-ledger.md` §3b). COD collected by the shop's **own drivers** is a per-driver cash ledger with handovers (`restaurant-and-own-delivery.md` §5), and their states (`ready → assigned → out_for_delivery`) are added to the `TRANSITIONS` map above, not a second state machine.
 
 ## 7. Tests that prove it
 

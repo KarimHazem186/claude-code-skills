@@ -144,3 +144,44 @@ With Supabase Auth, Google's account chooser says "Continue to abcdxyz.supabase.
 - **Show the app's own domain:** Supabase's custom domain (for example `auth.myshop.example`) moves the auth callback to the app's domain. It is a paid add-on on some plans: check the current Supabase docs and pricing. After it is active, add the new callback URL (`https://auth.myshop.example/auth/v1/callback`) to the Google OAuth client's authorized redirect URIs and keep the old one until every client is updated.
 - If neither is done, say so knowingly in the launch notes rather than leaving it to surprise users.
 - **Verify:** sign in with Google from a private window on a phone: the screen shows the app's name and logo (and the app's domain if the custom domain is set).
+
+## 10. The security events table (`security_events`)
+
+At the Sensitive level the auth layer writes one row per sign-in, failed sign-in, lockout, password or 2FA change, new device, role change and refused permission check. `admin-dashboard` reads it for the user's activity timeline (`select created_at, event, ip from security_events where user_id = $1`), and the account-takeover checks in §6 read it too. The retention period is `privacy-legal`'s (rights-retention-consent.md §3, e.g. 90 days to 1 year); the IP stays with the row for that period because it is the evidence.
+
+```sql
+create table public.security_events (
+  id          bigint generated always as identity primary key,
+  user_id     uuid,                                   -- null when the email/phone matched no account
+  event       text not null check (event in ('sign_in','sign_in_failed','lockout','password_change',
+                                             '2fa_change','new_device','role_change','permission_denied')),
+  ip          inet,                                   -- from your own proxy only (SKILL.md, client IP rule)
+  user_agent  text,
+  detail      jsonb not null default '{}',            -- ids and reasons only: never passwords, codes, tokens, full emails
+  created_at  timestamptz not null default now()
+);
+create index security_events_user on public.security_events (user_id, created_at desc);
+create index security_events_created on public.security_events (created_at);
+alter table public.security_events enable row level security;          -- no client policy: written by the server (service role)
+revoke all on public.security_events from public, anon, authenticated;
+
+-- append-only: only the retention role may delete, and only old rows
+create function public.security_events_append_only() returns trigger language plpgsql set search_path = '' as $$
+begin
+  if tg_op = 'DELETE' and current_user = 'security_retention' then return old; end if;
+  raise exception 'security_events is append-only';
+end $$;
+create trigger security_events_append_only before update or delete on public.security_events
+  for each row execute function public.security_events_append_only();
+create role security_retention;
+grant select, delete on public.security_events to security_retention;
+create policy retention_only_old on public.security_events for all to security_retention
+  using (created_at < now() - interval '90 days');    -- a floor: the job can never delete recent evidence
+-- the job, as security_retention, in batches, outside local 00:00-03:00 (period from privacy-legal):
+-- delete from public.security_events where id in (select id from public.security_events
+--   where created_at < now() - interval '365 days' order by id limit 5000);
+```
+
+Write it from the server in the same place the auth decision is made (the login route, the Supabase auth hook or a database trigger on your own sign-in table); a failed write must not block a sign-in, but log the failure. Supabase Auth also keeps its own audit log (check the current docs for what it records and for how long); this table is the one your app controls and shows.
+
+Tested on Postgres 16: the server role (standing in for `service_role`, which bypasses RLS) inserts a row; an unknown event name fails the check; `update` and `delete` by the owner are refused by the trigger; as `security_retention` the batch delete removes a 400-day-old row and keeps today's; `anon` gets "permission denied".

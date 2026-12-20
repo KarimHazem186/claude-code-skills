@@ -1,6 +1,6 @@
 # One-page PRD, user stories and the decisions log
 
-Read this before writing or rewriting a PRD, a feature spec, user stories or the decisions log (Shape, Spec and Review modes).
+Read this before writing or rewriting a PRD, a feature spec, user stories or the decisions log (Shape, Spec and Review modes), and before reviewing a long or AI-written spec or BA document (§4b).
 
 ---
 
@@ -148,3 +148,16 @@ Also log: scope that was cut and why, a user's choice to keep something big afte
 - [ ] Must list ≈ 7 or fewer
 - [ ] Assumptions labelled; open questions in one place, no TBD scattered in requirements
 - [ ] Short enough that someone will read it
+
+## 4b. Reviewing a long or AI-written spec (BA document, blueprint, rules catalogue)
+
+AI writes long, confident documents. Read them for these, on top of the checklist above (`scripts/spec-check.mjs` flags the first four by pattern):
+
+- **Same rule, two values.** One overtime rate in the rules tab and another in the examples; two rounding rules. Search every rule id and every number across the whole document, then keep one definition and refer to it by id.
+- **"Confirmed / مؤكد / Approved" with no source.** Confirmed by whom, when, from what? A law article and number, the accountant's or client's name and the date, or a signed meeting note. Without one it becomes `Assumption:` with who will confirm it.
+- **Legal and compliance claims:** "fully compliant with the labour law / PDPL", "bank-grade encryption", "approved by the tax authority". Only a lawyer (and `privacy-legal`) can say so; remove them from anything a client sees until confirmed, and never put them in a contract or a sales deck from the spec.
+- **Numbers stated as law:** tax brackets, social insurance shares and caps, minimum wage, end-of-service formulas, deadlines. Each needs a source and the date it was checked, and is built as dated configurable data, not code. Payroll and HR rules: `hr-payroll-engineer`.
+- **Promises the system can't keep, and scope that grew inside the document:** "real-time", "100% accurate", "AI predicts", a module that appears in section 9 but not in the MVP. Replace them with measurable targets or move them to Later.
+- **Calculation rules with no worked example.** Every rule that produces money or days gets one example with real numbers (input → expected output), agreed with the accountant or client; it becomes a test (`qa-engineer`).
+
+Report these as a table (rule id or section, what's wrong, who must confirm, the fix) and ask before editing the document.

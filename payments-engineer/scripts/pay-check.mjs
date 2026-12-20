@@ -77,7 +77,7 @@ const isWebhook = (r, src) => PAY_CONTEXT.test(r + '\n' + src) && (
 const exportsGet = (src) => /export\s+(async\s+)?function\s+GET\b|export\s+const\s+GET\b|\.get\s*\(\s*['"`]|@Get\s*\(/.test(src);
 
 const PROVIDER_CREATE = /intention|unifiedcheckout|payment_keys|ecommerce\/orders|paymob|kashier|fawry|checkout\.sessions\.create|paymentIntents\.create|payment_intents|createPayment|initiatePayment|createCheckout|amount_cents|lemonsqueezy|paddle/i;
-const MONEY = '(total|amount|price|totalPrice|totalAmount|amountCents|amount_cents|totalCents|subtotal|grandTotal|finalPrice|finalAmount)';
+const MONEY = '(total|amount|price|totalPrice|totalAmount|amountCents|amount_cents|totalCents|amountPiasters|amount_piasters|totalPiasters|total_piasters|subtotal|grandTotal|finalPrice|finalAmount)';
 const PAID_WRITE = /\b(status|paymentStatus|payment_status|orderStatus|order_status|state)\s*:\s*['"`](paid|PAID|Paid|succeeded|SUCCEEDED|completed|COMPLETED)['"`]|\b(is_?[pP]aid|paid|isPro|is_pro|isPremium|is_premium)\s*:\s*true\b|\b(plan|tier|subscriptionStatus|subscription_status)\s*:\s*['"`](pro|premium|plus|business|paid|active)['"`]/;
 const DB_WRITE = /\.(update|updateMany|upsert|save|findOneAndUpdate|findByIdAndUpdate|updateOne)\s*\(|\.from\([^)]*\)\s*\.update\(|UPDATE\s+\w+\s+SET/i;
 

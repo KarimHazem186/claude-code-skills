@@ -33,6 +33,7 @@ Owner checklist:
 5. **A second owner or admin** added where the provider allows it, so one lost phone or one person leaving doesn't lock the business out.
 6. Write the list in the runbook: account, owning email, 2FA yes/no, second admin, **where** the recovery codes are kept. Never the codes or passwords themselves.
 7. When someone leaves: remove their access, rotate the secrets they could see (`security-engineer` for the code side), and update the list.
+8. **The code is the business's too.** The repository lives in the business's GitHub (or GitLab) organization from day one, and a freelancer pushes every milestone there, not as zips or to a personal repo. Who owns the code and IP, and when ownership passes (e.g. on payment of each milestone), is written in the contract (a lawyer drafts it); a dispute over an unpaid milestone is then a contract question, not a lockout.
 
 Check each provider's current team and ownership settings; some only allow one owner per plan.
 

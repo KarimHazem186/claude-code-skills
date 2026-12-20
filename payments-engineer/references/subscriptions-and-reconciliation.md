@@ -10,6 +10,36 @@ Before promising "monthly billing", confirm with the provider (and the user's me
 
 Merchants of record (Paddle, Lemon Squeezy) and Stripe Billing run the schedule, retries and emails for you; with a local gateway you may have to run the schedule yourself with saved-card tokens (ask the provider what they handle).
 
+### 1b. Periods and proration when you run the schedule yourself
+
+Renewal by invoice or saved-card charges you schedule yourself have no provider proration rules, so write them down:
+- **Period ends are Cairo calendar dates** (`date` columns, or the Cairo date of the instant), counted from the subscription's **anchor date**: period *n* ends at `addMonthsClamped(anchor, n)`, **computed from the anchor every time, never chained** (Jan 31 → Feb 28 → Mar 31; chaining gives Mar 28, and `+ 30 days` drifts). The same clamped add-month as `erp-engineer`'s installment due dates.
+- **Stored as an instant:** `currentPeriodEnd` (a `DateTime`, compared with `now` in `hasAccess`) = 00:00 Cairo of the end date, built with the tz library as in `booking-engineer` (`Temporal.PlainDate.from(end).toZonedDateTime('Africa/Cairo')`), never `new Date('2026-03-31')`, which is UTC midnight, 2-3 hours late.
+- **The next period starts at the old period end, not the payment date.** A late payment during grace doesn't push the period forward (and doesn't give free days); a payment after the subscription ended starts a new anchor, a business choice to state.
+- **Upgrade mid-period:** charge `(newPrice − oldPrice) × remainingDays / periodDays`, rounded half up, days counted between Cairo dates (today until the period end, so the last day counts as 1 and the end date itself as 0), never below 0. **Downgrade at period end** with no refund unless the owner decides otherwise. Show the amount and ask before charging.
+
+```ts
+// lib/billing/periods.ts. Dates are 'YYYY-MM-DD' strings in Cairo; Date.UTC differences are DST-safe.
+const parts = (s: string) => s.split('-').map(Number) as [number, number, number];
+const iso = (y: number, m: number, d: number) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+export function addMonthsClamped(anchor: string, n: number) {
+  const [y, m, d] = parts(anchor);
+  const t = m - 1 + n, Y = y + Math.floor(t / 12), M = ((t % 12) + 12) % 12 + 1;
+  return iso(Y, M, Math.min(d, new Date(Date.UTC(Y, M, 0)).getUTCDate()));   // day 0 of the next month = last day of M
+}
+export const daysBetween = (a: string, b: string) => {
+  const [y1, m1, d1] = parts(a), [y2, m2, d2] = parts(b);
+  return (Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86_400_000;
+};
+export function upgradeCharge(oldPrice: number, newPrice: number, periodStart: string, periodEnd: string, today: string) {
+  const periodDays = daysBetween(periodStart, periodEnd), remaining = Math.max(0, daysBetween(today, periodEnd));
+  const diff = newPrice - oldPrice;
+  return diff <= 0 ? 0 : Math.floor((2 * diff * remaining + periodDays) / (2 * periodDays));   // half up, integers
+}
+```
+
+Tested with node (2026-12): anchor 2026-01-31 → 2026-02-28, then 2026-03-31; anchor 2028-01-31 → 2028-02-29 (leap year); 2028-02-29 + 12 months → 2029-02-28; an upgrade 300.00 → 500.00 on 2026-04-16 of a 2026-04-01..05-01 period → 100.00; on the last day (04-30) → 6.67; on the end date → 0; a downgrade → 0.
+
 ## 2. Subscription state
 
 ```prisma
@@ -86,21 +116,21 @@ update orgs set projects_used = projects_used - 1 where id in (select org_id fro
 | Retries exhausted / unpaid | `ended`, access off, keep the data |
 | Cancel requested | `cancelAtPeriodEnd = true` (status stays active until the period ends) unless the user asked for immediate cancel + refund |
 | Period ended after cancel | `ended` |
-| Plan change | Upgrade now with proration, downgrade at period end: follow the provider's proration rules and show the amount before confirming |
+| Plan change | Upgrade now with proration, downgrade at period end: follow the provider's proration rules (your own schedule: §1b) and show the amount before confirming |
 | Trial ending soon | Remind the user before the first charge (also required by many card rules and app stores) |
 
 **One free trial per person, not per account.** A new account (Gmail dots, `+tag` aliases, a disposable email, a new number) must not give a new trial. Before starting a trial, look up `offer_claims` (`offer = 'trial'`, the table `store-engineer` defines) keyed by the verified phone in E.164 and the normalized email (lowercase; for Gmail remove dots and the `+tag`), plus the card fingerprint when the provider returns one (Stripe has `card.fingerprint`; ask local gateways). Any match → no trial, offer the paid plan. The normalization code and the same rule for first-order offers are `store-engineer`'s (signup offers). Asking for a card to start a trial also cuts abuse a lot (a business decision).
 
 Every event goes through the same pipeline as order webhooks: verify, store raw, dedupe on event id, move state forward only (a late "payment failed" must not undo a newer "payment succeeded": compare the event's period/timestamps).
 
-## 4. Pending-order expiry job
+## 4. Unpaid-order expiry job
 
 ```
 every 10 minutes:
-  for order in orders where status = 'pending' and expiresAt < now:   // expiresAt >= the provider's payment-session lifetime (Paymob: about an hour, check docs); Fawry reference: its expiry
+  for order in orders where status = 'awaiting_payment' and expiresAt < now:   // expiresAt >= the provider's payment-session lifetime (Paymob: about an hour, check docs); Fawry reference: its expiry
     tx = provider.findTransactionByReference(order.id)      // server-to-server status query; check docs
     if tx succeeded and amount/currency match → same "mark paid" path as the webhook
-    elif tx failed or none → transition(pending → expired), release stock
+    elif tx failed or none → transition(awaiting_payment → expired), release stock   // a provider 'failed' → failed
     log the outcome
 ```
 
@@ -118,6 +148,8 @@ Make the job safe to run twice at the same time (conditional updates, or a lock 
    - **Disputes / chargebacks** in the provider's report with no `Dispute` row (section 7).
 4. Optionally compare the **settlement/payout** amount to the sum of succeeded payments minus refunds and fees, to catch fee surprises.
 5. Store the run (date, counts, mismatches) so the user can see it was done.
+
+**What this section doesn't cover:** a bank's card terminal (POS) at the counter, an InstaPay or wallet merchant account, and a courier's COD. Their money also arrives in the bank later and net of fees, but there is no gateway API to match: with `erp-engineer`, each such sale goes into that provider's clearing account and the settlement report posts the fee and the net to the bank (`erp-engineer` banks-and-general-ledger.md §3b, then its bank reconciliation). A gateway payout (Paymob, Kashier) that lands in the bank is the same last step: after this matching, post it there too, so the fee is booked once.
 
 Start manual (a script the user runs on a CSV) at Simple level; make it a scheduled job at Standard.
 

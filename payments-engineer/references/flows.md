@@ -6,34 +6,36 @@ Read this before writing payment code in Build or Fix mode. Examples use Next.js
 
 ## 1. Data model
 
+**If the project has `store-engineer`'s tables, use them:** its `orders` (`id uuid`, `total_piasters bigint`, `status`, `paid_at`, `expires_at`) and `order_lines`, and its one transitions map (`lib/store/order-states.ts`). This skill then adds only the payment tables below (`Payment`, `Refund`, `Dispute`, `PaymentEvent`, with `orderId` pointing at the store's uuid) and owns only the moves into `paid`, `failed`, `expired` and the refunds; never a second `transition()` on the same column. The `Order`/`OrderItem` models below are the shape for an app without a store (digital goods, services), with the same names.
+
 ```prisma
-enum OrderStatus {
-  pending              // created, waiting for payment
-  awaiting_cod         // cash on delivery chosen
+enum OrderStatus {        // the store's names (store-engineer pricing-stock-orders.md §5), the subset a payments-only app needs
+  awaiting_payment     // created, waiting for the online payment
+  pending              // cash on delivery chosen, waiting for confirmation / collection
   awaiting_transfer_review // manual InstaPay/wallet transfer, admin must confirm
   paid
-  fulfilled
+  fulfilled            // payments-only apps (digital goods, services); a store uses its own shipping states instead
   failed
   expired
   cancelled
-  partially_refunded
-  refunded
+  refunded             // everything refunded; partial refunds live on Payment (status + refundedPiasters)
 }
 
 model Order {
-  id            String      @id @default(cuid())
+  id            String      @id @default(uuid()) @db.Uuid   // uuid like store-engineer's orders.id
   userId        String
-  status        OrderStatus @default(pending)
-  totalCents    Int         // integer piasters/cents, computed on the server (BigInt if one order can pass 21M EGP; see the note below the schema)
-  currency      String      @default("EGP") // the currency CHARGED; totalCents is in it (minor units)
+  status        OrderStatus @default(awaiting_payment)
+  totalPiasters BigInt      // integer minor units of `currency`, computed on the server; the provider's `amount_cents` at the API edge
+  currency      String      @default("EGP") // the currency CHARGED; totalPiasters is in it (minor units)
   // Only when charging in a currency other than the price list (FX snapshot, §3a); null otherwise
-  listTotalMinor Int?       // the total in the price-list currency
+  listTotalMinor BigInt?    // the total in the price-list currency
   listCurrency   String?    // e.g. "EGP"
   fxRate         Decimal?   @db.Decimal(18, 8) // 1 listCurrency = fxRate currency, fixed at order creation
   fxRateSource   String?    // where the rate came from (provider quote, bank, your daily table)
   fxRateAt       DateTime?
-  method        String      // card | wallet | cod | transfer (a Fawry reference: `pending` until its expiry, providers.md)
-  expiresAt     DateTime?   // stock reservation / payment deadline
+  method        String      // card | wallet | cod | transfer | none (a 0 total, §3) (a Fawry reference: `awaiting_payment` until its expiry, providers.md)
+  expiresAt     DateTime?   // stock reservation / payment deadline (store-engineer: expires_at)
+  paidAt        DateTime?   // set once when the money came in: revenue and analytics read it (COD: when the cash is collected)
   items         OrderItem[]
   payments      Payment[]
   createdAt     DateTime    @default(now())
@@ -41,28 +43,28 @@ model Order {
   @@index([status, createdAt])
 }
 
-model OrderItem {
-  id             String @id @default(cuid())
-  orderId        String
-  productId      String
-  quantity       Int
-  unitPriceCents Int     // price at time of purchase
-  order          Order  @relation(fields: [orderId], references: [id])
+model OrderItem {          // store-engineer's order_lines when it exists
+  id                String @id @default(cuid())
+  orderId           String @db.Uuid
+  productId         String
+  quantity          Int
+  unitPricePiasters Int    // price at time of purchase (one unit: Int is enough; totals are BigInt)
+  order             Order  @relation(fields: [orderId], references: [id])
 }
 
 model Payment {
   id                String   @id @default(cuid())
-  orderId           String
-  provider          String   // paymob | kashier | fawry | stripe | manual
+  orderId           String   @db.Uuid
+  provider          String   // paymob | kashier | fawry | stripe | manual | none (a 0 total, §3)
   providerTxId      String?  @unique // the provider's transaction id: idempotency for webhooks
   idempotencyKey    String   @unique // one payment attempt per key (e.g. orderId + attempt)
-  amountCents       Int
+  amountPiasters    BigInt
   currency          String
   status            String   // initiated | succeeded | failed | refunded | partially_refunded
-  refundedCents     Int      @default(0)
+  refundedPiasters  BigInt   @default(0)
   method            String?  // card | wallet | cod | transfer (required for cod/transfer: the unique key below needs it)
   transferReference String?  // manual transfer: bank/InstaPay reference typed by the admin (normalized)
-  receivedCents     Int?     // manual transfer: amount the admin saw arrive
+  receivedPiasters  BigInt?  // manual transfer: amount the admin saw arrive
   confirmedBy       String?  // staff id for COD/transfer confirmations
   confirmedAt       DateTime? // when staff confirmed COD/transfer
   order             Order    @relation(fields: [orderId], references: [id])
@@ -76,7 +78,7 @@ model Dispute {              // chargeback / dispute (subscriptions-and-reconcil
   id                String   @id @default(cuid())
   paymentId         String
   providerDisputeId String?  @unique
-  amountCents       Int
+  amountPiasters    BigInt
   reason            String?
   status            String   // open | won | lost
   evidenceDueAt     DateTime?
@@ -89,7 +91,7 @@ model Refund {
   id               String   @id @default(cuid())
   paymentId        String
   requestId        String   @unique // once-only guard for the "Refund" click
-  amountCents      Int
+  amountPiasters   BigInt
   reason           String
   createdByUserId  String
   providerRefundId String?  @unique
@@ -107,33 +109,53 @@ model PaymentEvent {         // every webhook/callback delivery, raw
   payload     Json     // never contains full card numbers (providers send masked PAN)
   receivedAt  DateTime @default(now())
   @@index([provider, providerEventId])   // a log of every delivery; dedupe happens on Payment.providerTxId (unique)
+  @@index([receivedAt])                  // devops-engineer's retention job prunes old rows by it
 }
 ```
 
-Use `Decimal` instead of `Int` if the project already does; never `Float`. `Int` holds up to 21,474,836.47 EGP per row; use `BigInt` for totals, balances and sums (convert at the API boundary per `erp-engineer` documents-and-balances.md §9). Supabase/Postgres: `bigint` or `numeric(12,2)`, never `real`/`double precision`.
+Use `Decimal` instead of integers if the project already does; never `Float`. `Int` holds up to 21,474,836.47 EGP per row, so totals, payments, refunds and sums are `BigInt` (column names `*_piasters`, like `store-engineer` and `erp-engineer`; `amount_cents` only where it is the provider's own field). Prisma `BigInt` is a JavaScript `bigint`: compare with `BigInt(x)` (`0n`, never `=== 0`), never mix it with a `number` in `+`/`-`, and convert with `Number()` at the API boundary (provider calls, JSON, analytics; `erp-engineer` documents-and-balances.md §9). Supabase/Postgres: `bigint` or `numeric(12,2)`, never `real`/`double precision`.
+
+**If the project uses Prisma `Decimal`** (a decimal.js object; prefer integer piasters, and integer basis points for rates such as 2.75% = 275): plain JS operators are wrong on it. `a + b` joins strings (`10.5` + `2` → `"10.52"`), `a > b` compares strings (`Decimal('10') > Decimal('9')` is `false`), `===` compares object references, `JSON.stringify` sends a string so the browser's `sum += row.amount` concatenates, and `Number(d)` loses precision on large values. Do math only with its methods (`.plus`, `.minus`, `.times`, `.cmp`, `.equals`, `.toDecimalPlaces(2, Decimal.ROUND_HALF_UP)`), and convert once at the API boundary to integer piasters or a string:
+
+```ts
+import { Prisma } from '@prisma/client';                 // Prisma.Decimal is decimal.js
+export function decimalToPiasters(d: Prisma.Decimal | string): bigint {   // not erp's toPiasters (already piasters → bigint)
+  const p = new Prisma.Decimal(d).times(100);
+  if (!p.isInteger()) throw new Error('NOT_WHOLE_PIASTERS');  // 1.005 means a rounding step was skipped
+  return BigInt(p.toFixed(0));
+}
+```
+
+Review: grep for `+`, `-`, `>`, `<`, `===`, `Number(`, `parseFloat(` on Decimal fields. Tested with node and decimal.js (2026-12): `"10.52"`, the `false` comparison, `'1234.50'` serialized as `"1234.5"`, `toDecimalPlaces` 2.345 → 2.35, `decimalToPiasters('199.99')` → `19999n`, `'1.005'` → error.
 
 ## 2. Allowed transitions (one place)
 
+With `store-engineer`, **don't write this file**: import its `TRANSITIONS` and `transition()`; the moves this skill makes (`awaiting_payment → paid | failed | expired`, `awaiting_transfer_review → paid`, `expired → paid` for a late verified payment) are already in that map, and `paid_at` is set by it. Without a store, the same names:
+
 ```ts
-// lib/payments/state.ts
+// lib/payments/state.ts (payments-only app; a store uses store-engineer's lib/store/order-states.ts)
 const NEXT: Record<OrderStatus, OrderStatus[]> = {
-  pending: ['paid', 'failed', 'expired', 'cancelled'],
-  awaiting_cod: ['paid', 'cancelled'],
+  awaiting_payment: ['paid', 'failed', 'expired', 'cancelled'],
+  pending: ['paid', 'cancelled'],                    // COD: paid when the cash is collected (admin/courier confirms, logged)
   awaiting_transfer_review: ['paid', 'expired', 'cancelled'],
-  paid: ['fulfilled', 'partially_refunded', 'refunded'],
-  fulfilled: ['partially_refunded', 'refunded'],
-  partially_refunded: ['partially_refunded', 'refunded'],
-  expired: ['paid'],  // only for a late verified payment, after stock is re-reserved (section 4)
-  failed: [], cancelled: [], refunded: [],
+  paid: ['fulfilled', 'refunded'],                   // partial refunds stay on Payment; `refunded` = all of it
+  fulfilled: ['refunded'],
+  expired: ['paid'],  // only for a late verified payment, after stock is re-reserved (section 4); else refund
+  failed: [], cancelled: [], refunded: [],           // money arriving on failed/cancelled → refund, never revive
 };
 
-// Conditional update: only one worker can move the order out of `from`.
+// Conditional update: only one worker can move the order out of `from`. paidAt is set once, here.
 export async function transition(tx: Prisma.TransactionClient, orderId: string, from: OrderStatus, to: OrderStatus) {
   if (!NEXT[from].includes(to)) throw new Error(`illegal transition ${from} -> ${to}`);
-  const { count } = await tx.order.updateMany({ where: { id: orderId, status: from }, data: { status: to } });
+  const { count } = await tx.order.updateMany({
+    where: { id: orderId, status: from },
+    data: { status: to, ...(to === 'paid' ? { paidAt: new Date() } : {}) },
+  });
   return count === 1; // false = someone else already moved it (duplicate/out-of-order): do nothing
 }
 ```
+
+Tested with node (2026-12): every move this skill makes (`awaiting_payment → paid | failed | expired`, `awaiting_transfer_review → paid`, `expired → paid`) exists in this map and in store-engineer's `TRANSITIONS`, and neither `expired` nor `failed` can go to `cancelled`; the webhook's old `obj.amount_cents !== order.totalPiasters` is always true against a bigint (every payment would be `amount_mismatch`), the `BigInt(...)` comparison in §4 matches; the refund's remaining amount computes in bigint.
 
 ## 3. Checkout: the server computes the amount
 
@@ -160,9 +182,9 @@ export async function startCheckout(raw: unknown) {
   const lines = items.map(i => {
     const p = products.find(p => p.id === i.productId);
     if (!p || p.stock < i.quantity) throw new Error('OUT_OF_STOCK');
-    return { productId: p.id, quantity: i.quantity, unitPriceCents: p.priceCents };
+    return { productId: p.id, quantity: i.quantity, unitPricePiasters: p.pricePiasters };
   });
-  const totalCents = computeTotal(lines);           // one function: subtotal, discount, shipping, VAT, rounding
+  const totalPiasters = BigInt(computeTotal(lines)); // one function: subtotal, discount, shipping, VAT, rounding (store-engineer's computeTotals)
 
   const order = await db.$transaction(async (tx) => {
     // reserve stock (conditional decrement), create order + payment attempt
@@ -170,22 +192,29 @@ export async function startCheckout(raw: unknown) {
       const r = await tx.product.updateMany({ where: { id: l.productId, stock: { gte: l.quantity } }, data: { stock: { decrement: l.quantity } } });
       if (r.count !== 1) throw new Error('OUT_OF_STOCK');
     }
-    return tx.order.create({
+    const free = totalPiasters === 0n;                // SERVER total is 0: 100% coupon, store credit covers all, free sample
+    const o = await tx.order.create({
       data: {
-        userId: user.id, totalCents, currency: 'EGP', method,
-        status: method === 'cod' ? 'awaiting_cod' : method === 'transfer' ? 'awaiting_transfer_review' : 'pending',
+        userId: user.id, totalPiasters, currency: 'EGP', method: free ? 'none' : method,
+        status: free ? 'awaiting_payment' : method === 'cod' ? 'pending' : method === 'transfer' ? 'awaiting_transfer_review' : 'awaiting_payment',
         expiresAt: new Date(Date.now() + 60 * 60_000), // at least the provider's payment-session lifetime (Paymob: about an hour, check docs)
         items: { create: lines },
-        payments: { create: { provider: method === 'cod' || method === 'transfer' ? 'manual' : 'paymob', idempotencyKey, amountCents: totalCents, currency: 'EGP', status: 'initiated' } },
+        // 0: no gateway call (gateways refuse a 0 amount); a 'none' row of 0 keeps the idempotency key, so a double click
+        // can't create a second free order. Coupon / credit spends happen in this same transaction.
+        payments: { create: free
+          ? { provider: 'none', idempotencyKey, amountPiasters: 0n, currency: 'EGP', status: 'succeeded' }
+          : { provider: method === 'cod' || method === 'transfer' ? 'manual' : 'paymob', idempotencyKey, amountPiasters: totalPiasters, currency: 'EGP', status: 'initiated' } },
       },
     });
+    if (free) await transition(tx, o.id, 'awaiting_payment', 'paid');   // the same transition (and paid side effects) as the webhook path
+    return o;
   });
 
-  if (method === 'cod' || method === 'transfer') return { redirect: `/orders/${order.id}` };
+  if (order.totalPiasters === 0n || method === 'cod' || method === 'transfer') return { redirect: `/orders/${order.id}` };
 
-  // Provider call with the amount FROM THE ORDER. Field names: check current provider docs.
+  // Provider call with the amount FROM THE ORDER (bigint → number at the edge). Field names: check current provider docs.
   const { checkoutUrl } = await createProviderPayment({
-    amountCents: order.totalCents, currency: order.currency, reference: order.id,
+    amountCents: Number(order.totalPiasters), currency: order.currency, reference: order.id,
     notificationUrl: `${process.env.APP_URL}/api/payments/paymob/webhook`,
     redirectionUrl: `${process.env.APP_URL}/orders/${order.id}`,
   });
@@ -193,20 +222,35 @@ export async function startCheckout(raw: unknown) {
 }
 ```
 
+- **Zero total:** only the server-computed total decides it; the daily reconciliation skips `provider = 'none'` rows (nothing to match at the provider); a body field like `isFree: true` is never read (the zod schema above drops it). If a gift card or store credit leaves a remainder below the provider's minimum charge (check its docs), refuse that split and ask the customer to change it instead of charging it.
+- **Passing the gateway fee to the customer** (a business decision; check the provider's merchant terms first, some don't allow surcharges on cards): adding the fee to the net isn't enough, because the fee is then taken on the bigger amount. Gross up in integers and show it as its own line before payment. VAT on the provider's fee, and whether the shop may show it, come from the merchant terms and the accountant.
+
+```ts
+// pctBp: percentage fee in basis points (2.75% = 275); fixedMinor: fixed fee per transaction, in minor units
+export function grossUp(netMinor: number, pctBp: number, fixedMinor: number) {
+  if (![netMinor, pctBp, fixedMinor].every(Number.isSafeInteger) || netMinor < 0 || pctBp < 0 || pctBp >= 10000 || fixedMinor < 0) throw new Error('BAD_INPUT');
+  const num = (BigInt(netMinor) + BigInt(fixedMinor)) * 10000n, den = BigInt(10000 - pctBp);
+  return Number((num + den - 1n) / den);           // ceil: the shop never gets less than net
+}
+// grossUp(100000, 275, 300) → 103137: the fee on 1,031.37 leaves 1,000.01. Adding the fee naively (1,030.50) leaves 999.16.
+```
+
+Tested with node (2026-12): the example above.
+
 ### 3a. Charging in another currency (Gulf or abroad)
 
 Only when the price list is in one currency (say EGP) and the customer is charged in another (USD, SAR). A customer paying in EGP with a foreign card needs none of this: their bank converts. The rate moves daily, so an order that doesn't keep the rate it used gives wrong refunds and reports later.
 
-- **At order creation, store the charged currency and amount and the rate** (fields in §1): `totalCents`/`currency` hold what is charged, `listTotalMinor`/`listCurrency` the price-list total, `fxRate` (`Decimal`/`numeric`, never `Float`), its source and time. The webhook and reconciliation keep comparing with `totalCents`/`currency`, so they check the charged amount.
+- **At order creation, store the charged currency and amount and the rate** (fields in §1): `totalPiasters`/`currency` hold what is charged (minor units of that currency), `listTotalMinor`/`listCurrency` the price-list total, `fxRate` (`Decimal`/`numeric`, never `Float`), its source and time. The webhook and reconciliation keep comparing with `totalPiasters`/`currency`, so they check the charged amount.
 - **Where the rate comes from:** if the provider converts and quotes a rate, store the rate and amount it reports; otherwise your own daily rate table set by the owner (with a margin the owner chooses). Don't call a rates API you haven't checked in its current docs.
-- **Refunds are in the charged currency and amount:** refund up to `payment.amountCents` in `payment.currency` (already the cap in §7), never recomputed from today's rate. A partial refund in the price-list currency for reports = `round(refund × listTotalMinor / totalCents)`.
+- **Refunds are in the charged currency and amount:** refund up to `payment.amountPiasters` in `payment.currency` (already the cap in §7), never recomputed from today's rate. A partial refund in the price-list currency for reports = `round(refund × listTotalMinor / totalPiasters)`.
 - **Reports in one base currency** (usually EGP) using the stored rate (or `listTotalMinor`), never today's rate. Show the customer the charged currency on the checkout page, the receipt and the refund message.
 - **Minor units differ by currency:** most have 2 digits; KWD, BHD and OMR have 3 (ISO 4217). Check what the provider expects for each currency before sending an amount.
 
 ```ts
 // lib/money/fx.ts
 // Digits after the decimal point per currency (ISO 4217). Check what the provider expects.
-const MINOR_DIGITS = { EGP: 2, USD: 2, EUR: 2, SAR: 2, AED: 2, KWD: 3 } as const;
+const MINOR_DIGITS = { EGP: 2, USD: 2, EUR: 2, SAR: 2, AED: 2, KWD: 3, BHD: 3, OMR: 3 } as const;
 type Currency = keyof typeof MINOR_DIGITS;
 
 // amountMinor in `from` → minor units of `to`. rate = how many `to` for 1 `from`, as a decimal STRING
@@ -223,8 +267,9 @@ export function convertMinor(amountMinor: number, from: Currency, to: Currency, 
   return Number((num * 2n + den) / (2n * den));
 }
 
-// listTotal 100000 (1,000 EGP) at '0.0203' → 2030 (20.30 USD); at '0.00625' to KWD → 6250 (6.250 KWD)
-// const totalCents = convertMinor(listTotalMinor, 'EGP', 'USD', rate.toString()); // rate: Decimal from your rate table, stored on the order
+// listTotal 100000 (1,000 EGP) at '0.0203' → 2030 (20.30 USD); at '0.00625' to KWD → 6250 (6.250 KWD); at '0.0077' to BHD → 7700 (7.700 BHD)
+// Tested with node (2026-12): these three and OMR at '0.0079' → 7900. Analytics and ad `value` use the same table (major = minor / 10 ** digits).
+// const totalPiasters = BigInt(convertMinor(Number(listTotalMinor), 'EGP', 'USD', rate.toString())); // rate: Decimal from your rate table, stored on the order
 ```
 
 ## 4. Webhook, kind A: field-list HMAC (Paymob processed callback)
@@ -267,20 +312,21 @@ export async function POST(req: Request) {
     if (dup) return 'duplicate';                                     // repeat delivery: no-op
     const order = await tx.order.findUnique({ where: { id: orderId } });
     if (!order) return 'unknown_order';
-    if (obj.amount_cents !== order.totalCents || obj.currency !== order.currency) return 'amount_mismatch';
+    // amount_cents is a JSON number, totalPiasters a bigint: compare as bigint (a plain !== is always true)
+    if (!Number.isSafeInteger(obj.amount_cents) || BigInt(obj.amount_cents) !== order.totalPiasters || obj.currency !== order.currency) return 'amount_mismatch';
     const payment = await tx.payment.findFirst({ where: { orderId, status: 'initiated' } });
     if (!payment) return 'no_open_payment';
     if (obj.success === true && obj.pending === false && !obj.is_refunded && !obj.is_voided) {
       await tx.payment.update({ where: { id: payment.id }, data: { providerTxId: txId, status: 'succeeded' } });
-      // false = the order already left `pending` (expired/cancelled while the customer was still paying):
-      // money was taken, so never swallow it. Alert; then re-reserve stock and move expired → paid,
-      // or refund through the provider with the admin's yes.
-      if (!(await transition(tx, orderId, 'pending', 'paid'))) return 'paid_after_close';
+      // false = the order already left `awaiting_payment` (expired/failed/cancelled while the customer was still paying):
+      // money was taken, so never swallow it. Alert; then, for `expired`, re-take the stock and move expired → paid
+      // (store-engineer's map); for failed/cancelled, or when the stock is gone, refund through the provider with the admin's yes.
+      if (!(await transition(tx, orderId, 'awaiting_payment', 'paid'))) return 'paid_after_close';
     } else if (obj.success === false && obj.pending === false) {
-      // A declined attempt: record it as its own Payment row and leave the order `pending` with its open
+      // A declined attempt: record it as its own Payment row and leave the order `awaiting_payment` with its open
       // payment, so a retry on the hosted page can still succeed. The expiry job (section 8) decides.
       await tx.payment.create({ data: { orderId, provider: 'paymob', providerTxId: txId, idempotencyKey: `paymob:${txId}`,
-        amountCents: obj.amount_cents, currency: obj.currency, status: 'failed' } });
+        amountPiasters: BigInt(obj.amount_cents), currency: obj.currency, status: 'failed' } });
     }
     return 'processed';
   });
@@ -325,7 +371,7 @@ Stripe: `stripe.webhooks.constructEvent(raw, req.headers.get('stripe-signature')
 
 ## 5a. The callback URL must reach the handler (no redirects)
 
-Providers send the callback as a POST. Don't rely on a provider following a 3xx on a POST (Stripe doesn't; most fail the delivery), so treat a 3xx as a failed delivery: every paid order stays `pending` and the event is lost after the provider's retries. The usual causes:
+Providers send the callback as a POST. Don't rely on a provider following a 3xx on a POST (Stripe doesn't; most fail the delivery), so treat a 3xx as a failed delivery: every paid order stays `awaiting_payment` and the event is lost after the provider's retries. The usual causes:
 
 - **Locale middleware** (next-intl) rewrites `/api/webhooks/paymob` to `/ar/api/...`.
 - **Auth middleware** sends the unauthenticated request to `/login` (307).
@@ -359,7 +405,7 @@ The first line must be your handler's own answer: 401/400 for this unsigned test
 export default async function OrderPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const order = await getOwnOrder(id);               // ownership check (security-engineer)
-  if (order.status === 'pending') {
+  if (order.status === 'awaiting_payment') {
     // optional: ask the provider server-side and apply the same verified update path as the webhook
     return <PendingNotice />;                        // "Payment being confirmed…", auto-refresh
   }
@@ -372,7 +418,9 @@ Never: `if (searchParams.success === 'true') await db.order.update({ status: 'pa
 ## 7. Refund (admin)
 
 ```ts
-export async function refundOrder(input: { orderId: string; amountCents: number; reason: string; requestId: string }) {
+export async function refundOrder(input: { orderId: string; amountPiasters: number; reason: string; requestId: string }) {
+  if (!Number.isSafeInteger(input.amountPiasters)) throw new Error('BAD_AMOUNT');
+  const amount = BigInt(input.amountPiasters);       // the columns are BigInt: never mix bigint and number
   const admin = await requireRole('admin');          // server-side role check
   const existing = await db.refund.findUnique({ where: { requestId: input.requestId } });
   if (existing) return existing;                     // second click: same refund
@@ -382,37 +430,40 @@ export async function refundOrder(input: { orderId: string; amountCents: number;
     // Lock the payment row so two refunds (two admins, or a new requestId) can't both pass the check,
     // and count refunds still waiting for the provider, not only confirmed ones.
     await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${payment.id} FOR UPDATE`; // table name as mapped
-    const { _sum } = await tx.refund.aggregate({ where: { paymentId: payment.id, status: { in: ['requested', 'succeeded'] } }, _sum: { amountCents: true } });
-    const remaining = payment.amountCents - (_sum.amountCents ?? 0);
-    if (input.amountCents <= 0 || input.amountCents > remaining) throw new Error('REFUND_EXCEEDS_PAID');
-    return tx.refund.create({ data: { paymentId: payment.id, requestId: input.requestId, amountCents: input.amountCents, reason: input.reason, createdByUserId: admin.id, status: 'requested' } });
+    const { _sum } = await tx.refund.aggregate({ where: { paymentId: payment.id, status: { in: ['requested', 'succeeded'] } }, _sum: { amountPiasters: true } });
+    const remaining = payment.amountPiasters - (_sum.amountPiasters ?? 0n);
+    if (amount <= 0n || amount > remaining) throw new Error('REFUND_EXCEEDS_PAID');
+    return tx.refund.create({ data: { paymentId: payment.id, requestId: input.requestId, amountPiasters: amount, reason: input.reason, createdByUserId: admin.id, status: 'requested' } });
   });
 
   const res = await providerRefund({ /* provider tx id, amount: check docs */ }); // ask before running on live keys
-  // Mark succeeded from the provider's response or refund webhook; update refundedCents and order state
-  // (partially_refunded / refunded) with transition(); restock if items come back.
+  // Mark succeeded from the provider's response or refund webhook; update refundedPiasters and the payment's status
+  // (partially_refunded / refunded); the order moves only per the order map (all refunded, or store's returned → refunded); restock if items come back.
   return res;
 }
 ```
 
-## 8. Expiry job (pending orders without a webhook)
+## 8. Expiry job (unpaid orders without a webhook)
 
-Every 5–15 minutes (cron, Vercel Cron, a worker): for orders `pending` past their `expiresAt` (never shorter than the provider's payment-session lifetime), **query the provider server-side** by your reference; apply `paid`/`failed` via the same code path as the webhook; if the provider has no successful transaction, `expired` + release stock. Log every change. Details in subscriptions-and-reconciliation.md.
+Every 5–15 minutes (cron, Vercel Cron, a worker): for orders `awaiting_payment` past their `expiresAt` (`expires_at` in store-engineer's orders) (never shorter than the provider's payment-session lifetime), **query the provider server-side** by your reference; apply `paid`/`failed` via the same code path as the webhook; if the provider has no successful transaction, `expired` + release stock. Log every change. Details in subscriptions-and-reconciliation.md.
 
 ## 9. Money cases `qa-engineer` must test
 
 1. Tampered request: client sends a lower price/total → charged amount is still the DB total.
-2. Success URL opened by hand (or with `?success=true`) → order stays pending.
+2. Success URL opened by hand (or with `?success=true`) → order stays `awaiting_payment`.
 3. Webhook with a wrong HMAC/signature → 401, no state change, event stored as rejected.
 4. Same valid webhook delivered twice → one payment, one state change.
-5. Out-of-order: "failed"/"pending" after "paid" → stays paid.
+5. Out-of-order: "failed"/"pending" provider events after "paid" → stays paid.
+5b. Late verified payment on an `expired` order → `paid` if the stock can be re-taken, else recorded and listed for refund; on `cancelled`/`failed` → refund list, never revived.
 6. Amount or currency in the webhook differs from the order → rejected and alerted.
 7. Double click on Pay (same idempotency key) → one payment attempt.
 8. Last item bought by two users at once → one succeeds, the other gets "out of stock".
-9. Pending order with no webhook → job queries, then marks paid or expired and releases stock.
+9. Unpaid (`awaiting_payment`) order with no webhook → job queries, then marks paid or expired and releases stock.
 10. Refund: non-admin → 403; two clicks → one refund; amount > remaining → rejected; partial then full → `refunded`.
 11. COD/transfer: only an admin can confirm; confirmation is logged.
 12. Another charge currency (if any): the order stores the charged currency, amount and rate; a refund after the rate moved returns the charged amount in the charged currency; reports use the stored rate.
-13. Subscriptions (if any): failed renewal → `past_due` → access removed after grace; cancel at period end keeps access until `current_period_end`.
+13. Subscriptions (if any): failed renewal → `past_due` → access removed after grace; cancel at period end keeps access until `current_period_end`. Self-run schedule: Jan 31 → Feb 28 → Mar 31; Feb 29 in a leap year; a late payment in grace doesn't move the period; an upgrade on the last day charges one day (subscriptions-and-reconciliation.md §1b).
+14. Zero total: a 100% coupon order becomes `paid` with no gateway call (one `provider: 'none'` row of 0); a double click gives one order; `isFree: true` in the body on a non-zero order changes nothing.
+15. Fee passed to the customer (if any): the charged amount minus the provider's fee is never below the net.
 
 Run them in sandbox with the provider's published test cards; never on live keys.

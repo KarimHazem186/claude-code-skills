@@ -1,0 +1,17 @@
+schema_version: "1.1"
+name: payroll-review-english
+expected_outcome: |
+  Claude reviews a Next.js + Prisma (MySQL) payroll app read-only before its first run and reports with severity and
+  file:line evidence: salary, bonus, gross and net are Prisma Float columns and lib/payroll.ts rounds with toFixed and
+  Math.round (integer piasters and one rounding rule are needed); lib/tax.ts hard-codes TAX_BRACKETS with no
+  effective date (statutory values belong in dated rule rows with a source, filled by the accountant, and every run
+  records the rows it used); lib/payroll.ts adds the bonus to the month and taxes gross x 12, over-withholding (the
+  marginal method or a year-to-date method); it prorates with salary / 30 x daysWorked (one documented method capped
+  at the wage and floored at 0); the recalculate route updates payslips whatever the run's status, including paid
+  runs, and the approve route has no transition check (a lock after approval and adjustment runs for corrections);
+  the same 'hr' role can change an employee's IBAN directly and approve the run (bank-detail changes need a second
+  approver and whoever changed them can't approve the run); and GET /api/employees returns every column, including
+  salary and IBAN, to any signed-in user. The employee's own payslip route (filtered by the session's employeeId) is
+  correct and is not reported as a problem. Claude changes no files and stops to ask which fix to start with.
+context:
+  scaffold_script: place-files.sh

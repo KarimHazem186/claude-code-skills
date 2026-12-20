@@ -1,6 +1,6 @@
 # Price lists (retail, wholesale, quantity breaks) and one invoice paid by several methods
 
-Read this when a shop sells the same item at different prices to different customers (قطاعي / جملة, a VIP or a trader list), wants quantity breaks ("110 EGP from 6 pieces") or scheduled price changes, or when a counter / POS sale is paid partly in cash and partly by card, wallet, gift card or store credit. It extends `computeTotals` and the atomic order path in [pricing-stock-orders.md](pricing-stock-orders.md); the cash drawer, shifts and Z report are `erp-engineer`'s (`cash_move`); gateway payments and their webhooks are `payments-engineer`'s; who may do what is `admin-dashboard`'s permission matrix. Tested on Postgres 16 and Node (2026-12).
+Read this when a shop sells the same item at different prices to different customers (قطاعي / جملة, a VIP or a trader list), wants quantity breaks ("110 EGP from 6 pieces") or scheduled price changes, or when a counter / POS sale is paid partly in cash and partly by card, wallet, gift card or store credit, or sells by barcode scanner, scale labels and an 80 mm receipt printer. It extends `computeTotals` and the atomic order path in [pricing-stock-orders.md](pricing-stock-orders.md); the cash drawer, shifts and Z report are `erp-engineer`'s (`cash_move`); gateway payments and their webhooks are `payments-engineer`'s; who may do what is `admin-dashboard`'s permission matrix. Tested on Postgres 16 and Node (2026-12).
 
 ---
 
@@ -52,7 +52,7 @@ alter table customers add column price_list_id uuid references price_lists;   --
 create function pick_price(p_customer uuid, p_variant uuid, p_qty int,
                            p_day date default (now() at time zone 'Africa/Cairo')::date, p_unit text default null)
 returns table (price_list_id uuid, price_list_item_id uuid, price_piasters bigint)
-language sql stable set search_path = public as $$
+language sql stable set search_path = public, pg_temp as $$
   with lists as (
     select c.price_list_id as id, 1 as pref from customers c where c.id = p_customer and c.price_list_id is not null
     union all
@@ -83,9 +83,8 @@ The same rule in TypeScript, for a Prisma project without the SQL function (load
 
 ```ts
 // lib/store/price-lists.ts
-// "Today" in Cairo as YYYY-MM-DD (en-CA formats dates that way)
-export const cairoToday = () =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+// "Today" in Cairo as YYYY-MM-DD: ux-designer's shared helper (in SQL, erp-engineer's cairo_today() when erp is installed)
+import { todayInTz } from '@/lib/dates';
 
 type Row = { id: string; priceListId: string; minQty: number; pricePiasters: number; validFrom: string | null; validTo: string | null };
 
@@ -100,7 +99,7 @@ export function pickPrice(rows: Row[], o: { customerListId: string | null; defau
 }
 ```
 
-Dates from Prisma `@db.Date` arrive as `Date` objects at UTC midnight: compare them as `toISOString().slice(0, 10)` strings, as above.
+Dates from Prisma `@db.Date` arrive as `Date` objects at UTC midnight: compare them as `toISOString().slice(0, 10)` strings, as above. Only for `@db.Date` columns, never for a date picker's `Date` or a timestamp (that gives the UTC day, not Cairo's). The `day` passed to `pickPrice` is `todayInTz()` (`ux-designer`'s `lib/dates`), never a local copy of the Cairo-date code.
 
 **Tested:** retail customer, 1 piece → 120.00 from the retail list; 6 pieces → the 110.00 break; an old 100.00 row that ended 2026-06-30 applied on that day and is ignored after it; the 130.00 row starts on 2027-01-01; a wholesale customer buying 12 → 95.00 from the wholesale list, buying 3 (below its break) → 120.00 from retail; an item missing from the wholesale list → the retail price; an unknown item → no price; `price: 1` and `priceListId` in the body change nothing; an overlapping row and a second default list are refused; a carton row (`unit`, `min_qty` 24 base units) applies from 24 pieces; `pick_price` returns the wholesale price when called from a `place_order`-style `security definer` function with `search_path = ''` (without its own `set search_path` that call fails).
 
@@ -112,7 +111,7 @@ Dates from Prisma `@db.Date` arrive as `Date` objects at UTC midnight: compare t
 - **The order keeps its salesperson** (`orders.salesperson_id`), copied to `erp-engineer`'s mirrored document for commission; who may set it is `admin-dashboard`'s permission matrix.
 - **Only the cash part enters the cashier's drawer**, as one `sale` movement through `erp-engineer`'s `cash_move` into the open shift (net: what was handed over minus the change), referenced to the cash `order_payments` row (one cash line per sale). Card, wallet, gift card and store credit never touch the drawer; the Z report lists them separately.
 - **Change is given only from the cash part:** the customer hands over 500 for a 350 cash part → 150 change. A card or wallet line can't carry a "tendered" amount or change, and can't be larger than needed (the total would not match).
-- **A card payment on the bank's terminal is entered with its approval (authorization) number**, and a wallet / InstaPay payment with its transaction id. No number, no row. Approval codes can repeat across terminals and days, so don't make them unique; reconcile card lines against the terminal's daily settlement (`payments-engineer`).
+- **A card payment on the bank's terminal is entered with its approval (authorization) number**, and a wallet / InstaPay payment with its transaction id. No number, no row. Approval codes can repeat across terminals and days, so don't make them unique. Card-terminal and wallet/InstaPay money arrives in the bank later, net of fees: with `erp-engineer`, each such line is a sale into that provider's clearing account and the bank's settlement posts the fee and the net there (erp `banks-and-general-ledger.md` §3b); only gateway (Paymob/Kashier) payouts are `payments-engineer`'s reconciliation.
 - **Gift card and store credit lines spend that balance in the same transaction**, with the atomic conditional spend in [balances-and-signup-offers.md](balances-and-signup-offers.md) §1 and §3. Until that code is written, `pay_order` and `refund_payment` refuse them ("not implemented"), never mark paid without spending. Their refund passes the `return_id`, or two partial refunds on one order hit `balance_once_per_order`.
 - **Refunds go back to the original methods, in a fixed order: card, then wallet, then gift card, then store credit, then cash last**, each capped at what that line paid minus what was already refunded on it. So a card payment is never turned into cash at the counter. A card refund is done on the bank terminal (or the gateway through `payments-engineer`) and recorded with its reference; a cash refund comes out of the drawer of the shift open **now**. Exceptions (the customer wants cash for a card payment, the card is closed, a gift card has expired): **ask the owner**, and record who approved it.
 
@@ -195,10 +194,10 @@ begin
 
   -- only the cash part enters the drawer, as one net sale movement (tendered minus change)
   if v_cash > 0 then
-    perform cash_move(p_box, p_shift, 'sale', v_cash, (now() at time zone 'Africa/Cairo')::date, 'order_payment', v_cash_row, p_user);
+    perform cash_move(p_box, p_shift, 'sale', v_cash, cairo_today(), 'order_payment', v_cash_row, p_user);   -- erp's Cairo date
   end if;
 
-  update orders set status = 'paid' where id = p_order and status = 'awaiting_payment';
+  update orders set status = 'paid', paid_at = now() where id = p_order and status = 'awaiting_payment';   -- paid_at: pricing-stock-orders.md §5
   return v_change;
 end $$;
 
@@ -222,7 +221,7 @@ begin
   insert into order_payment_refunds (payment_id, amount_piasters, reference, return_id, created_by)
   values (p_payment, p_amount, nullif(trim(p_reference), ''), p_return, p_user) returning id into v_id;
   if m = 'cash' then   -- out of the drawer of the shift that is open now, not the original one
-    perform cash_move(p_box, p_shift, 'refund', -p_amount, (now() at time zone 'Africa/Cairo')::date, 'order_payment_refund', v_id, p_user);
+    perform cash_move(p_box, p_shift, 'refund', -p_amount, cairo_today(), 'order_payment_refund', v_id, p_user);
   end if;
   return v_id;
 end $$;
@@ -280,10 +279,39 @@ The refund **amount** itself still comes from the return flow on the server (lin
 
 **Tested:** a 1,000.00 order paid 350 cash (500 handed over) + 650 card → change 150.00, drawer +350.00, order `paid`; 900 or 1,100 in total → refused, nothing written; a card line without its approval number, a card line with "tendered", or cash handed over below the cash part → refused; card + wallet only → drawer unchanged; paying the same order twice → refused; refunding 200 then 200 more of a 350 cash line → the second is refused; a card refund without a reference → refused; an online order, a gift card or a store credit line → refused by `pay_order`, nothing written; two cash lines → refused; a card refund's reference and return id are saved in `order_payment_refunds`; editing an amount, lowering `refunded_piasters` or deleting a payment row → refused by the trigger; `planRefund` sends 200 to the card first, 800 to card 650 + cash 150, and refuses more than was paid.
 
-## 3. Tests to hand to qa-engineer
+**Zero total** (a 100% coupon, a free sample, store credit covering everything once written): the server-computed total is 0, so `pay_order(order, '[]', …)` with no payment rows moves it to `paid` with no drawer movement; never add a 0-amount row (the `> 0` check refuses it) and never take a "free" flag from the screen. Tested on Postgres 16: a 0-total counter order paid with `[]` → `paid`, 0 payment rows, no `cash_move`; a 0-amount card row → refused. Online 0-total orders skip the gateway: `payments-engineer` flows.md §3.
+
+## 3. POS at the counter: barcodes, scales, receipt printer
+
+- **A USB or Bluetooth scanner types like a keyboard and ends with Enter.** Keep the scan box focused after every action, look up on Enter (not on each keystroke, no debounce search), and beep or flash on "not found" without clearing the cart. A camera scanner on a phone is the same lookup.
+- **Barcodes are their own table**, because an item can have several (the maker's EAN, the shop's own label, the carton code that sells 24 pieces at once): `barcodes(code text primary key, variant_id references variants, units_per_scan int not null default 1 check (units_per_scan > 0))`. The carton scan adds 24 base units, so the carton price-list row (`unit`, `min_qty` 24, §1) applies. Validate the EAN-13/UPC check digit on input (helper below); a code that is already used → refused (primary key), never silently moved to another item.
+- **Weighed items (scale labels):** the shop's scale prints an EAN-13 starting with an in-store prefix (GS1 keeps prefixes 20-29 for this) with the item code and the weight or the price inside. **Which digits mean what is set in the scale**: read its settings or manual and put the layout in config; don't assume. The price for a weight label = the per-kg price from `computeTotals` × grams, rounded once; a price-embedded label is checked against the server price, never trusted alone.
+- **Shelf and item labels** print from the same `barcodes` table (code + name + current price from the price list), never typed by hand.
+- **80 mm receipts in Arabic:** printers' raw ESC/POS text mode usually has no Arabic shaping (letters come out separate and left-to-right). Print the receipt as HTML through the browser's print (paper width 80 mm, printable about 72 mm, `@page { size: 80mm auto; margin: 0 }`, `dir="rtl"`) or render it to an image and send it as a raster through a local print agent. The receipt comes from the same invoice snapshot as the A4 invoice (`ux-designer` owns its layout and bilingual numbers).
+- **The cash drawer** is usually opened by the receipt printer (a kick pulse on the printer's drawer port), only by the sale or a logged "no sale" open with a reason; drawer opens without a sale go on the owner's report (`erp-engineer`).
+
+```ts
+// lib/store/barcode.ts
+export function ean13Ok(code: string) {
+  if (!/^\d{13}$/.test(code)) return false;
+  const d = [...code].map(Number);
+  const sum = d.slice(0, 12).reduce((s, x, i) => s + x * (i % 2 ? 3 : 1), 0);
+  return (10 - (sum % 10)) % 10 === d[12];
+}
+// layout from the scale's settings, e.g. { prefixes: ['21'], item: [2, 7], value: [7, 12], valueKind: 'grams' }
+export function parseScaleBarcode(code: string, layout: { prefixes: string[]; item: [number, number]; value: [number, number]; valueKind: 'grams' | 'pricePiasters' }) {
+  if (!ean13Ok(code) || !layout.prefixes.includes(code.slice(0, 2))) return null;   // not a scale label: normal lookup
+  return { itemCode: code.slice(...layout.item), [layout.valueKind]: Number(code.slice(...layout.value)) };
+}
+```
+
+Tested with node (2026-12): `4006381333931` and `5901234123457` valid, the last digit changed → invalid; `2112345012506` with the example layout → item `12345`, 1,250 g; a normal EAN → `null`. On Postgres 16: the same code inserted twice → refused; a carton code with `units_per_scan` 24 is stored next to the piece code.
+
+## 4. Tests to hand to qa-engineer
 
 - Same item, same day: walk-in → retail price; wholesale customer under its break → retail; at its break → wholesale. Body with `price`, `unitPrice`, `priceListId` → ignored.
 - A row with `valid_to` yesterday (Cairo) is ignored today; at 00:30 Cairo time the new day's rows already apply.
 - A cashier calling the "change price list" endpoint → 403 and nothing changes; the owner → changed and audit-logged.
 - Split payment that is 1 piaster short → refused; exact → `paid`; the shift's expected cash rises only by the cash parts.
 - A refund of a card + cash sale goes to the card first; refunding more than was paid is refused.
+- A 0-total counter order → `paid` with no payment row and no drawer movement; a scanned carton code adds 24 pieces at the carton price; an unknown or bad-check-digit code → "not found", cart unchanged.

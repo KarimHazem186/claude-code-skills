@@ -1,6 +1,6 @@
 # Documents, posting, lock date, numbering, balances and statements
 
-Read this before writing or reviewing any money document (invoice in the back office, receipt, credit note, supplier invoice, supplier payment, opening balance), a customer or supplier balance, a statement (كشف حساب), allocation of a payment to invoices, aging, document numbers, anything that edits or deletes a posted document, money column types (`int` vs `bigint`, reading `bigint` in JavaScript), or duplicate customers and suppliers to merge. Cheques and installments are in `cheques-installments-financing.md`; stock, cash boxes, approvals and exports in `stock-cash-and-reports.md`. Selling-side invoices, VAT and ETA e-receipts belong to `store-engineer`; roles and the audit log to `admin-dashboard`.
+Read this before writing or reviewing any money document (invoice in the back office, receipt, credit note, supplier invoice, supplier payment, opening balance), a customer or supplier balance, a statement (كشف حساب), allocation of a payment to invoices, aging, document numbers, anything that edits or deletes a posted document, money column types (`int` vs `bigint`, reading `bigint` in JavaScript), duplicate customers and suppliers to merge, tax withheld at source by a customer or from a supplier and small remainders (§6b), or quotations (§11). Cheques and installments are in `cheques-installments-financing.md`; stock, cash boxes, approvals and exports in `stock-cash-and-reports.md`. Selling-side invoices, VAT and ETA e-receipts belong to `store-engineer`; roles and the audit log to `admin-dashboard`.
 
 All SQL below was run on Postgres 16 (a throwaway container), including the failure cases: inserts in a locked period, edits and deletes of posted rows, double posting, cancel without a reason, allocation above the open amount, and two sessions allocating against the same invoice at the same time (the second waited for the first and was refused). Prisma, supabase-js and Mongo snippets were **not** run; test them in the project.
 
@@ -37,14 +37,16 @@ create table parties (
 create table settings (
   id int primary key default 1 check (id = 1),
   lock_date date not null default date '1900-01-01',
-  backdate_days int not null default 3
+  backdate_days int not null default 3,
+  write_off_max_piasters bigint not null default 500   -- small remainders written off with an approval (§6b); the owner sets it
 );
 insert into settings default values;
 
 create table documents (
   id               bigint generated always as identity primary key,
   doc_type         text not null check (doc_type in ('invoice','receipt','credit_note','supplier_invoice','supplier_payment','opening','cheque_bounce','refund','deposit_forfeit',
-                                                   'employee_advance','advance_repayment','custody_issue','custody_return','custody_expense','payroll_deduction')),
+                                                   'employee_advance','advance_repayment','custody_issue','custody_return','custody_expense','payroll_deduction',
+                                                   'tax_withheld','tax_withheld_payable','write_off','fx_difference','opening_invoice')),   -- §6b; stock-cash-and-reports.md §2b, §8
   branch_id        bigint not null references branches,
   party_id         bigint references parties,
   document_date    date not null,                      -- the business day (Cairo), not created_at
@@ -54,6 +56,7 @@ create table documents (
   amount_piasters  bigint not null check (amount_piasters > 0),   -- invoice/credit_note: gross total incl. VAT
   due_date         date,
   external_key     text unique,                        -- idempotent imports (opening balances)
+  certificate_no   text, certificate_date date,        -- tax_withheld: the customer's withholding certificate (§6b)
   version          int not null default 1,             -- bumped on every draft edit (approvals bind to it)
   created_by       uuid,
   posted_by        uuid, posted_at timestamptz,
@@ -62,7 +65,8 @@ create table documents (
   -- sales invoices and credit notes are store-engineer's (one number series, VAT, ETA); here they only mirror it
   check ((doc_type in ('invoice','credit_note')) = (source_invoice_id is not null)),
   check (doc_type not in ('invoice','credit_note') or number is not null),
-  unique (source_invoice_id)
+  unique (source_invoice_id),
+  check (doc_type <> 'tax_withheld' or status = 'draft' or (certificate_no is not null and certificate_date is not null))
 );
 
 -- append-only ledger of customer/supplier movements. + = the party owes us more
@@ -192,7 +196,7 @@ end $$;
 create trigger documents_guard before insert or update or delete on documents for each row execute function guard_documents();
 
 -- ledger rows: insert only, never in a locked period. Reused by every ledger table; tg_argv[0] = its date column
-create function append_only_dated() returns trigger language plpgsql as $$
+create function append_only_dated() returns trigger language plpgsql set search_path = public, pg_temp as $$   -- fired from store-engineer's search_path = '' functions too
 begin
   if tg_op = 'UPDATE' and is_merge_repoint(tg_relid, to_jsonb(old), to_jsonb(new)) then return new; end if;   -- §10
   if tg_op <> 'INSERT' then raise exception '% is append-only', tg_table_name using errcode = 'P0001'; end if;
@@ -240,6 +244,8 @@ begin
             when 'cheque_bounce' then 'CHB' when 'deposit_forfeit' then 'FRF'
             when 'employee_advance' then 'ADV' when 'advance_repayment' then 'ADR' when 'custody_issue' then 'CST'
             when 'custody_return' then 'CSR' when 'custody_expense' then 'CSE' when 'payroll_deduction' then 'PRD'
+            when 'tax_withheld' then 'WHT' when 'tax_withheld_payable' then 'WHP' when 'write_off' then 'WOF'
+            when 'fx_difference' then 'FXD' when 'opening_invoice' then 'OIN'
             else upper(left(p_type, 3)) end;   -- a new type gets its own prefix: number is unique
   return format('%s-%s-%s-%s', prefix, code, extract(year from p_date)::int, lpad(n::text, 6, '0'));
 end $$;
@@ -255,8 +261,9 @@ create function ledger_sign(p_type text) returns int language sql immutable as $
                      when 'deposit_forfeit' then 1 when 'employee_advance' then 1 when 'custody_issue' then 1
                      when 'advance_repayment' then -1 when 'custody_return' then -1 when 'custody_expense' then -1 when 'payroll_deduction' then -1
                      when 'receipt' then -1 when 'credit_note' then -1
-                     when 'supplier_invoice' then -1 when 'supplier_payment' then 1
-                     else 0 end $$;
+                     when 'tax_withheld' then -1 when 'write_off' then -1 when 'opening_invoice' then 1
+                     when 'supplier_invoice' then -1 when 'supplier_payment' then 1 when 'tax_withheld_payable' then 1
+                     else 0 end $$;   -- opening and fx_difference take their sign from the caller
 
 create function post_document(p_id bigint, p_user uuid, p_opening_sign int default 1) returns text language plpgsql as $$
 declare d documents; delta bigint;
@@ -264,7 +271,13 @@ begin
   select * into d from documents where id = p_id for update;
   if not found then raise exception 'document % not found', p_id; end if;
   if d.status <> 'draft' then raise exception 'already %', d.status using errcode = 'P0001'; end if;
-  delta := d.amount_piasters * case when d.doc_type = 'opening' then p_opening_sign else ledger_sign(d.doc_type) end;
+  if d.doc_type = 'write_off' and (d.amount_piasters > (select write_off_max_piasters from settings where id = 1)
+     or not exists (select 1 from approval_requests a where a.action = 'write_off' and a.target_type = 'document' and a.target_id = d.id
+                       and a.target_version = d.version and a.amount_piasters = d.amount_piasters and a.status = 'approved')) then
+    raise exception 'write-off % needs an approval for this exact amount, within the small-remainder limit', p_id using errcode = 'P0001';
+  end if;
+  if p_opening_sign not in (1, -1) then raise exception 'sign must be 1 or -1' using errcode = 'P0001'; end if;
+  delta := d.amount_piasters * case when d.doc_type in ('opening','fx_difference') then p_opening_sign else ledger_sign(d.doc_type) end;
   update documents set status = 'posted', posted_by = p_user, posted_at = now(),
          number = coalesce(d.number, next_doc_number(d.branch_id, d.doc_type, d.document_date))   -- invoice/credit_note: store's number
    where id = p_id;
@@ -330,8 +343,8 @@ begin
   perform 1 from documents where id in (p_receipt, p_invoice) order by id for update;
   select * into inv from documents where id = p_invoice;
   select * into rcp from documents where id = p_receipt;
-  if inv.id is null or inv.doc_type <> 'invoice' or inv.status <> 'posted' then raise exception 'not a posted invoice' using errcode = 'P0001'; end if;
-  if rcp.id is null or rcp.doc_type not in ('receipt','credit_note') or rcp.status <> 'posted' then raise exception 'not a posted receipt' using errcode = 'P0001'; end if;
+  if inv.id is null or inv.doc_type not in ('invoice','opening_invoice') or inv.status <> 'posted' then raise exception 'not a posted invoice' using errcode = 'P0001'; end if;
+  if rcp.id is null or rcp.doc_type not in ('receipt','credit_note','tax_withheld','write_off') or rcp.status <> 'posted' then raise exception 'not a posted receipt' using errcode = 'P0001'; end if;
   if inv.party_id <> rcp.party_id then raise exception 'different customers' using errcode = 'P0001'; end if;
   -- with cheques (cheques-installments-financing.md): the extra receipt a re-deposit posts only cancels the bounce;
   -- the cheque still pays the invoices of its original receipt, so the re-deposit's receipt is never allocated (or it pays twice)
@@ -369,10 +382,27 @@ select d.id, d.number, d.document_date, d.due_date,
             when :as_of - coalesce(d.due_date, d.document_date) <= 60 then '31-60'
             when :as_of - coalesce(d.due_date, d.document_date) <= 90 then '61-90' else '90+' end as bucket
   from documents d left join allocations a on a.invoice_id = d.id
- where d.doc_type = 'invoice' and d.status = 'posted' and d.party_id = :party and d.document_date <= :as_of
+ where d.doc_type in ('invoice','opening_invoice') and d.status = 'posted' and d.party_id = :party and d.document_date <= :as_of
  group by d.id
 having d.amount_piasters - coalesce(sum(a.amount_piasters), 0) > 0;
 ```
+
+### 6b. Tax withheld at source and small remainders
+
+**What goes wrong:** a company or government customer pays a 10,000.00 invoice with 9,900.00 and a withholding certificate (خصم وتحصيل تحت حساب الضريبة). With only receipts, 100.00 stays open forever: aging chases it, and the customer's statement never matches theirs. The usual "fix" is a discount or editing the invoice, which is wrong for tax.
+
+- **When the customer withholds:** record a **`tax_withheld` document** against the customer (−, like a receipt) for the withheld amount, with the **certificate number and date** (it can't be posted without them; keep it as a draft until the certificate arrives, and list those drafts so someone chases the certificates). It is **allocated to the invoice like a receipt**, so the invoice closes. For the accountant it is a tax credit (an asset), **not a discount, a sales return or a write-off**.
+- **When the shop withholds from a supplier** (if the accountant says it must): split the payment into the `supplier_payment` actually paid plus a **`tax_withheld_payable`** document for the withheld part; both lower what the shop owes the supplier, and the payable is the amount the accountant pays to the tax authority.
+- **Which customers and suppliers, the rates, the certificates and the filing come from the accountant, never from code.** Keep any rate as dated, editable data the accountant fills in (`valid_from`), and never hardcode it.
+- **Small remainders** (a customer pays 9,997.00 on 10,000.00): a **`write_off`** document up to `settings.write_off_max_piasters` (the owner sets it, e.g. 5.00), posted only with an approval for that exact amount (`approval_requests` from `stock-cash-and-reports.md` §5, `action = 'write_off'`, approver ≠ requester) and allocated like a receipt. Never an edit of the invoice or of `balance`.
+
+```sql
+-- shape only: invoice 10,000.00; receipt 9,900.00; certificate for 100.00 (customer 7, branch 1)
+insert into documents (doc_type, branch_id, party_id, document_date, amount_piasters, certificate_no, certificate_date)
+values ('tax_withheld', 1, 7, cairo_today(), 10000, 'WHT-CERT-0001', cairo_today()) returning id;   -- then post_document + allocate
+```
+
+Tested: invoice 10,000.00, receipt 9,900.00 allocated → 100.00 open; posting a `tax_withheld` of 100.00 with no certificate → refused, with one → posted (`WHT-…`), allocated → the invoice is fully paid and the customer's balance is 0; a supplier invoice of 5,000.00 settled by a payment of 4,950.00 and a `tax_withheld_payable` of 50.00 → supplier balance 0; a write-off of 3.00 with no approval → refused, one of 6.00 with an approval (limit 5.00) → refused, 3.00 with another manager's approval → posted and allocated.
 
 ## 7. Statement (كشف حساب) and the nightly check
 
@@ -436,6 +466,7 @@ Moving to `bigint` brings three JavaScript traps (the helper below was run in No
 
 ```js
 // lib/erp/money.js — piasters arrive as bigint (Prisma BigInt), string (node-pg int8/numeric, SUM, COUNT) or number (int4)
+// Values that are ALREADY piasters. EGP typed by staff ("1,500.50") goes through parseEgpToPiasters (cheques-installments-financing.md §2).
 export function toPiasters(v) {
   if (typeof v === 'bigint') return v;
   if (typeof v === 'number' && Number.isSafeInteger(v)) return BigInt(v);
@@ -504,3 +535,47 @@ end $$;
 ```
 
 Tested: a customer with an invoice and a cheque under one account and a receipt under the duplicate, one document dated in the locked month; a direct `update documents set party_id = …` and `update party_ledger set party_id = …` are still refused, and so is changing an amount inside a merge's transaction even when the old and new amounts equal the two party ids; the merge moves every row, the kept account's balance equals the two old balances added together, the statement total is unchanged, `balance_mismatches` is empty, the duplicate is inactive with `merged_into` set; a duplicate supplier's approved purchase order and issued cheque are re-pointed too; merging a customer into a supplier and merging an already merged account are refused. A fake merge (a `party_merges` row written by hand, one posted invoice and its ledger row re-pointed, both caches adjusted) is refused at commit, and so is one that also marks the duplicate inactive but leaves a ledger row on it; deleting or editing a merge row is refused; the app's role gets `permission denied` on inserting into or truncating `party_merges`, while `merge_parties` called by that role still merges, including a receipt dated in the locked month. Columns that point to a party **without** a foreign key (another schema, a JSON field) aren't found by the loop: add the foreign key or list them in the function. A unique constraint that includes the party column (for example one open reservation per customer and car) can make the merge fail and roll back; resolve that case by hand first.
+
+## 11. Quotations (عروض أسعار)
+
+**What goes wrong:** a quote is saved as a draft invoice (it shows up in balances or reserves stock), or it is converted twice, or it is turned into an invoice months later at the old prices.
+
+- A quotation is **its own numbered document** (`QUO-ALX-2026-000012`, from the same counters) with a customer, a **`valid_until` date** and lines with a **price snapshot**. It **posts nothing**: no ledger row, no stock movement, no reservation (unless the owner asks for one, then it is `store-engineer`'s reservation with an expiry).
+- **Discounts on a quote follow the same approval limits** as on an invoice (`stock-cash-and-reports.md` §5): the approval is bound to the quote's version, so editing a sent quote voids it.
+- **It is converted once**, by a conditional update (`status = 'sent' and valid_until >= cairo_today()`), into the order or invoice (`store-engineer` makes the invoice; a distributor's credit sale then mirrors it here). A second conversion changes 0 rows. **An expired quote is re-priced** (a new version with today's prices and a new validity), never converted at the old prices without the owner's approval.
+- Statuses: `draft → sent → accepted → converted`, or `expired` (derived from the date in lists) / `rejected`. Keep the reason for a rejection: "lost to a cheaper price" is useful.
+
+```sql
+create table quotations (
+  id           bigint generated always as identity primary key,
+  branch_id    bigint not null references branches,
+  party_id     bigint not null references parties,
+  number       text unique,                             -- next_doc_number(branch, 'quotation', date) when sent
+  quote_date   date not null,
+  valid_until  date not null check (valid_until >= quote_date),
+  status       text not null default 'draft' check (status in ('draft','sent','accepted','converted','rejected')),
+  version      int not null default 1,
+  converted_to bigint unique,                           -- the order or invoice id it became, once
+  reject_reason text
+);
+create table quotation_lines (
+  id                  bigint generated always as identity primary key,
+  quotation_id        bigint not null references quotations,
+  item_id             bigint not null,
+  qty                 bigint not null check (qty > 0),
+  unit_price_piasters bigint not null check (unit_price_piasters >= 0),   -- snapshot when quoted
+  discount_piasters   bigint not null default 0 check (discount_piasters >= 0)
+);
+
+-- p_target = the order/invoice created by store-engineer in the same transaction
+create function convert_quotation(p_id bigint, p_target bigint) returns void language plpgsql as $$
+begin
+  update quotations set status = 'converted', converted_to = p_target
+   where id = p_id and status in ('sent','accepted') and valid_until >= cairo_today() and converted_to is null;
+  if not found then
+    raise exception 'quotation % is not open or has expired: re-price it as a new version', p_id using errcode = 'P0001';
+  end if;
+end $$;
+```
+
+Tested: a sent quote valid until tomorrow → converted; converting it again → refused; a quote whose `valid_until` was yesterday → refused; `valid_until` before `quote_date` → refused by the check; numbering a quote through `next_doc_number` → `QUO-…`.

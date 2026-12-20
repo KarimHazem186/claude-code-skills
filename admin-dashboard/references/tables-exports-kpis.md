@@ -63,18 +63,28 @@ For `.xlsx` (exceljs, SheetJS): write amounts as numeric cells (piasters / 100) 
 - **From the DB, not from analytics events.** Orders count, revenue, average order value, top products: SQL aggregates on orders/order items. Funnels, visitors and conversion → `analytics-engineer`.
 - **Business time zone for days:** compute day bounds in the business zone, compare in UTC.
   ```sql
-  -- today's paid revenue, Cairo day
-  select coalesce(sum(total_piasters), 0) as revenue, count(*) as orders
-  from orders
-  where status in ('paid', 'delivered')                       -- ONE shared definition of "counts as revenue"
-    and created_at >= (date_trunc('day', now() at time zone 'Africa/Cairo') at time zone 'Africa/Cairo')
-    and created_at <  ((date_trunc('day', now() at time zone 'Africa/Cairo') + interval '1 day') at time zone 'Africa/Cairo');
+  -- today's net revenue, Cairo day, per currency: money in on the day it came in, refunds on the day they went out
+  with day as (select (date_trunc('day', now() at time zone 'Africa/Cairo') at time zone 'Africa/Cairo') as s,
+                      ((date_trunc('day', now() at time zone 'Africa/Cairo') + interval '1 day') at time zone 'Africa/Cairo') as e)
+  select currency, sum(amount)::bigint as net_revenue_piasters, count(*) filter (where amount > 0) as orders
+  from (
+    select o.currency, o.total_piasters as amount, o.paid_at as at   -- paid_at: set once when money came in (COD: cash collected at delivery)
+      from orders o where o.paid_at is not null                      -- no status list (store-engineer pricing-stock-orders.md §5)
+    union all
+    select o.currency, -r.amount_piasters, r.created_at                                      -- the refund's own day
+      from refunds r join payments p on p.id = r.payment_id join orders o on o.id = p.order_id
+     where r.status = 'succeeded'
+  ) x, day
+  where x.at >= day.s and x.at < day.e
+  group by currency;
   ```
+  Tested on Postgres 16 (2026-12): today's two card orders (one at 23:30 Cairo, one after Cairo midnight that belongs to tomorrow), a COD order delivered today (`paid_at` set) and a 50.00 refund today → only the first and the COD counted, minus the refund; a shipped, not yet delivered COD order → not counted; USD on its own row.
   A report range from the filter (`?from=2026-12-01&to=2026-12-20`, both `YYYY-MM-DD`) works the same way and includes the whole end day: `created_at >= ($1::date::timestamp at time zone 'Africa/Cairo') and created_at < (($2::date + 1)::timestamp at time zone 'Africa/Cairo')`. `created_at <= to` drops the last day; validate `from <= to` and a maximum length. The picker side is in `ux-designer` (forms-inputs.md 3d).
   Group by day with `date_trunc('day', created_at at time zone 'Africa/Cairo')`. Mongo: `$dateTrunc` with `timezone: 'Africa/Cairo'`. In JS, don't use `new Date().setHours(0)` on a UTC server.
-- **One definition of revenue** in one function/view, used by the dashboard, the daily report and the export: which statuses count, refunds subtracted once (net) or shown separately, delivery fees and tax in or out, stated on the screen.
+- **One definition of revenue** in one function/view, used by the dashboard, the daily report, the export **and `analytics-engineer`'s revenue sample**, stated on the screen: an order counts **on the Cairo day it was paid** (`paid_at`, set once by the store's order states: cash on delivery when the cash is collected at delivery), whatever its status later, with **no status list** (a list like `('paid','delivered')` silently drops partly refunded orders); the same query as `analytics-engineer`'s tracking reference; **a refund is subtracted on the refund's own date**, so a closed day never changes; amounts are **grouped by currency** (or converted with the rate stored on the order, never today's rate); delivery fees and tax in or out, said once. Gross sales by order date is a different number: label it if you show both.
 - **Money as integers** (piasters/cents); format only for display.
-- **Verify:** a hand-written SQL sum for one Cairo day equals the dashboard number; when it doesn't, check time zone, statuses, refunds counted twice, float rounding, test orders.
+- **Verify:** a hand-written SQL sum for one Cairo day equals the dashboard number; when it doesn't, check time zone, statuses, refunds counted twice, float rounding, test orders. Tested on Postgres 16: an order paid yesterday at 23:30 Cairo counts yesterday; an EGP order paid today (1,000.00) and a 300.00 refund today of yesterday's order → today 700.00, yesterday unchanged; a requested (unconfirmed) refund and a cancelled unpaid order → not counted; a delivered COD order in USD today is its own row.
+- **When the owner suspects a cashier:** the exception report per cashier (short shifts, cash refunds, discounts asked, voids, no-sale drawer opens) is `erp-engineer`'s; this skill makes sure the POS writes those actions to the audit log ([audit-and-dangerous-actions.md](audit-and-dangerous-actions.md) §1) and that only the owner sees the report.
 - Heavy queries: cache for a short time (30–300 s) per role on the server, or a materialized view / daily summary table refreshed by a job; never in a public CDN cache.
 
 ## 4. The admin is private

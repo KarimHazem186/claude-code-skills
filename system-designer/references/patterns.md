@@ -141,7 +141,7 @@ Every cache needs an invalidation plan. Never cache money/stock/permission decis
 ### Outgoing webhooks to customers' own systems (S+, SaaS/ERP selling to businesses)
 
 "Notify our system when an order is created" is usually built as one `fetch` inside the request: no signature, and the event is lost if the receiver is down for a minute.
-- **From a job, not the request:** write an `outgoing_events` row (event id, type, payload, `org_id`) in the same transaction as the change, and let a worker deliver it (outbox). The target URL is checked against SSRF (`security-engineer`).
+- **From a job, not the request:** write an `outbox` row in the same transaction as the change (the one shape `notifications-engineer` defines in sending-pipeline.md §2: `kind = 'webhook.order.created'`, `payload` with the event id and `org_id`), and let a worker deliver it. Don't add a second queue table per feature; the per-attempt delivery log below is a separate table (`webhook_deliveries`: event id, endpoint, attempt, status code, response excerpt, time). The target URL is checked against SSRF (`security-engineer`).
 - **Signed:** a secret per subscriber (shown once, rotatable). Send the event id, a timestamp and `HMAC-SHA256(secret, timestamp + "." + body)` in headers, so the receiver can verify it and reject old timestamps (replays) and repeated event ids (duplicates). Document how to verify, with a sample.
 - **Retries with backoff:** on a timeout or a non-2xx answer, retry with growing gaps (e.g. 1 min, 5 min, 30 min, 2 h, 6 h…) for about a day; a short timeout per attempt (e.g. 10 s). The same event id on every retry.
 - **A delivery log the customer can see:** each attempt with time, status code and a short response excerpt, plus a "resend" button.

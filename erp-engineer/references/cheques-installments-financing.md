@@ -129,7 +129,9 @@ export function splitPiasters(total, n) {
   return parts;
 }
 
-/** 'YYYY-MM-DD' + k months, day clamped to the month's last day. Always from the START date, never chained. */
+/** 'YYYY-MM-DD' + k months, day clamped to the month's last day. Always from the START date, never chained.
+ *  If the project has ux-designer's shared lib/dates.ts, keep this one there under the same name (its first-of-month helper is a
+ *  different thing: a due date built with it lands on the 1st). Same for cairoToday: reuse todayInTz() if it exists. */
 export function addMonthsClamped(startYmd, k) {
   const [y, m, d] = startYmd.split('-').map(Number);
   const idx = y * 12 + (m - 1) + k;
@@ -158,8 +160,9 @@ export function movingAverage(oldQty, oldAvg, inQty, inCost) {
   return Number((2n * num + den) / (2n * den));
 }
 
-/** Parse "1,234.50" / "١٢٣٤٫٥" typed by staff into piasters; null if not a clean amount. */
-export function toPiasters(input) {
+/** Parse "1,234.50" / "١٢٣٤٫٥" EGP typed by staff into piasters (a number); null if not a clean amount.
+ *  Not documents-and-balances.md §9's toPiasters, which only normalizes values that are ALREADY piasters ("1500" → 1500n). */
+export function parseEgpToPiasters(input) {
   const s = String(input).trim()
     .replace(/[\u0660-\u0669]/g, (c) => String(c.charCodeAt(0) - 0x0660))
     .replace(/[\u06F0-\u06F9]/g, (c) => String(c.charCodeAt(0) - 0x06F0))
