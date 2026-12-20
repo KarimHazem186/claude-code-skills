@@ -28,7 +28,7 @@ parties.balance_piasters                                              -- a cache
 create table branches (id bigint generated always as identity primary key, code text not null unique);
 create table parties (
   id bigint generated always as identity primary key,
-  kind text not null check (kind in ('customer','supplier','financier')),
+  kind text not null check (kind in ('customer','supplier','financier','employee')),   -- employee: advances and custody (inventory-and-staff-extras.md §4)
   name text not null,
   balance_piasters bigint not null default 0,     -- cache only; the ledger is the truth (why bigint: §9)
   active boolean not null default true,
@@ -43,7 +43,8 @@ insert into settings default values;
 
 create table documents (
   id               bigint generated always as identity primary key,
-  doc_type         text not null check (doc_type in ('invoice','receipt','credit_note','supplier_invoice','supplier_payment','opening','cheque_bounce','refund','deposit_forfeit')),
+  doc_type         text not null check (doc_type in ('invoice','receipt','credit_note','supplier_invoice','supplier_payment','opening','cheque_bounce','refund','deposit_forfeit',
+                                                   'employee_advance','advance_repayment','custody_issue','custody_return','custody_expense','payroll_deduction')),
   branch_id        bigint not null references branches,
   party_id         bigint references parties,
   document_date    date not null,                      -- the business day (Cairo), not created_at
@@ -78,7 +79,7 @@ create index on party_ledger (party_id, entry_date);
 create function cairo_today() returns date language sql stable as $$ select (now() at time zone 'Africa/Cairo')::date $$;
 ```
 
-Signs: for a customer, + means "owes us more" (invoice, bounced cheque, refund paid out to them, a forfeited deposit) and − means "owes less" (receipt, credit note). For a supplier the same column is negative when we owe them (supplier invoice −, supplier payment +). Show it in the statement as debit/credit columns, never as a signed number the owner has to interpret.
+Signs: for a customer, + means "owes us more" (invoice, bounced cheque, refund paid out to them, a forfeited deposit) and − means "owes less" (receipt, credit note). For a supplier the same column is negative when we owe them (supplier invoice −, supplier payment +). For an employee, + is an advance or custody they hold and − is what they settled (cash back, expense receipts, payroll deduction). Show it in the statement as debit/credit columns, never as a signed number the owner has to interpret.
 
 **Sales invoices and credit notes:** `store-engineer` issues them (its one number series, VAT, ETA). When one is issued on credit, the server creates the `invoice` / `credit_note` document here with `source_invoice_id` = the store invoice's id, `number` = **its** number (not a new one) and `amount_piasters` = its gross total including VAT, then posts it. **Every sale of a serialized unit (a car), cash or credit, creates this mirrored invoice document before `sell_unit`** (`serialized-units.md`): the deposit, the delivery gate and the profit per car all hang on it. `next_doc_number` only numbers back-office types (receipts, supplier documents, opening, cheque bounces, refunds, expenses).
 
@@ -236,7 +237,10 @@ begin
   select b.code into code from branches b where b.id = p_branch;
   prefix := case p_type when 'receipt' then 'RCV'
             when 'supplier_invoice' then 'PIN' when 'supplier_payment' then 'PAY' when 'opening' then 'OPN'
-            when 'cheque_bounce' then 'CHB' when 'deposit_forfeit' then 'FRF' else upper(left(p_type, 3)) end;
+            when 'cheque_bounce' then 'CHB' when 'deposit_forfeit' then 'FRF'
+            when 'employee_advance' then 'ADV' when 'advance_repayment' then 'ADR' when 'custody_issue' then 'CST'
+            when 'custody_return' then 'CSR' when 'custody_expense' then 'CSE' when 'payroll_deduction' then 'PRD'
+            else upper(left(p_type, 3)) end;   -- a new type gets its own prefix: number is unique
   return format('%s-%s-%s-%s', prefix, code, extract(year from p_date)::int, lpad(n::text, 6, '0'));
 end $$;
 ```
@@ -248,7 +252,8 @@ The counter row is updated inside the posting transaction, so a failed posting r
 ```sql
 create function ledger_sign(p_type text) returns int language sql immutable as $$
   select case p_type when 'invoice' then 1 when 'cheque_bounce' then 1 when 'refund' then 1
-                     when 'deposit_forfeit' then 1
+                     when 'deposit_forfeit' then 1 when 'employee_advance' then 1 when 'custody_issue' then 1
+                     when 'advance_repayment' then -1 when 'custody_return' then -1 when 'custody_expense' then -1 when 'payroll_deduction' then -1
                      when 'receipt' then -1 when 'credit_note' then -1
                      when 'supplier_invoice' then -1 when 'supplier_payment' then 1
                      else 0 end $$;
@@ -328,6 +333,16 @@ begin
   if inv.id is null or inv.doc_type <> 'invoice' or inv.status <> 'posted' then raise exception 'not a posted invoice' using errcode = 'P0001'; end if;
   if rcp.id is null or rcp.doc_type not in ('receipt','credit_note') or rcp.status <> 'posted' then raise exception 'not a posted receipt' using errcode = 'P0001'; end if;
   if inv.party_id <> rcp.party_id then raise exception 'different customers' using errcode = 'P0001'; end if;
+  -- with cheques (cheques-installments-financing.md): the extra receipt a re-deposit posts only cancels the bounce;
+  -- the cheque still pays the invoices of its original receipt, so the re-deposit's receipt is never allocated (or it pays twice)
+  if to_regclass('cheque_events') is not null then   -- nested IFs: without cheques the queries below are never planned
+    if exists (select 1 from cheque_events e where e.document_id = p_receipt and e.from_status = 'bounced' and e.to_status = 'deposited') then
+      raise exception 'receipt % is a cheque re-deposit: allocate the cheque''s original receipt instead', rcp.number using errcode = 'P0001';
+    end if;
+    if exists (select 1 from cheques c where c.receipt_id = p_receipt and c.status in ('bounced','returned')) then
+      raise exception 'receipt %: its cheque bounced, nothing to allocate until it is re-deposited', rcp.number using errcode = 'P0001';
+    end if;
+  end if;
   inv_open := inv.amount_piasters - coalesce((select sum(amount_piasters) from allocations where invoice_id = p_invoice), 0);
   rcp_free := rcp.amount_piasters - coalesce((select sum(amount_piasters) from allocations where receipt_id = p_receipt), 0);
   if p_amount > inv_open then raise exception 'allocation % exceeds open amount % of the invoice', p_amount, inv_open using errcode = 'P0001'; end if;
@@ -338,8 +353,11 @@ end $$;
 
 - A receipt reduces the balance when posted, whether or not it is allocated. Allocation answers "which invoices are paid", for aging and for "paid / partly paid" labels. `paid: boolean` on an invoice is never stored; it is `open_amount = 0`, derived.
 - Both rows are locked in id order, then the open amounts are read, so two allocations at the same moment can't both pass (tested with two sessions).
-- Auto-allocation (oldest open invoice first) is a loop over open invoices calling `allocate`; the user can re-allocate by un-allocating (an audited action) and allocating again.
+- Auto-allocation (oldest open invoice first) is a loop over open invoices calling `allocate`; the user can re-allocate by un-allocating (an audited action) and allocating again. **It skips a cheque re-deposit's receipt and a receipt whose cheque is bounced or returned** (`allocate` refuses both): the re-deposit's receipt looks unallocated, but the cheque already pays the invoices of its original receipt, and allocating it again would pay them twice and mark another invoice paid (wrong aging, commission paid twice).
+- A bounced cheque's original receipt stays allocated, so its invoices still look paid in the aging below; until the cheque is re-deposited or replaced, list bounced and returned cheques (`cheques where status in ('bounced','returned')`) next to the aging, aged from the bounce date.
 - A posted receipt that is allocated can't be cancelled until it is un-allocated.
+
+Tested with the cheques reference loaded: a cheque bounced and re-deposited, its re-deposit's receipt allocated to a second invoice → refused while its original receipt still pays the first; a receipt whose cheque is bounced → refused, and allocated once the cheque is re-deposited; a normal cash receipt still allocates. Without the cheques tables the check is skipped.
 
 Open amount and aging (as of a Cairo date):
 

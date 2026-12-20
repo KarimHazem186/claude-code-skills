@@ -13,7 +13,7 @@ All SQL below was run on Postgres 16, including: average cost with an exact .5 (
 - **Increases** (goods receipt, transfer in, sale return, opening) go through one function that updates qty and **moving average cost** in the same statement. **Decreases** go through a conditional update (`qty >= q`) that returns the average cost so the caller **snapshots `unit_cost` on the sale line**.
 - Moving average in integer piasters, **round half up**: `avg = (2·(q·avg + rq·rc) + (q + rq)) div (2·(q + rq))`; when nothing is on hand (`q <= 0`), the new average is the receipt's cost. Tested: 1 @ 1.00 + 1 @ 1.01 → 1.01 (100.5 piasters rounds up); 80 @ 10,000 + 20 @ 11,000 → 10,200.
 - **The branch comes from the staff member's server-side session**, never from the request body. A cashier in Alexandria can't sell Cairo's stock.
-- Selling at checkout uses `store-engineer`'s atomic path, which calls `stock_out(item, branch, qty, 'sale', …)` below for the order's branch in the order's transaction and saves the returned cost on its order line. Its reservations are holds, not movements; only the sale (and a return, through `stock_in`) writes `stock_movements`.
+- Selling at checkout uses `store-engineer`'s atomic path, which calls `stock_out(item, branch, qty, 'sale', …)` below for the order's branch in the order's transaction and saves the returned cost on its order line; for a batch-tracked item, `stock_out_fefo` instead (save each pick in `order_line_batches`), and a return goes through `stock_in_batch` with the pick's batch and cost (`inventory-and-staff-extras.md` §1). Its reservations are holds, not movements; only the sale (and a return, through `stock_in`) writes `stock_movements`.
 - **Serialized items** (a car by chassis/VIN, a phone by IMEI when tracked one by one): each unit is its own row with its own cost = purchase price + landed costs (customs, transport, repairs) added later as cost documents; profit for that unit = its sale price − its own cost. The average does not apply. The chassis number, reserving one car, deposits, costs that arrive after the sale and releasing a car only when paid are in `serialized-units.md`.
 - **FIFO or another method** only if the accountant asks; moving average is the default and is stated in the `## ERP profile`.
 
@@ -66,6 +66,7 @@ create function stock_out(p_item bigint, p_branch bigint, p_qty bigint, p_kind t
 returns bigint language plpgsql as $$
 declare cost bigint;
 begin
+  if p_qty <= 0 then raise exception 'qty must be positive' using errcode = 'P0001'; end if;   -- a negative qty would add stock at no cost
   update stock set qty = qty - p_qty where item_id = p_item and branch_id = p_branch and qty >= p_qty
   returning avg_cost_piasters into cost;
   if not found then raise exception 'not enough stock of item % in branch %', p_item, p_branch using errcode = 'P0001'; end if;
@@ -86,7 +87,7 @@ select sum(l.qty * (l.unit_price_piasters - l.unit_cost_piasters)) as gross_prof
  where d.status = 'posted' and d.document_date between :from and :to;      -- Cairo dates
 ```
 
-(Adapt `order_lines`, `invoices` and their column names to the store's tables; returned lines come off the same way through the credit note. This query and the aging query were run on the test database.) A report that does `price − products.cost_price` rewrites last year's profit every time a purchase changes the cost. A return goes back into stock at **its original line cost** (`stock_in` with the sale line's `unit_cost`).
+(Adapt `order_lines`, `invoices` and their column names to the store's tables; returned lines come off the same way through the credit note. This query and the aging query were run on the test database.) A report that does `price − products.cost_price` rewrites last year's profit every time a purchase changes the cost. A return goes back into stock at **its original line cost** (`stock_in` with the sale line's `unit_cost`); for a batch-tracked item, `stock_out_fefo` at the sale (save each pick in `order_line_batches`), and a return goes through `stock_in_batch` with the pick's batch and cost (`inventory-and-staff-extras.md` §1).
 
 ## 2. Purchases: PO → goods receipt → supplier invoice → payment
 
@@ -302,7 +303,7 @@ A driver's cash handover (`store-engineer`'s own-delivery flow) is a `driver_han
 ## 5. Expenses and approvals (maker-checker)
 
 **Rules for expenses**
-- An expense is a document: **category** from a fixed list (rent, transport, maintenance, supplies, salary advance…), **which box (or bank account) it came from**, the shift if from a drawer, the date, an optional receipt photo (stored privately; upload rules from `security-engineer`), the user.
+- An expense is a document: **category** from a fixed list (rent, transport, maintenance, supplies…), **which box (or bank account) it came from**, the shift if from a drawer, the date, an optional receipt photo (stored privately; upload rules from `security-engineer`), the user.
 - Above a per-role limit it needs an **approval**; the box can't go negative.
 
 **Rules for approvals** (discounts, price overrides, refunds, write-offs, expenses, cheque cancellations, credit limits)
@@ -330,7 +331,7 @@ create table expenses (
   id bigint generated always as identity primary key,
   box_id bigint not null references cash_boxes,
   shift_id bigint references shifts,
-  category text not null check (category in ('rent','salaries_advance','utilities','transport','maintenance','supplies','other')),
+  category text not null check (category in ('rent','utilities','transport','maintenance','supplies','other')),   -- an advance to an employee is not an expense (inventory-and-staff-extras.md §4)
   amount_piasters bigint not null check (amount_piasters > 0),
   expense_date date not null,
   note text, receipt_photo_path text,

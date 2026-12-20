@@ -139,7 +139,7 @@ Add a DB guard too: `CHECK (stock >= 0)` (SQL) — a bug then fails loudly inste
 - **Restore inside the state change, once:** `const CANCELLABLE = Object.keys(TRANSITIONS).filter((s) => TRANSITIONS[s].includes('cancelled'))`, then `updateMany({ where: { id, status: { in: CANCELLABLE } }, data: { status: 'cancelled', stockRestored: true } })`, and only if `count === 1` give the stock back, in the same transaction. A second cancel matches 0 rows and does nothing. `awaiting_payment → cancelled` releases the reservation; the other states restore the sold stock.
 - The release job uses the same conditional update (`WHERE status = 'awaiting_payment' AND reserved_until < now()`), so it can't race with a late `paid` event. A payment that arrives after release goes to `payments-engineer`'s "paid after expiry" path (re-take stock if available, otherwise refund).
 - **Stock movements ledger (Growing+):** `stock_movements(id, variant_id, qty_change, kind: sale|return|adjustment|reservation|release, order_id, reason, actor_id, created_at)`, written in the same transaction as the change. The stock column stays the fast number; the ledger explains it. Manual adjustments require a reason (and an audit row via `admin-dashboard`).
-- **With `erp-engineer` (stock per branch, average cost):** the sale decrement goes through its stock movement function for the order's branch (`stock_out(item, branch, qty, 'sale', …)`, same transaction as the order), and the order line saves the unit cost it returns, so profit uses that snapshot. Reservations are holds on sellable stock, not stock movements: nothing is written to its movements until the reservation becomes the sale.
+- **With `erp-engineer` (stock per branch, average cost):** the sale decrement goes through its stock movement function for the order's branch (`stock_out(item, branch, qty, 'sale', …)`, same transaction as the order), and the order line saves the unit cost it returns, so profit uses that snapshot. Reservations are holds on sellable stock, not stock movements: nothing is written to its movements until the reservation becomes the sale. For a batch-tracked item (`erp-engineer`), the sale calls `stock_out_fefo` and saves each pick in `order_line_batches` (erp `inventory-and-staff-extras.md` §1).
 
 ### Staff edits, stock counts, imports and sales outside the site
 
@@ -157,7 +157,7 @@ insert into stock_movements (variant_id, qty_change, kind, reason, actor_id)
 select id, $2, 'adjustment', $3, $4 from u;       -- 0 rows inserted → would go negative: refuse
 ```
 
-- **A stock count (stocktake) → compare-and-set on the value the staff saw.** The `stock` column is what can still be *sold*: it already dropped for COD orders placed and payments reserved but not shipped, while those units are still on the shelf. So the shelf count minus the units committed to unshipped orders is the new sellable stock (otherwise the count re-adds them and they sell twice). The save only succeeds if stock hasn't moved since the form opened:
+- **A stock count (stocktake) → compare-and-set on the value the staff saw.** (With `erp-engineer`, a stock count is its count document, erp `inventory-and-staff-extras.md` §3, not a compare-and-set on stock.) The `stock` column is what can still be *sold*: it already dropped for COD orders placed and payments reserved but not shipped, while those units are still on the shelf. So the shelf count minus the units committed to unshipped orders is the new sellable stock (otherwise the count re-adds them and they sell twice). The save only succeeds if stock hasn't moved since the form opened:
 
 ```ts
 // units still on the shelf but already sold or reserved (not yet shipped)
@@ -186,7 +186,7 @@ await tx.stockMovement.create({ data: { variantId: id, qtyChange: newStock - see
 ```ts
 // lib/store/order-states.ts
 export const TRANSITIONS = {
-  awaiting_payment: ['paid', 'cancelled'],          // 'paid' only from payments-engineer's verified event
+  awaiting_payment: ['paid', 'cancelled'],          // 'paid' only from payments-engineer's verified event (online); at the counter, pay_order
   paid:       ['confirmed', 'cancelled'],
   pending:    ['confirmed', 'cancelled'],           // COD
   confirmed:  ['preparing', 'cancelled'],

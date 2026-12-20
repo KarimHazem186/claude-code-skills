@@ -10,11 +10,11 @@ It uses the ORM and libraries already in the project (Prisma, Mongoose, Supabase
 
 | Area | Examples |
 |---|---|
-| **1. Prices and totals on the server** | One `computeTotals` for cart, checkout and invoice; ids and quantities only from the client; integer piasters, one rounding rule; new total shown before confirming; price snapshot on order lines |
+| **1. Prices and totals on the server** | One `computeTotals` for cart, checkout and invoice; retail/wholesale price lists with quantity breaks picked on the server; ids and quantities only from the client; integer piasters, one rounding rule; new total shown before confirming; price snapshot on order lines |
 | **2. Stock that can't oversell** | Prisma `updateMany` with `gte` + `decrement` and a count check, SQL `UPDATE … WHERE stock >= q`, Mongo `findOneAndUpdate` with `$gte` + `$inc`, Supabase `rpc()`; all lines in one transaction; reservations for online payment; restored exactly once; stock movements ledger |
 | **3. Coupons and offers** | Dates, minimum order, scope, total and per-customer limits; use counted in the order transaction and given back on cancel; never below zero; no unwanted stacking; unguessable codes and a rate-limited apply endpoint |
 | **4. Shipping and couriers** | Fee by governorate/zone and weight, free over an amount, computed on the server; Egyptian address fields; typed-in tracking first, one courier API when volume needs it; webhook secret check, idempotent updates, COD settlement reconciliation |
-| **5. Order states** | One transitions list; conditional updates on the current status; stock, coupon, messages and refund requests once; COD confirmation and refused-delivery counts |
+| **5. Order states** | One transitions list; conditional updates on the current status; stock, coupon, messages and refund requests once; COD confirmation and refused-delivery counts; split payment at the counter (cash + card + wallet) that must sum to the total |
 | **6. Returns and exchanges** | Per line, inspected before restocking, refund computed on the server including the coupon share, money back through payments-engineer, credit notes |
 | **7. VAT, invoices, e-receipts** | 14% VAT in integers, prices shown with VAT, gapless yearly invoice numbers, snapshots never edited, ETA e-invoice/e-receipt explained and sent to the accountant before any integration |
 | **8. Catalog, cart and import** | Variants with their own SKU and stock, unique slugs and SKUs, guest cart merged without doubling, Excel/CSV import with preview, validation (Arabic digits), dry run, backup, batches, upsert by SKU, no deletes of missing products |
@@ -100,7 +100,8 @@ store-engineer/
 │   ├── coupons-shipping-couriers.md      coupon tables and atomic counting, shipping zones, Egyptian address fields, Bosta and Aramex facts, courier webhooks, COD settlement
 │   ├── returns-tax-import.md             returns and refunds, VAT, invoices and credit notes, ETA e-invoice / e-receipt, catalog, cart merge, Excel/CSV import
 │   ├── balances-and-signup-offers.md     store credit, gift cards and points as a ledger with an atomic spend, first-order and referral offers that one person can't farm
-│   └── restaurant-and-own-delivery.md    menu options priced on the server, opening hours / pause / sold out, delivery areas and pins, driver claims, proof of delivery, driver cash (العهدة)
+│   ├── restaurant-and-own-delivery.md    menu options priced on the server, opening hours / pause / sold out, delivery areas and pins, driver claims, proof of delivery, driver cash (العهدة)
+│   └── price-lists-and-split-payments.md retail/wholesale price lists with quantity breaks and dates, one invoice paid by cash + card + wallet + gift card, drawer gets only cash, refunds to the original methods
 └── scripts/
     └── store-check.mjs                   read-only store checker
 ```

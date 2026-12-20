@@ -1,6 +1,6 @@
 # Bank accounts, transfers between accounts, bank reconciliation, and a general ledger (Group level)
 
-Read this when the business keeps money in bank accounts (transfers from customers or a financing bank, cleared cheques, supplier payments by transfer), moves money between cash boxes and bank accounts or between branches, wants to match the bank statement against the system (تسوية بنكية), or, at Group level only, wants journal entries, a trial balance and a balance sheet inside the system. It builds on `stock-cash-and-reports.md` §4 (`cash_boxes`, `cash_movements`, `cash_move`, shifts) and `documents-and-balances.md`.
+Read this when the business keeps money in bank accounts (transfers from customers or a financing bank, cleared cheques, supplier payments by transfer), moves money between cash boxes and bank accounts or between branches, wants to match the bank statement against the system (تسوية بنكية), or, at Group level only, wants journal entries, a trial balance and a balance sheet inside the system, fixed assets and depreciation, cost centers or a cash flow statement. It builds on `stock-cash-and-reports.md` §4 (`cash_boxes`, `cash_movements`, `cash_move`, shifts) and `documents-and-balances.md`.
 
 The SQL below was run on Postgres 16 on top of those references, including: a transfer from a drawer to a bank account with money in transit, a bank-to-bank transfer at once, a transfer larger than the box (refused), a statement imported twice (second import skipped), matching one statement line to two movements, matching more than the line or the movement (refused), matching across accounts or signs (refused), a bank fee found only on the statement, the reconciliation adding up, a journal entry that doesn't balance and an entry with no lines (both refused at commit) next to one that does.
 
@@ -209,3 +209,11 @@ select coalesce(sum(l.debit - l.credit) filter (where a.type = 'asset'), 0)     
 ```
 
 Tested: an entry with a debit of 1,000.00 and a credit of 999.99 → refused at `commit`; an entry header with no lines → refused at `commit`; a posted invoice and receipt through `post_journal` → balanced entries, and a cancel → a reversing entry dated today; assets = liabilities and equity + current profit.
+
+## 5. Fixed assets, cost centers and the cash flow statement (Group level only)
+
+These are the accountant's decisions. Build them only at Group level or when the accountant asks, and take the method, useful lives, accounts and classification from the accountant; don't invent them, and don't state tax depreciation rules (ask the accountant).
+
+- **Fixed assets:** a register (the asset, the purchase document it came from, cost in piasters, date in service, useful life in months, residual value, method, all set by the accountant). Depreciation is **one posted depreciation document per month**, dated the month's last day, one line per asset; straight-line = (cost − residual) ÷ months in integer piasters with the remainder in the last month (the installment split in `cheques-installments-financing.md` §2), posted to the journal through the mapping like any document. Nothing is recomputed in place: a change of life or method applies from the next month, and selling or scrapping an asset is its own document.
+- **Cost centers:** a dimension column (`cost_center_id`) on document lines and journal lines, filled at posting, so reports can group by it. Not separate ledgers or separate companies.
+- **Cash flow statement:** built from the journal's cash and bank accounts, each movement classified by the account on the other side, or produced by the accountant's own software from the export. Agree the classification with the accountant.

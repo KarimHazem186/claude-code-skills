@@ -19,7 +19,8 @@ It uses the ORM and libraries already in the project (Prisma, Supabase, raw SQL,
 | **7. Opening balances** | Opening stock, balances and cheques as posted documents dated the day before go-live, imported with a dry run and an external key, totals checked with the owner, then the lock date set |
 | **8. Approvals and reports** | Maker-checker for discounts, overrides, refunds, write-offs and expenses (approver ≠ requester, bound to the amount and version), reports as of a Cairo date that equal a SQL sum, accountant exports with numbers that stay numbers |
 | **Cars and other serialized units** | Chassis numbers normalized and unique only on the lot (a car can be bought back), reserving one car without two reps selling it, customer deposits (عربون) applied, refunded or forfeited as documents, shared and late costs per car, releasing a car only when the money is collected |
-| **Banks, merges and money size** | Bank accounts with a ledger, transfers between accounts in one document, bank reconciliation, merging duplicate customers or suppliers, `bigint` amounts read safely in JavaScript, and a general ledger at Group level |
+| **Banks, merges and money size** | Bank accounts with a ledger, transfers between accounts in one document, bank reconciliation, merging duplicate customers or suppliers, `bigint` amounts read safely in JavaScript, and a general ledger at Group level (with notes on fixed assets, cost centers and cash flow) |
+| **Batches, units, counts and staff money** | Batches with expiry sold FEFO (expired never sold), units of measure in whole base units, stocktaking as count documents with approved adjustments, low-stock suggestions, employee advances and custody (سلف وعهد) as documents, sales commission from collected money reversed next period, and when offline selling is (not) safe |
 
 ## Back-office levels
 
@@ -98,7 +99,7 @@ The blind grader preferred the skill's answer in all 5. Without the skill:
 - The pushback answer rewrote a route nobody asked about and left out average cost and opening balances.
 - The review gave no line numbers and didn't ask which fix comes first.
 
-The SQL in the references (posting and the lock-date trigger, allocation under a real two-session race, numbering, cheques, installment payments, average cost, transfers, cash shifts, expenses and approvals, opening balances, the Supabase revokes, merging accounts, reserving a car under a two-session race, deposits, costs per car, the release gate, bank transfers and reconciliation, balanced journal entries) was run on Postgres 16. The schedule split, month clamping, the money helper, chassis normalization and the cost split were run in Node.
+The SQL in the references (posting and the lock-date trigger, allocation under a real two-session race, numbering, cheques, installment payments, average cost, transfers, cash shifts, expenses and approvals, opening balances, the Supabase revokes, merging accounts, reserving a car under a two-session race, deposits, costs per car, the release gate, bank transfers and reconciliation, balanced journal entries, FEFO batches with two sessions selling the last units, units of measure, stock counts with approvals, employee custody with two sessions at once, low stock, commission reversal after a bounced cheque) was run on Postgres 16. The schedule split, month clamping, the money helper, chassis normalization, the cost split and the unit conversions were run in Node.
 
 ## Files
 
@@ -110,7 +111,8 @@ erp-engineer/
 │   ├── cheques-installments-financing.md     the cheque lifecycle and bounce documents, installment schedules (split, clamped months, Cairo dates), reschedule versions, fixing old schedules, bank financing
 │   ├── stock-cash-and-reports.md             stock per branch, moving average cost, profit from snapshots, purchases and goods receipts, transfers, cash boxes and shifts, expenses and approvals, nightly checks, opening balances, reports, accountant exports
 │   ├── serialized-units.md                   chassis numbers and buy-backs, reserving one car, customer deposits, shared and late costs per car, release only when paid
-│   └── banks-and-general-ledger.md           bank accounts, transfers between accounts, bank reconciliation, a general ledger at Group level
+│   ├── banks-and-general-ledger.md           bank accounts, transfers between accounts, bank reconciliation, a general ledger, fixed assets, cost centers and cash flow at Group level
+│   └── inventory-and-staff-extras.md         batches and expiry (FEFO), units of measure, stocktaking, low stock, employee advances and custody, sales commission, offline selling
 └── scripts/
     └── erp-check.mjs                         read-only back-office checker
 ```
