@@ -38,6 +38,7 @@ Read this before building or reviewing an admin list or data table, an admin sea
     and created_at >= (date_trunc('day', now() at time zone 'Africa/Cairo') at time zone 'Africa/Cairo')
     and created_at <  ((date_trunc('day', now() at time zone 'Africa/Cairo') + interval '1 day') at time zone 'Africa/Cairo');
   ```
+  A report range from the filter (`?from=2026-12-01&to=2026-12-20`, both `YYYY-MM-DD`) works the same way and includes the whole end day: `created_at >= ($1::date::timestamp at time zone 'Africa/Cairo') and created_at < (($2::date + 1)::timestamp at time zone 'Africa/Cairo')`. `created_at <= to` drops the last day; validate `from <= to` and a maximum length. The picker side is in `ux-designer` (forms-inputs.md 3d).
   Group by day with `date_trunc('day', created_at at time zone 'Africa/Cairo')`. Mongo: `$dateTrunc` with `timezone: 'Africa/Cairo'`. In JS, don't use `new Date().setHours(0)` on a UTC server.
 - **One definition of revenue** in one function/view, used by the dashboard, the daily report and the export: which statuses count, refunds subtracted once (net) or shown separately, delivery fees and tax in or out, stated on the screen.
 - **Money as integers** (piasters/cents); format only for display.

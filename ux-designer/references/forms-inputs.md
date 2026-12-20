@@ -108,7 +108,7 @@ export const normalizeSpaces = (s: string) =>
 | OTP code | `inputMode="numeric" autoComplete="one-time-code"` | normalize digits; one field (not 6 boxes) or boxes that accept paste; WebOTP for Android autofill (3c) | Boxes that break paste and SMS autofill |
 | Money / price | `inputMode="decimal"` | normalize digits and `٫`; parse to integer minor units (piasters/cents) on the server; show with `Intl.NumberFormat(locale, {style:'currency', currency})` | Float math (`0.1+0.2`); trusting price from the client |
 | Quantity | `inputMode="numeric"` with − / + buttons | integer, min 1, max stock/limit, normalize digits | `type="number"` that accepts `1e5` and `-1` |
-| Date | the design system's date picker, locale-aware | store ISO/UTC, display in the user's locale and time zone | `MM/DD` vs `DD/MM` confusion; showing UTC to users |
+| Date | one shared date field on the design system's calendar, in the page's language and direction (3d), not `<input type="date">` | a calendar day (invoice/due date, report range) stays `"YYYY-MM-DD"` end to end; an instant is stored UTC and shown in the business time zone | `toISOString().slice(0, 10)` sending the day before; `MM/DD` vs `DD/MM` confusion; the browser's English picker on an Arabic page |
 | URL | `type="url" inputMode="url"` | `https://` only for anything the server fetches or that becomes a link | Rendering `javascript:` links |
 | Search | `type="search" enterKeyHint="search"` | trim, debounce ~300 ms, min length 2, Arabic normalization (see i18n-rtl.md) | Searching on every keystroke; no "no results" state |
 | Free text | `<textarea>` with a visible counter near the limit | `max` = column limit; preserve line breaks on display (`whitespace-pre-line`) | No limit at all; a counter that ignores emoji length |
@@ -173,6 +173,56 @@ useEffect(() => {
 - Chrome shows a small "allow this site to read the code?" sheet; the user taps Allow and the field fills. You may submit automatically after it fills, but keep the button.
 - Keep the one field with `inputMode="numeric" autoComplete="one-time-code"`; normalize digits whatever fills it.
 - The domain in the SMS must be the exact host the user is on (`www.example.com` and `example.com` differ; staging has its own host), so test on the real domain with a real Android phone.
+
+### 3d. Dates, date ranges and long dropdowns
+
+**Two kinds of dates.** An *instant* (when an order was placed, when a payment arrived) is stored as `timestamptz`/UTC and shown in the business time zone. A *calendar day* (invoice date, due date, birthday, a report's from/to) is not an instant: keep it as the string `"YYYY-MM-DD"` everywhere (form state, URL, API, a `date` column). Turning a calendar day into a JS `Date` and back is where days go missing: a picker gives local midnight, and `toISOString()` of 20 December 00:00 in Cairo is `2026-12-19T22:00Z`, so `.slice(0, 10)` sends the 19th.
+
+```ts
+// lib/dates.ts: calendar days as "YYYY-MM-DD" strings, "today" in the business time zone
+export const TZ = 'Africa/Cairo';
+export function todayInTz(tz = TZ): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date()); // en-CA formats as YYYY-MM-DD
+}
+export function parseYmd(v?: string | null): Date | undefined {          // for the picker only: local midnight, no UTC shift
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v ?? '');
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : undefined;
+}
+export function toYmd(d: Date): string {                                  // never d.toISOString().slice(0, 10)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+export function addMonthsYmd(ymd: string, months: number): string {      // first day of the month, shifted
+  const [y, m] = ymd.split('-').map(Number);
+  return toYmd(new Date(y, m - 1 + months, 1));
+}
+export function lastOfMonthYmd(ymd: string): string {
+  const [y, m] = ymd.split('-').map(Number);
+  return toYmd(new Date(y, m, 0));                                        // day 0 of next month = last day of this one
+}
+```
+
+**Date picker:**
+- Don't use `<input type="date">` / `type="month"` on an Arabic site: the browser's own picker follows the browser's language, not the page (English months, `mm/dd/yyyy`), and looks different on every phone. Use one shared date field built on the design system's calendar (shadcn `Calendar` / react-day-picker) and use it everywhere.
+- Set it up for the page: `dir={locale === 'ar' ? 'rtl' : 'ltr'}`, the date-fns locale (`arEG` / `enGB`), `weekStartsOn={6}` (Saturday) for Egypt, month and day names from `Intl.DateTimeFormat` with the project's digits (`ar-EG-u-nu-latn` for Western digits, `ar-EG` for ١٢٣; §4 in i18n-rtl.md). Third-party range pickers need the same: a `locale` prop, RTL, the week start; check them in Arabic before choosing one.
+- **Locale tags:** use the country of the business (`ar-EG`), not `ar-SA` copied from an example. `ar-SA` is Saudi: some browsers and older versions show Hijri dates for it, and it brings Arabic-Indic digits. If you need to be sure of the calendar, add `-u-ca-gregory`.
+- A "Today" button uses `todayInTz()`, not the browser's date. `min`/`max` are `"YYYY-MM-DD"` strings too, so "to" can't be before "from". A clear (×) button only on optional fields, and it is its own button, not a clickable span inside the field's button (keyboard users can't reach that).
+- Show the chosen date with `Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year: 'numeric' })`, never `toLocaleDateString()` with no fixed locale (the result changes per browser).
+
+**Report and list date ranges:**
+- Send `from` and `to` as `"YYYY-MM-DD"` (and keep them in the URL, `?from=2026-12-01&to=2026-12-20`). The **server** turns them into instants in the business time zone, with the end day included in full: `>= from 00:00 Cairo` and `< (to + 1 day) 00:00 Cairo`. A filter written as `created_at <= endDate` drops all of the last day.
+
+```sql
+-- $1 = from, $2 = to, both 'YYYY-MM-DD'; the whole "to" day is included
+where created_at >= ($1::date::timestamp at time zone 'Africa/Cairo')
+  and created_at <  (($2::date + 1)::timestamp at time zone 'Africa/Cairo')
+```
+
+- Validate on the server: both are real dates, `from <= to`, and the range is not longer than you allow (a year, say) so one request can't scan everything.
+- Offer quick presets next to the two fields, computed from `todayInTz()`: this month (`addMonthsYmd(today, 0)` → today), last month (`addMonthsYmd(today, -1)` → `lastOfMonthYmd(...)`), since the start of the year (`${today.slice(0, 4)}-01-01` → today). Highlight the preset that matches the current range.
+- A "custom range" choice that the user cancels goes back to the previous filter; it never leaves the report on "custom" with no dates.
+- Show the period above the results in words ("1–20 ديسمبر 2026") and in the export's file name.
+
+**Long dropdowns:** a plain select is fine up to about 5–7 options. Longer lists (customers, products, branches, banks, car models) become a combobox with a search box (shadcn `Command` / cmdk), and very long ones (thousands of customers) search on the server with debounce and an `AbortController`. Search with the same Arabic normalization as the site search (أ/إ/آ = ا, ى = ي, ة = ه, no tashkeel, ٠-٩ = 0-9; `search-engineer`), and match the label in both languages, so typing "Toyota" finds تويوتا. An "all" choice in a filter is a real option with its own label ("كل الفروع"), not an empty value; the field's accessible name comes from its `<label>` or `aria-label`.
 
 ---
 

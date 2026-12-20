@@ -101,7 +101,7 @@ In every case, the server-side checks were kept and never loosened.
 ux-designer/
 ├── SKILL.md                       the rules, questions, modes and self-check
 ├── references/
-│   ├── forms-inputs.md            shared schema, normalizing input, rules per input type, uploads, SMS code autofill (WebOTP), 429 and other errors
+│   ├── forms-inputs.md            shared schema, normalizing input, rules per input type, uploads, SMS code autofill (WebOTP), dates, date ranges and searchable dropdowns, 429 and other errors
 │   ├── i18n-rtl.md                library per framework, message files, plurals, Intl, RTL, Arabic fonts and search, gender-neutral copy, global-error page, Arabic PDFs (Puppeteer) and printing
 │   ├── a11y-responsive.md         WCAG 2.2 AA numbers, WCAG 2.2 items AI misses (drag, redundant entry, consistent help, lang, captions), keyboard and focus, screen sizes, dark mode, how to verify
 │   └── account-and-links.md       changing email or phone (screens and messages), Facebook/Instagram in-app browsers, WhatsApp links
