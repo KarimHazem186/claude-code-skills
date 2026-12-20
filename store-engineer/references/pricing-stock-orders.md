@@ -6,7 +6,7 @@ Read this before writing or reviewing checkout, cart totals, anything that chang
 
 ## 1. Money
 
-- **Integer piasters (or cents) everywhere**: `price_piasters int`, Prisma `Int` (or `Decimal` if the project already uses it; never `Float`), Mongoose `Number` holding integers. 199.99 EGP = `19999`.
+- **Integer piasters (or cents) everywhere**: `price_piasters int`, Prisma `Int` (or `Decimal` if the project already uses it; never `Float`), Mongoose `Number` holding integers. 199.99 EGP = `19999`; `Int` tops out at 21,474,836.47 EGP, so totals, balances and anything summed are `BigInt`/`bigint` (`erp-engineer` documents-and-balances.md §9).
 - Convert only at the edges: parse input once (`Math.round(Number(x) * 100)` after cleaning Arabic digits), format for display with `Intl.NumberFormat('ar-EG', { style: 'currency', currency: 'EGP' })`.
 - **One rounding rule in one function** (e.g. half up per line, then sum). Never `toFixed` in the middle of a calculation and never `parseFloat` on money from the DB.
 - A currency column next to amounts if more than one currency may ever appear.

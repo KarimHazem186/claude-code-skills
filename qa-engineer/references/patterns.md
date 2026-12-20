@@ -232,6 +232,8 @@ if (!okHost && !okName) throw new Error('Refusing to run tests: DATABASE_URL is 
 
 **Seed data, not a production copy.** A `pg_dump` of production restored on a laptop or into the dev project puts real names, phones and addresses in places with weaker protection (a laptop, seed files in git, the chat), and a dev app with real numbers can message real customers. Instead, a seed script committed to the repo (`supabase/seed.sql`, `prisma/seed.ts`) that runs after every reset:
 
+The seed holds only fake demo data. Reference data production also needs (roles and permissions, governorates and fees, statuses, the `settings` row) goes in migrations as idempotent inserts, so production has it without ever running the seed; the first owner account comes from a one-off script or invite, never a seeded password (`devops-engineer`, push-to-deploy.md section 6). A test that checks checkout or permissions on a freshly migrated, unseeded database catches a lookup that lives only in the seed.
+
 ```ts
 // prisma/seed.ts: fake but realistic; run only against local/test databases (guard above)
 import { PrismaClient } from '@prisma/client';

@@ -133,6 +133,7 @@ For every rule: apply it in Build mode; check it in Audit mode. Adapt code to th
 - Index columns used in `WHERE`, `ORDER BY`, `JOIN`, and in **RLS policies** (e.g. `user_id = auth.uid()` → index `user_id`). An unindexed RLS column slows every query on that table.
 - For a common "filter + sort" pattern, use one composite index in that order: `(user_id, created_at desc)` serves `where user_id = ? order by created_at desc`.
 - Add indexes through a **migration file**, never by hand only in a dashboard.
+- **Soft-deleted tables (`deleted_at`):** unique indexes become partial (`… where deleted_at is null`) and the filter lives in one view or data function (not the SELECT RLS policy) (`system-designer`, references/patterns.md §5). **Mongoose:** a new default or `required` field doesn't change stored documents; backfill them ([references/stacks.md](references/stacks.md) §5).
 - On a large table that is already in production, prefer `create index concurrently` (it must run outside a transaction — check how the project's migration tool handles that). On small tables a normal `create index` is fine.
 
 ```sql

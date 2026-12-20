@@ -150,7 +150,7 @@ Short rules here. Refactoring recipes are in [references/refactoring.md](referen
 
 **Do:**
 - Names say what, not how: `calculateOrderTotal`, not `handleData2`. Booleans read as questions (`isPaid`, `hasAccess`).
-- **Magic numbers and strings that carry meaning → named constants** in one place (`VAT_RATE`, `MAX_UPLOAD_MB`, status values as a union or enum).
+- **Magic numbers and strings that carry meaning → named constants** in one place (`VAT_RATE`, `MAX_UPLOAD_MB`, status values as a union or enum). **Status groups too** (`OPEN_STATUSES`, `RELEASES_STOCK`): defined once and used by every filter, KPI and job, so a new status can't vanish from reports; changing the enum on live data is `devops-engineer`'s (push-to-deploy.md section 6).
 - Comments explain **why**, not what. Delete commented-out code (git remembers it).
 - Identifiers in one language (English), even when UI text is Arabic. Consistent casing per kind (components `PascalCase`, files per the project's rule).
 

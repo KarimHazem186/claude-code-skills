@@ -1,6 +1,6 @@
 # Documents, posting, lock date, numbering, balances and statements
 
-Read this before writing or reviewing any money document (invoice in the back office, receipt, credit note, supplier invoice, supplier payment, opening balance), a customer or supplier balance, a statement (كشف حساب), allocation of a payment to invoices, aging, document numbers, or anything that edits or deletes a posted document. Cheques and installments are in `cheques-installments-financing.md`; stock, cash boxes, approvals and exports in `stock-cash-and-reports.md`. Selling-side invoices, VAT and ETA e-receipts belong to `store-engineer`; roles and the audit log to `admin-dashboard`.
+Read this before writing or reviewing any money document (invoice in the back office, receipt, credit note, supplier invoice, supplier payment, opening balance), a customer or supplier balance, a statement (كشف حساب), allocation of a payment to invoices, aging, document numbers, anything that edits or deletes a posted document, money column types (`int` vs `bigint`, reading `bigint` in JavaScript), or duplicate customers and suppliers to merge. Cheques and installments are in `cheques-installments-financing.md`; stock, cash boxes, approvals and exports in `stock-cash-and-reports.md`. Selling-side invoices, VAT and ETA e-receipts belong to `store-engineer`; roles and the audit log to `admin-dashboard`.
 
 All SQL below was run on Postgres 16 (a throwaway container), including the failure cases: inserts in a locked period, edits and deletes of posted rows, double posting, cancel without a reason, allocation above the open amount, and two sessions allocating against the same invoice at the same time (the second waited for the first and was refused). Prisma, supabase-js and Mongo snippets were **not** run; test them in the project.
 
@@ -30,7 +30,9 @@ create table parties (
   id bigint generated always as identity primary key,
   kind text not null check (kind in ('customer','supplier','financier')),
   name text not null,
-  balance_piasters bigint not null default 0      -- cache only; the ledger is the truth
+  balance_piasters bigint not null default 0,     -- cache only; the ledger is the truth (why bigint: §9)
+  active boolean not null default true,
+  merged_into bigint references parties           -- set when merged into another account (§10)
 );
 create table settings (
   id int primary key default 1 check (id = 1),
@@ -41,7 +43,7 @@ insert into settings default values;
 
 create table documents (
   id               bigint generated always as identity primary key,
-  doc_type         text not null check (doc_type in ('invoice','receipt','credit_note','supplier_invoice','supplier_payment','opening','cheque_bounce','refund')),
+  doc_type         text not null check (doc_type in ('invoice','receipt','credit_note','supplier_invoice','supplier_payment','opening','cheque_bounce','refund','deposit_forfeit')),
   branch_id        bigint not null references branches,
   party_id         bigint references parties,
   document_date    date not null,                      -- the business day (Cairo), not created_at
@@ -76,9 +78,9 @@ create index on party_ledger (party_id, entry_date);
 create function cairo_today() returns date language sql stable as $$ select (now() at time zone 'Africa/Cairo')::date $$;
 ```
 
-Signs: for a customer, + means "owes us more" (invoice, bounced cheque, refund paid out to them) and − means "owes less" (receipt, credit note). For a supplier the same column is negative when we owe them (supplier invoice −, supplier payment +). Show it in the statement as debit/credit columns, never as a signed number the owner has to interpret.
+Signs: for a customer, + means "owes us more" (invoice, bounced cheque, refund paid out to them, a forfeited deposit) and − means "owes less" (receipt, credit note). For a supplier the same column is negative when we owe them (supplier invoice −, supplier payment +). Show it in the statement as debit/credit columns, never as a signed number the owner has to interpret.
 
-**Sales invoices and credit notes:** `store-engineer` issues them (its one number series, VAT, ETA). When one is issued on credit, the server creates the `invoice` / `credit_note` document here with `source_invoice_id` = the store invoice's id, `number` = **its** number (not a new one) and `amount_piasters` = its gross total including VAT, then posts it. `next_doc_number` only numbers back-office types (receipts, supplier documents, opening, cheque bounces, refunds, expenses).
+**Sales invoices and credit notes:** `store-engineer` issues them (its one number series, VAT, ETA). When one is issued on credit, the server creates the `invoice` / `credit_note` document here with `source_invoice_id` = the store invoice's id, `number` = **its** number (not a new one) and `amount_piasters` = its gross total including VAT, then posts it. **Every sale of a serialized unit (a car), cash or credit, creates this mirrored invoice document before `sell_unit`** (`serialized-units.md`): the deposit, the delivery gate and the profit per car all hang on it. `next_doc_number` only numbers back-office types (receipts, supplier documents, opening, cheque bounces, refunds, expenses).
 
 **On Supabase every table and function in `public` is reachable from the browser** (anon key, or any signed-in customer). Lock the back office down in the same migration:
 
@@ -103,6 +105,58 @@ Then either **call the functions only from server code over a server-only connec
 ## 3. Lock date and immutability (DB trigger, so no route can skip it)
 
 ```sql
+-- generic guard for append-only tables (also used by cheque_events, installment_payments, journal_lines)
+create function append_only() returns trigger language plpgsql as $$
+begin raise exception '% is append-only', tg_table_name using errcode = 'P0001'; end $$;
+
+-- merging duplicate accounts (§10) is the one change allowed on posted rows: only one column, only a column with a
+-- foreign key to parties, only from/to the accounts of a merge row written in this same transaction.
+-- Defined here because the guards below call it. Only merge_parties (security definer, §10) writes it.
+create table party_merges (
+  id          bigint generated always as identity primary key,
+  from_party  bigint not null references parties,
+  into_party  bigint not null references parties,
+  reason      text not null check (reason <> ''),
+  merged_by   uuid not null,
+  merged_at   timestamptz not null default now(),
+  txid        bigint not null default txid_current(),
+  check (from_party <> into_party)
+);
+create function is_merge_repoint(rel oid, o jsonb, n jsonb) returns boolean language sql stable as $$
+  select count(*) = 1 and bool_and(
+           exists (select 1 from pg_constraint c join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+                    where c.conrelid = rel and c.contype = 'f' and c.confrelid = 'parties'::regclass
+                      and cardinality(c.conkey) = 1 and a.attname = k)
+       and exists (select 1 from party_merges m where m.txid = txid_current()
+                    and m.from_party::text = o ->> k and m.into_party::text = n ->> k))
+    from jsonb_object_keys(n) k where n -> k is distinct from o -> k
+$$;
+-- a merge row is never edited or deleted, and at commit the merge must be complete: the duplicate inactive and
+-- merged into the kept account, and no foreign key to parties still pointing at it. A merge row written only to
+-- move one posted document between accounts fails here.
+create trigger party_merges_append_only before update or delete on party_merges for each row execute function append_only();
+create function check_merge_complete() returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare fk record; left_ bigint;
+begin
+  if not exists (select 1 from parties where id = new.from_party and not active and merged_into = new.into_party) then
+    raise exception 'merge % is incomplete: the duplicate must end inactive and merged into the kept account', new.id using errcode = 'P0001';
+  end if;
+  for fk in select c.conrelid::regclass as tbl, a.attname as col
+              from pg_constraint c join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+             where c.contype = 'f' and c.confrelid = 'parties'::regclass and cardinality(c.conkey) = 1
+               and c.conrelid not in ('parties'::regclass, 'party_merges'::regclass) loop
+    execute format('select count(*) from %s where %I = $1', fk.tbl, fk.col) into left_ using new.from_party;
+    if left_ > 0 then
+      raise exception 'merge % is incomplete: %.% still points to party %', new.id, fk.tbl, fk.col, new.from_party using errcode = 'P0001';
+    end if;
+  end loop;
+  return null;
+end $$;
+create constraint trigger party_merges_complete after insert on party_merges
+  deferrable initially deferred for each row execute function check_merge_complete();
+-- the app's role never writes merge rows itself (TRUNCATE skips row triggers too); merge_parties does, as its owner
+-- revoke insert, update, delete, truncate on party_merges from app_user;
+
 create function guard_documents() returns trigger language plpgsql as $$
 declare lock date := (select lock_date from settings where id = 1);
 begin
@@ -116,6 +170,7 @@ begin
     return old;
   end if;
   -- UPDATE
+  if is_merge_repoint(tg_relid, to_jsonb(old), to_jsonb(new)) then return new; end if;   -- §10, any status, any period
   if old.status = 'draft' then
     if new.document_date <= lock then raise exception 'period locked' using errcode = 'P0001'; end if;
     if new.status = 'cancelled' then raise exception 'drafts are deleted or posted, not cancelled' using errcode = 'P0001'; end if;
@@ -138,6 +193,7 @@ create trigger documents_guard before insert or update or delete on documents fo
 -- ledger rows: insert only, never in a locked period. Reused by every ledger table; tg_argv[0] = its date column
 create function append_only_dated() returns trigger language plpgsql as $$
 begin
+  if tg_op = 'UPDATE' and is_merge_repoint(tg_relid, to_jsonb(old), to_jsonb(new)) then return new; end if;   -- §10
   if tg_op <> 'INSERT' then raise exception '% is append-only', tg_table_name using errcode = 'P0001'; end if;
   if (to_jsonb(new) ->> tg_argv[0])::date <= (select lock_date from settings where id = 1) then
     raise exception 'period locked' using errcode = 'P0001';
@@ -153,7 +209,8 @@ What it enforces (all tested):
 - insert dated on or before `lock_date` → refused (drafts too), and inserts must be drafts;
 - update or delete of a posted or cancelled document → refused; delete of a draft → allowed;
 - `posted → cancelled` → allowed only when the document and today are after the lock date, only the cancel fields change, and a reason is given;
-- ledger tables are insert-only and refuse rows dated in the locked period. `TRUNCATE` skips row triggers: revoke it from the app's database role.
+- ledger tables are insert-only and refuse rows dated in the locked period. `TRUNCATE` skips row triggers: revoke it from the app's database role;
+- the one exception is a merge (§10): only a column that references `parties` may change, only from the merged account to the kept one, in the same transaction as its `party_merges` row; an amount or date never passes, even inside a merge. Merge rows are append-only, only `merge_parties` writes them (the app's role has no insert on `party_merges`), and at commit a deferred check refuses a merge that isn't complete (duplicate still active, or any foreign key still pointing at it), so a merge row can't be used to move one posted invoice to another account.
 
 Who may move the lock date: owner (or the accountant's role) only, checked on the server and audited (`admin-dashboard`). Moving it **back** re-opens filed months: allow only with a reason and tell the owner to inform the accountant. Set it after the accountant closes a month or files a return.
 
@@ -179,7 +236,7 @@ begin
   select b.code into code from branches b where b.id = p_branch;
   prefix := case p_type when 'receipt' then 'RCV'
             when 'supplier_invoice' then 'PIN' when 'supplier_payment' then 'PAY' when 'opening' then 'OPN'
-            when 'cheque_bounce' then 'CHB' else upper(left(p_type, 3)) end;
+            when 'cheque_bounce' then 'CHB' when 'deposit_forfeit' then 'FRF' else upper(left(p_type, 3)) end;
   return format('%s-%s-%s-%s', prefix, code, extract(year from p_date)::int, lpad(n::text, 6, '0'));
 end $$;
 ```
@@ -191,6 +248,7 @@ The counter row is updated inside the posting transaction, so a failed posting r
 ```sql
 create function ledger_sign(p_type text) returns int language sql immutable as $$
   select case p_type when 'invoice' then 1 when 'cheque_bounce' then 1 when 'refund' then 1
+                     when 'deposit_forfeit' then 1
                      when 'receipt' then -1 when 'credit_note' then -1
                      when 'supplier_invoice' then -1 when 'supplier_payment' then 1
                      else 0 end $$;
@@ -347,3 +405,84 @@ $$;
 3. With the owner's yes, on a copy first, then production after a fresh backup: create the ledger, post one `opening` document per customer for the agreed balance (dated the day before the switch), switch the code to post documents and update the cache atomically, set the lock date to the day before the switch.
 4. Remove the edit and delete routes for receipts; replace with cancel (reason, permission) and keep the old route answering 405 with a clear message until the screens are updated.
 5. Tests: two receipts posted in parallel for the same customer both count; cancel writes a reversal; a receipt dated in the locked period is refused.
+
+## 9. Money size: why `bigint` piasters, and reading them safely in JavaScript
+
+A Postgres `integer` (Prisma `Int`, int4) holds at most 2,147,483,647 piasters = **21,474,836.47 EGP**. One expensive car, a purchase order for three cars, a bank balance, the stock value or a year's sales total passes that, and posting fails with `integer out of range` (or the cached balance can't be updated). **Every amount, total, balance and cost column here is `bigint`** (Prisma `BigInt`). `int` is fine only for small things that can never add up (a quantity of phones, a discount percentage).
+
+Moving to `bigint` brings three JavaScript traps (the helper below was run in Node 24; the type facts were checked on Postgres 16):
+
+- **node-pg returns `int8` and `numeric` as strings.** `SUM(bigint)` is `numeric` and `COUNT(*)` is `bigint`, so both come back as strings too. `total += row.amount_piasters` then glues text: `"150000000" + "5000"` → `"1500000005000"`. Cast sums in SQL (`sum(amount_piasters)::bigint`, `count(*)::int`) so they arrive as `int8`, and parse `int8` once at startup: `pg.types.setTypeParser(20, (v) => BigInt(v))` (20 is `int8`; don't parse `numeric`, 1700, globally if other columns hold decimals).
+- **Prisma `BigInt` fields are JavaScript `bigint`.** `JSON.stringify` (and so `NextResponse.json`, `res.json`) throws `Do not know how to serialize a BigInt`, and `bigint + number` throws `Cannot mix BigInt and other types`. Check what your raw queries (`$queryRaw`) return in the project before relying on a type.
+- **Convert once, at the API boundary**, with one helper. `Number` is exact up to 9,007,199,254,740,991 piasters (about 90 trillion EGP), so it is safe for any real amount; the helper refuses instead of rounding silently. Don't patch `BigInt.prototype.toJSON` globally.
+
+```js
+// lib/erp/money.js — piasters arrive as bigint (Prisma BigInt), string (node-pg int8/numeric, SUM, COUNT) or number (int4)
+export function toPiasters(v) {
+  if (typeof v === 'bigint') return v;
+  if (typeof v === 'number' && Number.isSafeInteger(v)) return BigInt(v);
+  if (typeof v === 'string' && /^-?\d+$/.test(v)) return BigInt(v);
+  throw new TypeError(`not a whole number of piasters (${typeof v})`);   // "1500.50" (EGP in a numeric column) lands here on purpose
+}
+const MAX = BigInt(Number.MAX_SAFE_INTEGER);
+/** For JSON responses: an exact Number, or an error (send a string instead), never a rounded value. */
+export function piastersToNumber(v) {
+  const b = toPiasters(v);
+  if (b > MAX || b < -MAX) throw new RangeError('amount too large for a JS number; send it as a string');
+  return Number(b);
+}
+export const sumPiasters = (values) => values.reduce((s, v) => s + toPiasters(v), 0n);
+/** JSON.stringify(data, jsonMoney): bigint values become exact numbers */
+export const jsonMoney = (_key, v) => (typeof v === 'bigint' ? piastersToNumber(v) : v);
+```
+
+Tested: `sumPiasters(['150000000', '5000'])` → `150005000n` (raw `+` gives `'1500000005000'`); `JSON.stringify({ a: 1n })` throws and `JSON.stringify({ a: 1n }, jsonMoney)` → `{"a":1}`; `piastersToNumber(2n ** 53n)` throws, `piastersToNumber('2147483648')` → `2147483648`; `toPiasters('1500.50')` and `toPiasters(10.5)` throw. In Next.js return `new Response(JSON.stringify(data, jsonMoney), { headers: { 'content-type': 'application/json' } })`, or map amount fields with `piastersToNumber` in the response shape. Show EGP as `piasters / 100` only for display.
+
+## 10. Duplicate customers and suppliers, and merging them
+
+**What goes wrong:** the same customer exists as `01001234567` and `+201001234567`, or `ايمان على` and `إيمان علي`. Invoices and receipts are split across two accounts, one shows a debt and the other a credit for the same money, and aging chases someone who has paid. Asked to fix it, AI deletes the extra account (fails on foreign keys, or cascades and removes invoices) or edits posted documents one by one.
+
+**Prevent:** store the phone in E.164 and a normalized name (`search-engineer`'s Arabic rules). On create, warn when the phone or a similar name (`pg_trgm`) already exists; a unique index on the phone only where one phone really is one account.
+
+**Merge** is one owner-only server action in one transaction (`admin-dashboard` owns the permission and the audit row):
+- **Preview first:** document counts per table and both balances (counts and totals, no names), and the owner's yes.
+- A `party_merges` row is the merge document (from, into, reason, who). Every column that references the duplicate (documents, ledger rows, cheques, installment plans, purchase orders, units, reservations) is **re-pointed to the kept account**. Numbers, dates and amounts don't change, so every statement total stays the same; only the account they are listed under changes.
+- The duplicate is **never deleted**: `active = false`, `merged_into` = the kept account; old links redirect to it and search hides it.
+- **Both balances are recomputed from the ledger and checked**: the kept account's new balance must equal the two old balances added together, and `balance_mismatches` must be empty for both, or the whole merge rolls back (fix the mismatch first).
+- Rows in closed periods are re-pointed too (their dates and amounts don't change). Tell the accountant, since a filed customer statement now shows under the kept account. There is no automatic un-merge; that is why the preview comes first.
+
+```sql
+-- security definer: the app's role can't insert merge rows (§3), so only this function merges. Not search_path = ''
+-- here: the guard triggers it fires (guard_documents, is_merge_repoint, ...) use unqualified names and inherit it.
+-- grant execute on function merge_parties(bigint, bigint, text, uuid) to app_user;   -- owner-only: checked on the server
+create function merge_parties(p_from bigint, p_into bigint, p_reason text, p_user uuid) returns int
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare f parties; t parties; fk record; n int; moved int := 0; new_bal bigint;
+begin
+  perform 1 from parties where id in (p_from, p_into) order by id for update;    -- fixed order: no deadlock
+  select * into f from parties where id = p_from;
+  select * into t from parties where id = p_into;
+  if f.id is null or t.id is null then raise exception 'party not found' using errcode = 'P0001'; end if;
+  if f.kind <> t.kind then raise exception 'cannot merge a % into a %', f.kind, t.kind using errcode = 'P0001'; end if;
+  if not f.active or not t.active then raise exception 'both accounts must be active' using errcode = 'P0001'; end if;
+  insert into party_merges (from_party, into_party, reason, merged_by) values (p_from, p_into, p_reason, p_user);
+  -- every single-column foreign key to parties, including tables added later; the guards allow this one change (§3)
+  for fk in select c.conrelid::regclass as tbl, a.attname as col
+              from pg_constraint c join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+             where c.contype = 'f' and c.confrelid = 'parties'::regclass and cardinality(c.conkey) = 1
+               and c.conrelid not in ('parties'::regclass, 'party_merges'::regclass) loop
+    execute format('update %s set %I = $1 where %I = $2', fk.tbl, fk.col, fk.col) using p_into, p_from;
+    get diagnostics n = row_count;  moved := moved + n;
+  end loop;
+  select coalesce(sum(amount_piasters), 0) into new_bal from party_ledger where party_id = p_into;
+  if new_bal <> t.balance_piasters + f.balance_piasters then
+    raise exception 'balances did not add up (% vs % + %): fix the mismatch first', new_bal, t.balance_piasters, f.balance_piasters using errcode = 'P0001';
+  end if;
+  update parties set balance_piasters = new_bal where id = p_into;
+  update parties set balance_piasters = 0, active = false, merged_into = p_into where id = p_from;
+  if exists (select 1 from balance_mismatches where id in (p_from, p_into)) then raise exception 'balance check failed' using errcode = 'P0001'; end if;
+  return moved;
+end $$;
+```
+
+Tested: a customer with an invoice and a cheque under one account and a receipt under the duplicate, one document dated in the locked month; a direct `update documents set party_id = …` and `update party_ledger set party_id = …` are still refused, and so is changing an amount inside a merge's transaction even when the old and new amounts equal the two party ids; the merge moves every row, the kept account's balance equals the two old balances added together, the statement total is unchanged, `balance_mismatches` is empty, the duplicate is inactive with `merged_into` set; a duplicate supplier's approved purchase order and issued cheque are re-pointed too; merging a customer into a supplier and merging an already merged account are refused. A fake merge (a `party_merges` row written by hand, one posted invoice and its ledger row re-pointed, both caches adjusted) is refused at commit, and so is one that also marks the duplicate inactive but leaves a ledger row on it; deleting or editing a merge row is refused; the app's role gets `permission denied` on inserting into or truncating `party_merges`, while `merge_parties` called by that role still merges, including a receipt dated in the locked month. Columns that point to a party **without** a foreign key (another schema, a JSON field) aren't found by the loop: add the foreign key or list them in the function. A unique constraint that includes the party column (for example one open reservation per customer and car) can make the merge fail and roll back; resolve that case by hand first.

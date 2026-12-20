@@ -20,9 +20,7 @@ The SQL below was run on Postgres 16, including: the same cheque entered twice (
 - Daily due list by the **Cairo date** (cheques to deposit in the next N days); issued cheques (to suppliers) have their own list by due date so the bank account has the money.
 
 ```sql
--- needs documents-and-balances.md §2–5 (documents, party_ledger, post_document, settings, cairo_today)
-create function append_only() returns trigger language plpgsql as $$
-begin raise exception '% is append-only', tg_table_name using errcode = 'P0001'; end $$;
+-- needs documents-and-balances.md §2–5 (documents, party_ledger, post_document, settings, cairo_today, append_only)
 
 create table cheques (
   id               bigint generated always as identity primary key,
@@ -88,7 +86,7 @@ begin
     returning id into doc;
     perform post_document(doc, p_user);
   end if;
-  -- 'cleared': no customer effect (already reduced at receipt); the bank account gets the money (a bank ledger shaped like cash_movements)
+  -- 'cleared': no customer effect; if the business tracks the deposit account (ask), add a 'cheque_cleared' cash_move into it (banks-and-general-ledger.md §1)
 
   update cheques set status = p_to, endorsed_to = coalesce(p_endorse_to, endorsed_to) where id = p_id and status = c.status;
   insert into cheque_events (cheque_id, from_status, to_status, event_date, document_id, note, by_user)
@@ -103,7 +101,7 @@ select id, party_id, bank_name, cheque_no, amount_piasters, due_date
 
 Tested sequence for a 5,000.00 EGP cheque: receipt → balance 0; deposited → 0; bounced → 5,000.00 owed again (statement shows the bounce); bounced again → refused; re-deposited → 0; cleared → 0, and the original receipt is still there, posted, with its number.
 
-What the business may also need (ask, don't build by default): the bank account each cheque was deposited into; a "cheques under collection" money account and a movement when cleared (a bank-account ledger shaped like `cash_movements` in `stock-cash-and-reports.md`); cheques **issued** to suppliers with their own lifecycle (issued → presented → cleared / bounced).
+What the business may also need (ask, don't build by default): the bank account each cheque was deposited into and a movement into it when cleared (bank accounts in `banks-and-general-ledger.md`); cheques **issued** to suppliers with their own lifecycle (issued → presented → cleared / bounced).
 
 ## 2. Installment schedules (تقسيط) the business runs itself
 
@@ -275,7 +273,7 @@ begin
 end $$;
 ```
 
-Prisma: model the amounts as `BigInt` or `Int` (piasters; `Int` is fine below ~21 million EGP per row) and `due_date` as `DateTime @db.Date`; read and write due dates as `'YYYY-MM-DD'` strings at the edges. Never `Float` or `Decimal` converted with `Number()` and `toFixed`.
+Prisma: model the amounts as `BigInt` (piasters; `Int` tops out at 21,474,836.47 EGP and plan totals for cars pass it; see `documents-and-balances.md` §9) and `due_date` as `DateTime @db.Date`; read and write due dates as `'YYYY-MM-DD'` strings at the edges. Never `Float` or `Decimal` converted with `Number()` and `toFixed`.
 
 ### Fixing existing schedules (read-only first)
 

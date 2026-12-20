@@ -134,7 +134,7 @@ It runs each test with and without the skill and writes a report under `evals/re
 | `SKILL.md` | The skill itself: instructions Claude follows |
 | `scripts/find-missing-indexes.sql` | Read-only query to find missing indexes (Postgres) |
 | `scripts/*.mysql.sql`, `*.sqlserver.sql`, `*.mongodb.js` | The same kind of read-only audit for MySQL, SQL Server and MongoDB |
-| `references/stacks.md` | How to apply the rules in Prisma, Drizzle, MySQL, SQL Server and MongoDB |
+| `references/stacks.md` | How to apply the rules in Prisma, Drizzle, MySQL, SQL Server and MongoDB, plus backfilling old Mongo documents after a schema change |
 | `references/load-testing.md` | Load tests: users → requests per second, safe setup, a k6 script, what breaks first, when a load balancer helps |
 | `references/web-vitals.md` | INP, CLS, JavaScript weight, third-party scripts (pixels, tag managers, chat widgets), fonts and data saver on budget phones |
 | `README.md` | This file, for people; Claude doesn't need it |

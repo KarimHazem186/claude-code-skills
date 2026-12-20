@@ -1,6 +1,6 @@
 # Exposure and platform
 
-Read this when a table, page, file or function is readable without login or by every user (public profiles, store pages, reviews, guest order status, invoices, share links), when adding database functions (RPC), uploads or storage buckets, when the app uses Firebase, when it fetches URLs that users give it, when writing `'use server'` files, CORS settings or Supabase Realtime channels, or in an audit's dependency check.
+Read this when a table, page, file or function is readable without login or by every user (public profiles, store pages, reviews, guest order status, invoices, share links), when adding database functions (RPC), uploads or storage buckets, when the app uses Firebase, when it fetches URLs that users give it, when writing `'use server'` files, CORS settings or Supabase Realtime channels, when an outside tool (n8n, Zapier, a POS) needs access, when adding Google Maps or Places, or in an audit's dependency check.
 
 ## 1. A public read exposes every column
 
@@ -109,6 +109,11 @@ export async function cleanPhoto(buf) {            // buf: the upload, after det
 - **Public buckets get no `select` policy on `storage.objects`.** Public URLs work without one, and a select policy lets anyone **list** every file name (which often contain names, IDs or order numbers).
 - **Signed URLs last minutes, not days:** `createSignedUrl(path, 60)` (seconds) when the page opens the file. A signed URL valid for a year is a public link.
 - ID cards, prescriptions, receipts and contracts always go in a private bucket with owner-scoped policies.
+- **Direct-to-storage uploads: the limit lives at the storage side.** To avoid the serverless body limit, the browser often uploads straight to storage and your server never sees the bytes, so a check in the browser (or a `maxSize` prop) is all that stands between you and a 5 GB file or someone hosting their files on your account. Enforce it where the file lands:
+  - **Supabase Storage:** set the bucket's file size limit and allowed MIME types (dashboard bucket settings, or `createBucket(name, { public: false, fileSizeLimit: '5MB', allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp'] })`; check the current docs for your plan's maximum). Let the server choose the path after auth with `createSignedUploadUrl(path)`; the browser uploads with `uploadToSignedUrl(path, token, file)`.
+  - **S3 / R2-style storage:** a presigned **POST** with a `content-length-range` condition and a fixed key (a presigned PUT has no size condition unless you sign the length).
+  - **Cloudinary:** signed uploads only in production: your server creates the signature after auth, for the folder, public id and allowed formats it chooses. An **unsigned preset** can be used by anyone who reads it from the page. Check the current Cloudinary docs for size limits on uploads.
+  - Before attaching the uploaded object to a record, check its stored size and type on the server (object metadata, and the first bytes for anything served back), and clean up objects that were never attached.
 
 ## 5. Firebase: the rules are the RLS
 
@@ -285,3 +290,59 @@ with check (
 ```
 
 Test it like any RLS: a second account that is not a member subscribes to the same topic and must get nothing. Never put personal data in a channel name.
+
+## 11. Outside tools (n8n, Zapier, Make, a POS, scripts): their own scoped key
+
+The quick way is pasting `SUPABASE_SERVICE_ROLE_KEY` (or the DB owner's connection string) into the n8n Supabase/Postgres node. That key skips RLS and every rule the app enforces (server totals, stock, posted-document locks, the audit log), and anyone with editor access to the tool can read it. One shared `API_KEY` env var is the next mistake: it never expires, can't be revoked for one caller, and every action is logged as nobody.
+
+Instead, pick one:
+
+- **A scoped app route with a per-caller API key** (the default). The route calls the same server functions the UI uses, so every rule still applies. Each caller gets its own key: a name ("n8n orders sync"), scopes (only the actions it needs, e.g. `orders:read`), the key stored as a hash and shown once, `last_used_at`, and revoke. Its writes go to the audit log as that key, and it has its own rate limit.
+
+```sql
+create table api_keys (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  key_hash text not null unique,
+  prefix text not null,                    -- first characters, to recognise the key in the list
+  scopes text[] not null,                  -- e.g. {orders:read}
+  created_by uuid not null,
+  last_used_at timestamptz,
+  revoked_at timestamptz
+);
+alter table api_keys enable row level security; -- no policies: only server code reads it
+```
+
+```js
+import crypto from 'node:crypto';
+
+export function newApiKey() {
+  const key = 'myshop_' + crypto.randomBytes(32).toString('base64url'); // shown to the owner once
+  return { key, hash: hashKey(key), prefix: key.slice(0, 12) };          // store hash + prefix only
+}
+export function hashKey(key) {
+  return crypto.createHash('sha256').update(key).digest('hex');           // random 256-bit key: a fast hash is fine
+}
+export async function requireApiKey(req, action, db) {
+  const m = /^Bearer (myshop_[A-Za-z0-9_-]{43})$/.exec(req.headers.get('authorization') ?? '');
+  if (!m) return null;                                                     // → 401
+  const row = await db.findKeyByHash(hashKey(m[1]));                       // unique index on key_hash
+  if (!row || row.revoked_at || !row.scopes.includes(action)) return null; // → 401/403
+  await db.touch(row.id);                                                  // last_used_at = now()
+  return row;                                                              // row.name goes into the audit log
+}
+```
+
+  Tested with node: a valid key with the scope passes; the same key for another action, an unknown key, a missing header and a revoked key return `null`.
+- **A dedicated database role** when the tool must talk to the database (reports, a BI tool): a login role with `select` (or `execute` on a few functions) on only the tables it needs, never the owner, `postgres` or `service_role`. Writes go through functions that apply the same checks as the app.
+
+In n8n, keep the key in n8n's credentials store, not in a node's text field. If the service-role key was already pasted into a tool, rotate it (the user's step in the Supabase dashboard) and update the app's own env.
+
+## 12. Google Maps and Places keys
+
+The browser key (`NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`) is public by design: anyone can copy it from the page. Unrestricted, it gets used on other sites and billed to the owner's card. The user's steps in Google Cloud Console:
+
+- **Restrict the browser key by HTTP referrer** (`https://myshop.example/*`, `https://www.myshop.example/*`; localhost only on a separate dev key) **and by API** (only the ones used, e.g. Maps JavaScript API and Places API). A mobile app gets its own key restricted to the Android package / iOS bundle id. A server key (geocoding, distance) is server-only, never `NEXT_PUBLIC_`, and restricted by IP where the host has fixed IPs.
+- **Set a daily quota cap per API and a billing budget alert.** A budget alert only emails; the quota cap is what stops the spending.
+- **Places Autocomplete with session tokens:** one token per search session (created when the user starts typing, ended when they pick a place), so the keystrokes and the place details are billed as one session instead of per request. Debounce input, restrict to Egypt (`componentRestrictions: { country: 'eg' }` or the newer API's equivalent), and request only the fields needed. Check the current Google docs for pricing and the exact option names, which changed with the new Places API.
+- Cache geocoding and distance results per address or pin on the server instead of calling them on every cart render (store the result with the address).

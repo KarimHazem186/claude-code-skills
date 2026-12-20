@@ -123,11 +123,11 @@ devops-engineer/
 ├── references/
 │   ├── hosting.md              hosting families, rough costs, decision guide, platform limits, databases
 │   ├── recipes.md              Dockerfiles, Compose, Caddy/Nginx, maintenance page, GitHub Actions/GitLab CI, VPS setup, DNS
-│   ├── push-to-deploy.md       git push → live for every platform and stack, deploy script, zero-downtime switch modes, migrations per ORM, managed DBs, secrets during deploys
+│   ├── push-to-deploy.md       git push → live for every platform and stack, deploy script, zero-downtime switch modes, migrations per ORM, generated-SQL review (renames, required fields, enums), reference data and the first owner, managed DBs, secrets during deploys
 │   ├── time-and-timezones.md   UTC servers, DB time types, business-zone day boundaries, cron/timers/schedulers and DST, log/backup timestamps, Docker
 │   ├── n8n-workflows.md        reviewing n8n/Make/Zapier workflows and templates before running them: data sent elsewhere, open webhooks, caller-controlled IDs, shell/SQL from input, AI with write tools, retired APIs, duplicates
 │   ├── logs-and-traffic.md     disk full, nginx log format with timings, real client IP behind Cloudflare, reading traffic, bots and rate limits, alerts on change, log privacy
-│   ├── operations.md           monitoring and alerts, log/error floods, backups (incl. Supabase Storage), restore drill, undoing a bad write, Sheets/Excel exports, safe deploys, incidents, runbook, orphaned uploads
+│   ├── operations.md           monitoring and alerts, log/error floods, backups (incl. Supabase Storage), restore drill, undoing a bad write, Sheets/Excel exports, safe deploys, incidents, runbook, orphaned uploads, pruning operational tables
 │   └── owner-accounts.md       the owner's checklists: domain renewal and registrar lock, accounts owned by the business with 2FA and recovery codes, spend limits, things that expire
 ├── templates/
 │   ├── github-actions-deploy-vps.yml   push to main → checks → build in CI → SSH switch (or build on server, or Docker/GHCR)

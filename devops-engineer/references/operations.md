@@ -1,6 +1,6 @@
 # Operations: monitoring, logs, alerts, backups, recovery, runbook
 
-Read this before setting up monitoring, alerts, log or error-tracking limits, backups, file storage cleanup or zero-downtime deploys, and in Review and Incident modes.
+Read this before setting up monitoring, alerts, log or error-tracking limits, backups, file storage cleanup, pruning operational tables or zero-downtime deploys, and in Review and Incident modes.
 
 ---
 
@@ -296,3 +296,53 @@ console.log(`deleted ${paths.length} orphaned files`);
 ```
 
 Other storage (S3, R2, local disk on a VPS): the same idea; list the keys, compare with the paths in the database, delete in batches, log the counts. Files on a VPS disk also count toward the disk alert.
+
+## 11. Operational tables that grow forever
+
+Some tables get a row per request, webhook, message or job and are never read again after a few days: `webhook_events` (processed), `notification_logs` / `messages`, `idempotency_keys`, rate-limit rows, `job_runs`, the app's own `sessions` table, AI chat logs, events tracked into the database. Nobody prunes them, so on a small plan (Supabase free has a small database limit; check the current plan) they fill the disk in months, backups and restore tests get slow, and nobody can tell whether the orders or the logs ate the space.
+
+1. **A retention period per table, decided when the table is created** and confirmed with the owner (with `privacy-legal` for tables holding personal data), written next to it in the migration or the runbook. The first run on production is a dry-run count (`select count(*) … where <same condition>`) shown to the owner; the delete job is switched on only after the owner says yes:
+
+| Table | Typical retention | Why |
+|---|---|---|
+| Processed webhook events, idempotency keys | 30–90 days, longer than the provider's retry window | A late retry must still be recognised as a duplicate |
+| Rate-limit counters | Hours | Only the current window matters |
+| Notification / message logs | 90 days to 1 year | Support questions ("did the SMS go out?"); they hold phones and emails, so the period is also `privacy-legal`'s |
+| Job runs, cron history | 30 days | Debugging recent failures |
+| The app's own sessions table | A few days after expiry | Expired rows are useless (Supabase Auth manages its own tables: don't delete from `auth.*` by hand) |
+| Audit log, orders, invoices, ledger | **Not pruned here** | Business and legal records (`admin-dashboard`, `erp-engineer`, the accountant) |
+
+2. **Delete in batches, on a schedule, in a quiet hour.** One `DELETE` of a million rows holds locks, bloats the table and can time out. Delete a few thousand rows per run and run it often enough to keep up, at a time outside local 00:00–03:00 (the shared rule) and outside the backup window. Make sure the column you filter on is indexed (`received_at`, `created_at`, `expires_at`).
+
+```sql
+-- One batch: run every 10 minutes between 03:00 and 04:59 UTC (05:00–06:59 Cairo in winter, 06:00–07:59 in summer time)
+delete from webhook_events
+where id in (
+  select id from webhook_events
+  where processed_at < now() - interval '90 days'
+  order by id
+  limit 5000
+);
+
+-- On Supabase / Postgres with pg_cron (schedules are in UTC unless cron.timezone is set; check the current docs):
+select cron.schedule(
+  'prune-webhook-events',
+  '*/10 3-4 * * *',
+  $$delete from webhook_events where id in (
+      select id from webhook_events where processed_at < now() - interval '90 days' order by id limit 5000)$$
+);
+```
+
+   Without `pg_cron`, the same statement runs from the app's worker or cron (one worker, not every instance). Log the deleted count; alert if a job keeps hitting the batch limit (it isn't keeping up) or stops running (heartbeat).
+3. **See which tables are big**, monthly and whenever the database-size alert fires:
+
+```sql
+select relname, pg_size_pretty(pg_total_relation_size(relid)) as size
+from pg_statio_user_tables
+order by pg_total_relation_size(relid) desc
+limit 10;
+```
+
+   Deleting rows frees space for new rows but usually doesn't shrink the file on disk; `VACUUM FULL` does, but it locks the table: only in a planned window with the owner's yes.
+
+Tested on Postgres 16: the batch delete removes at most the limit per run, and the size query lists the biggest tables. The `cron.schedule` call was not run here (no pg_cron in the test image).

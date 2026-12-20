@@ -14,7 +14,7 @@ create table balance_entries (               -- append-only: no update/delete ro
   customer_id uuid not null references customers,
   wallet text not null check (wallet in ('credit', 'points')),   -- credit in piasters, points as whole points
   kind text not null check (kind in ('grant', 'earn', 'spend', 'expire', 'earn_reversal', 'spend_return', 'gift_redeem')),
-  amount int not null,                       -- + adds, − removes
+  amount bigint not null,                    -- + adds, − removes
   order_id uuid references orders,
   return_id uuid references return_requests, -- set on spend_return / earn_reversal for a partial return
   reason text, actor_id uuid,                -- staff grants need a reason (audit via admin-dashboard)
@@ -29,7 +29,7 @@ create unique index balance_once_per_return on balance_entries (return_id, walle
 create table customer_balances (             -- the fast number; always equals the sum of entries
   customer_id uuid not null references customers,
   wallet text not null,
-  balance int not null default 0 check (balance >= 0),
+  balance bigint not null default 0 check (balance >= 0),
   primary key (customer_id, wallet)
 );
 ```
@@ -49,7 +49,7 @@ select customer_id, wallet, 'spend', -$3, $4 from u;   -- 0 rows inserted → no
 Prisma: `updateMany({ where: { customerId, wallet, balance: { gte: x } }, data: { balance: { decrement: x } } })` and check `count === 1`. Mongoose: `findOneAndUpdate({ customerId, wallet, balance: { $gte: x } }, { $inc: { balance: -x } }, { session })` and check it isn't null. Supabase: a Postgres function called with `rpc()` (like `place_order`), with no customer UPDATE policy on `customer_balances`. **Never trust a `useCredit` amount from the body beyond "use my credit": the server decides how much**, capped by the order total in `computeTotals`.
 
 - **Credit used is a payment method, not a discount**: the order line prices and VAT stay the same; the amount due drops. (Ask the accountant if the shop is VAT-registered and sells gift cards, since tax on gift cards can differ from tax on goods.)
-- A nightly check: `customer_balances.balance = sum(balance_entries.amount)` per customer and wallet; alert on any difference.
+- A nightly check: `customer_balances.balance = sum(balance_entries.amount)` per customer and wallet; alert on any difference. The columns are `bigint`: node-pg returns them (and `sum()`) as strings, so convert with `BigInt(row.balance)` before adding in JS, never `a + b` on the raw values (Prisma returns `BigInt` already).
 
 ## 2. Undo exactly once
 
@@ -64,7 +64,7 @@ Inside the cancel / return / refund transition that already runs once (pricing-s
 
 - **Long, random codes**: 16+ characters from a no-confusion alphabet (no 0/O, 1/I), shown in groups (`95C7-BGZL-JAVW-XPXK`). Never sequential, never short.
 - **Store only a hash of the code** (`sha256` of the normalized code) plus the last 4 characters for display, so a database leak doesn't hand out spendable codes.
-- `gift_cards(id, code_hash unique, last4, currency, initial int, balance int check (balance >= 0), expires_at, status)`. Redeem or spend with the same atomic conditional update (`… where code_hash = $1 and status = 'active' and balance >= $2`).
+- `gift_cards(id, code_hash unique, last4, currency, initial bigint, balance bigint check (balance >= 0), expires_at, status)`. Redeem or spend with the same atomic conditional update (`… where code_hash = $1 and status = 'active' and balance >= $2`).
 - **Rate-limit the redeem/check endpoint** per IP and per account (e.g. 5 tries per minute, a lock after 20 failures in a day) and give the same answer for "wrong code" and "used code".
 - Expiry and what happens to an unused balance are terms the owner sets; check them against consumer law with `privacy-legal` before printing them on the card.
 

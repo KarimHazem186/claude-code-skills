@@ -1,6 +1,6 @@
 # Accounts and sessions
 
-Read this when building or reviewing signup, login, password reset, magic links, email or phone change, social login (Google, Facebook, Apple), invites, custom JWT, or phone-OTP accounts, a redirect after login (`?next=`), logout or account switching on a shared device, or when an account was taken over.
+Read this when building or reviewing signup, login, password reset, magic links, email or phone change, social login (Google, Facebook, Apple), invites, custom JWT, or phone-OTP accounts, a redirect after login (`?next=`), logout or account switching on a shared device, Google sign-in branding (consent screen, custom auth domain), or when an account was taken over.
 
 Setting names in the Supabase dashboard change over time. The steps below say what to look for; check the current Supabase docs for the exact place. Changing these settings is the user's step.
 
@@ -135,3 +135,12 @@ export async function logout({ supabase, queryClient, posthog }) {
 - **Keep personal data out of persistent storage** where possible: a cart can hold product ids and quantities, not the customer's name, phone and address. Tokens follow the auth library's defaults (HttpOnly cookies on the web).
 - **Verify:** sign in as user A, open orders and the cart, log out, sign in as user B on the same tab: B sees none of A's data, and the Back button after logout shows the login page, not A's page.
 - Mobile (Expo) logout is `mobile-engineer`'s; the "log out" button and its wording are `ux-designer`'s.
+
+## 9. Google sign-in shows `<project>.supabase.co`
+
+With Supabase Auth, Google's account chooser says "Continue to abcdxyz.supabase.co" (the callback runs on the Supabase project URL). Egyptian users don't recognise it, abandon signup or report it as phishing. All of these are the user's steps in the dashboards:
+
+- **Google Cloud OAuth consent screen** (Google Auth Platform → Branding in the current console): app name, logo, support email, the app's home page, privacy policy and terms links, the authorized domains (the app's domain and the Supabase domain), then publish the app to **Production** (in "Testing" only listed test users can sign in). Adding a logo or changing branding can need Google's brand verification, which takes days: do it well before launch.
+- **Show the app's own domain:** Supabase's custom domain (for example `auth.myshop.example`) moves the auth callback to the app's domain. It is a paid add-on on some plans: check the current Supabase docs and pricing. After it is active, add the new callback URL (`https://auth.myshop.example/auth/v1/callback`) to the Google OAuth client's authorized redirect URIs and keep the old one until every client is updated.
+- If neither is done, say so knowingly in the launch notes rather than leaving it to surprise users.
+- **Verify:** sign in with Google from a private window on a phone: the screen shows the app's name and logo (and the app's domain if the custom domain is set).

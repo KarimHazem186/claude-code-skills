@@ -15,7 +15,7 @@ Read this before building or reviewing an admin list or data table, an admin sea
 - **TanStack Table** in manual mode: `manualPagination: true`, `rowCount` (or `pageCount`), `state.pagination` + `onPaginationChange`, and `manualSorting` / `manualFiltering` when the server sorts and filters. MUI DataGrid: `paginationMode="server"`, `rowCount`. Check current docs for your version.
 - **Indexes** for the admin's common filters (`orders(status, created_at desc)`, `orders(customer_id, created_at desc)`, branch first at Operations level) → `speed-engineer`.
 - **Search box:** debounced, server-side, Arabic normalization and trigram/full-text matching → `search-engineer`. Admin search never returns columns the role can't see.
-- **Role-aware columns:** a cashier's orders list doesn't include customer emails or profit; build the `select` from the role.
+- **Role-aware columns:** a cashier's orders list doesn't include customer emails or profit; build the `select` from the role. The same hidden fields are removed from detail APIs, search, audit diffs, prints and exports (access-and-roles.md §2a).
 - **Loading:** skeleton rows, keep the old page visible while the next loads; empty state ("No orders today"), error state with retry.
 
 ## 2. Exports

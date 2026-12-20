@@ -95,7 +95,7 @@ The blind grader preferred the skill's answer in 4 of 5; the roles case was a ti
 admin-dashboard/
 ├── SKILL.md                              rules, questions, admin levels, modes, self-check
 ├── references/
-│   ├── access-and-roles.md               where checks must live in Next.js, the guard helper, permission matrix, role rules, Auth.js / Supabase / Prisma / Mongoose notes, staff sign-in, safe "view as customer"
+│   ├── access-and-roles.md               where checks must live in Next.js, the guard helper, permission matrix, hidden fields per role (cost, margin) in every output, role rules, Auth.js / Supabase / Prisma / Mongoose notes, staff sign-in, safe "view as customer"
 │   ├── audit-and-dangerous-actions.md    audit log table, same-transaction writes, append-only protection, viewer, activity timeline, refunds, cancels, bulk actions, settings history, read log for patient files, published grades, moderation queue
 │   └── tables-exports-kpis.md            server-side tables, exports accountants can sum, Arabic file names, KPIs in the business time zone, keeping the admin private, phone and RTL, live order screens
 └── scripts/

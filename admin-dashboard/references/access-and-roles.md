@@ -52,6 +52,34 @@ export async function requirePermission(permission: Permission) {
 - **No mass assignment:** whitelist the fields an endpoint may change (`z.object({ name, phone }).strict()` or pick), never `data: { ...req.body }` / `findByIdAndUpdate(id, req.body)`. A role change is its own endpoint with its own permission (`staff.changeRole`) and the role rules below.
 - Return only the columns the screen needs (Prisma `select`/`omit`, Supabase `select('id,name')`, Mongoose `.select('-passwordHash')`); never send password hashes, reset tokens or OTPs to the client.
 
+## 2a. Hidden fields (purchase cost, margin): removed on the server in every output
+
+"Sales reps don't see purchase cost" is usually done by removing the column from the list, while the cost still reaches them through the detail API, global search, margin or gross profit (price − margin = cost), the audit trail's before/after values, journal lines (cost of sales), the print/PDF view and exports. Hiding is a server rule:
+
+- **One map of hidden fields per role and entity**, next to the permission matrix, used by every query and output: the list and detail `select`, search results, KPI and profit cards, audit before/after, prints, PDFs and exports. Also hide what the field can be **derived from** (margin, profit, cost-of-sales lines).
+- Build the `select` from the role where you can (the field never leaves the database); run `redact()` on anything assembled afterwards (audit entries, snapshots stored as JSON, export rows).
+
+```ts
+// lib/auth/hidden-fields.ts: next to permissions.ts
+const HIDDEN: Record<string, Record<string, string[]>> = {
+  sales:   { product: ['purchaseCost', 'margin', 'grossProfit', 'supplierPrice'] },
+  cashier: { product: ['purchaseCost', 'margin', 'grossProfit', 'supplierPrice'], order: ['profit'] },
+};
+export function redact<T extends Record<string, unknown> | null>(role: string, entity: string, obj: T): T {
+  const hidden = HIDDEN[role]?.[entity] ?? [];
+  if (!hidden.length || obj == null) return obj;
+  const out: Record<string, unknown> = { ...obj };
+  for (const f of hidden) delete out[f];
+  return out as T;
+}
+export function redactAuditDiff<E extends { before: any; after: any }>(role: string, entity: string, e: E): E {
+  return { ...e, before: redact(role, entity, e.before), after: redact(role, entity, e.after) };
+}
+```
+
+  Tested with node (JS version): a sales rep's product loses `purchaseCost` and `margin`; an owner's is returned unchanged; an audit diff of a cost change shows the sales rep an empty before/after (the entry still shows who changed the product and when).
+- **Test as that role against the API**, not the UI: call the detail route, search, the audit timeline and the export with a sales rep's session and search the JSON/CSV for the cost value.
+
 ## 3. The permission matrix
 
 One file, roles from real jobs, permissions named `area.action`. Show it to the owner as a table: in Plan mode, or when the jobs are unknown, ask before building; when the user named the jobs (or in Fix mode), build with this default, mark the table "assumed, confirm or change", and adjust afterwards.
@@ -109,7 +137,7 @@ The mechanics are `security-engineer`'s; make sure the admin uses them:
 - Lockout or growing delay after repeated failures, a rate limit on the staff login route, a generic error message.
 - Staff sessions shorter than customers' (e.g. 8–12 hours, idle timeout), "sign out everywhere" on role change, password reset or removal.
 - No shared logins ("cashier@" used by three people): every person their own account, or the audit log means nothing.
-- **Seeds:** the first owner comes from env vars (`OWNER_EMAIL`, a one-time invite link) or a placeholder `owner@example.com` with a forced reset; never a real email or a password like `admin123` in code.
+- **Seeds:** the first owner comes from env vars (`OWNER_EMAIL`, a one-time invite link) or a placeholder `owner@example.com` with a forced reset; never a real email or a password like `admin123` in code. Creating the first owner on production (a one-off script or an invite, never a hard-coded password, refused if an owner exists) is in `devops-engineer` push-to-deploy.md §6.
 
 ## 7. "View as customer" (impersonation)
 

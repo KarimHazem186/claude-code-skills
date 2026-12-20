@@ -1,6 +1,6 @@
-# Account deletion, data export, retention jobs, consent records, PII in logs and the breach note
+# Account deletion, data export, retention jobs, consent records, PII in logs, the breach note and a business customer leaving a SaaS
 
-Read this before building or reviewing account deletion or data export, answering "a customer asked us to delete her data", writing retention/cleanup jobs, adding marketing consent or consent records, cleaning personal data out of logs, analytics or AI prompts, when writing the breach response note, for clinic records, children's data and live location, and before copying production data to a laptop, dev or staging. Deadlines and duties come from `laws-and-duties.md`; don't invent them here.
+Read this before building or reviewing account deletion or data export, answering "a customer asked us to delete her data", writing retention/cleanup jobs, adding marketing consent or consent records, cleaning personal data out of logs, analytics or AI prompts, when writing the breach response note, for clinic records, children's data and live location, before copying production data to a laptop, dev or staging, and when a business customer leaves a multi-tenant SaaS (export, grace period, deletion, what the platform keeps). Deadlines and duties come from `laws-and-duties.md`; don't invent them here.
 
 ---
 
@@ -133,3 +133,15 @@ To "reproduce a bug" or "get realistic data", the AI may restore a production `p
 - **Don't copy a production dump to a laptop or a dev project by default.** If real data is needed to reproduce a bug (`production-debugger`), export only the rows involved, anonymize names, phones, emails and addresses first, keep the file out of git (and out of the chat and AI prompts), and delete it afterwards. Ask the user before any export from production.
 - **A staging copy of production** (when the team really needs one) is anonymized as it is made, has the same access limits as production, and has messaging switched to test mode or a sandbox so no customer gets a message (`notifications-engineer`).
 - If real personal data was already copied (a dump on a laptop, rows in a committed seed file), say so plainly: delete the copies, remove the file from git history if it was pushed (`security-engineer` handles history cleanup), and check whether it counts as a breach (§6) with the user.
+
+---
+
+## 10. A business customer leaves your SaaS
+
+When the app is a platform for other businesses (clinics, shops, schools), the data of **their** customers (patients, buyers, students) is theirs: they are the controller and the platform is their **processor**. When one of them cancels, the platform owes them their data back and then owes their customers the deletion. The technical flow (export job, suspended state, deletion across tables and storage) is in `system-designer` (references/multi-tenant.md, "A shop leaves").
+
+- **Say it in the terms (B2B section) before the first customer signs:** what the export contains and in which formats (CSV per table, plus their uploaded files; JSON for anything nested), how long the grace period is after cancellation or non-payment (e.g. 30–90 days), that the data is deleted after it, and when backups age out (e.g. 30 days later). A data processing agreement for business customers who ask for one (EU customers will) is a lawyer's text; flag it, don't invent it.
+- **Export before deletion, always offered.** The business may need its own records for its tax and medical duties (sales invoices, patient files): that is why it gets everything first, and why the platform doesn't decide on its behalf which of its customers' records to keep.
+- **What the platform itself keeps after deletion:** its own records about the business as a customer (the subscription invoices it issued, payments, the contract, the cancellation and the deletion log entry), for the period the accountant gives. Not the business's customers' personal data.
+- **Individual requests in between:** if one of the business's customers asks the platform directly to delete their data, pass it to the business (the controller) and help it act; don't silently ignore it or decide alone (state this in the terms).
+- After deletion, send the business a short confirmation: what was deleted, the date, and when backups expire.

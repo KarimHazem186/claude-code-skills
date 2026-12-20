@@ -80,8 +80,8 @@ This skill reduces common mistakes. It is not a penetration test and doesn't mak
 | File | Purpose |
 |---|---|
 | `SKILL.md` | The skill itself: instructions Claude follows |
-| `references/accounts-and-sessions.md` | Open signup, email/phone/password changes, unverified emails, sessions and custom JWT, reset-link poisoning, redirect after login (`?next=`), recycled phone numbers, clearing the browser on logout and account switch |
-| `references/exposure-and-platform.md` | Public reads exposing every column, token links for guest pages, function grants, upload and storage checks, EXIF/GPS stripping, Firebase rules, framework advisories and npm installs, `'use server'` exports, CORS, Supabase Realtime private channels, SSRF code |
+| `references/accounts-and-sessions.md` | Open signup, email/phone/password changes, unverified emails, sessions and custom JWT, reset-link poisoning, redirect after login (`?next=`), recycled phone numbers, clearing the browser on logout and account switch, Google consent screen and custom auth domain |
+| `references/exposure-and-platform.md` | Public reads exposing every column, token links for guest pages, function grants, upload and storage checks, direct-to-storage upload limits, EXIF/GPS stripping, Firebase rules, framework advisories and npm installs, `'use server'` exports, CORS, Supabase Realtime private channels, scoped API keys for n8n and other outside tools, Google Maps key restrictions, SSRF code |
 | `references/app-types.md` | Tested SQL for school guardian links, marketplace phone reveal with leads and limits, driver live-location visibility, server-graded quizzes, course video access and account sharing |
 | `scripts/audit-access.sql` | Read-only query to find access-control holes |
 | `evals/` | Test prompts with small fake projects and pass/fail checks |

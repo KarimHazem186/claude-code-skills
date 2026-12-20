@@ -116,7 +116,7 @@ Short rules here. Flows and code are in [references/flows.md](references/flows.m
 
 **Do:**
 - **The server computes the total from the database** (product prices, quantities, coupon rules, shipping, VAT) inside the order-creation step; the client sends only ids and quantities. Store the computed line items on the order (price at time of purchase).
-- **Money as integer minor units** (piasters/cents: `Int`/`BigInt`, `amount_cents`) or `Decimal`/`numeric`, **never `Float`/`real`/`double`**. **Store the currency with every amount.** Charging in a currency other than the price list's: store the charged currency, amount and rate on the order at creation, refund in the charged currency and amount, and report in one base currency with the stored rate ([references/flows.md](references/flows.md) §3a).
+- **Money as integer minor units** (piasters/cents: `Int`/`BigInt`, `amount_cents`; `Int`/`int4` tops out at 21,474,836.47 EGP, so `BigInt`/`bigint` for totals, balances and sums, serialization per `erp-engineer`) or `Decimal`/`numeric`, **never `Float`/`real`/`double`**. **Store the currency with every amount.** Charging in a currency other than the price list's: store the charged currency, amount and rate on the order at creation, refund in the charged currency and amount, and report in one base currency with the stored rate ([references/flows.md](references/flows.md) §3a).
 - One rounding rule, in one function (e.g. round half up per line, then sum), and VAT/fees shown clearly before payment. Who pays the gateway fee is a business decision; ask.
 - Send the provider exactly the amount stored on the order, in the units it expects (Paymob uses `amount_cents`; check each provider).
 
@@ -145,6 +145,7 @@ Short rules here. Flows and code are in [references/flows.md](references/flows.m
   - Compare with a constant-time function (check lengths first). Secrets come from env, server only.
 - **Idempotent:** store the provider transaction/event id with a **unique constraint**; a repeat delivery returns 2xx and does nothing. Store every verified event with its result for debugging; for rejected deliveries log only a few fields (time, reason, provider id), not the whole payload, so junk requests can't fill the database.
 - **Out of order and retries:** only move forward in the state machine (a late "pending" never overwrites "paid"); check the event's amount and currency match the order before marking paid.
+- **The callback URL is never redirected:** don't rely on a provider following a 3xx on a POST (Stripe doesn't; most fail the delivery). Exclude the webhook routes from the middleware/proxy matcher (next-intl `/ar` prefix, auth sending to `/login`), register the exact final URL (apex vs `www`, `https`, trailing slash), and check with `curl -i` that it reaches the handler, not a 301/307/308 ([references/flows.md](references/flows.md) §5a).
 - **Return 2xx fast:** verify, store, update the order in one short transaction. On serverless, don't do slow work after responding: queue it or let a job pick it up. Emails and fulfilment happen after the state change, not inside the provider's timeout.
 
 **Verify:** a request with a wrong HMAC/signature gets 401 and changes nothing; replaying the same valid event twice changes the order once; the raw events table shows each delivery.
@@ -223,7 +224,7 @@ Short rules here. Flows and code are in [references/flows.md](references/flows.m
 4. **Stop and ask which fix to start with.** Change nothing until the user confirms.
 
 ### Fix
-1. **Walk the chain:** did the provider charge (dashboard)? → did it call the callback (dashboard callback logs, your raw events table, server logs)? → is the URL right and reachable (production URL, not localhost; no auth middleware or redirect on it)? → does verification pass (right secret, right fields, raw body)? → does the handler find the order (reference id) and is the transition allowed? → did the update commit?
+1. **Walk the chain:** did the provider charge (dashboard)? → did it call the callback (dashboard callback logs, your raw events table, server logs)? → is the URL right and reachable (production URL, not localhost; no auth or locale middleware or redirect on it: `curl -i`, §5a of flows.md)? → does verification pass (right secret, right fields, raw body)? → does the handler find the order (reference id) and is the transition allowed? → did the update commit?
 2. Fix the cause in code, without weakening verification to "make it work".
 3. **Repair the affected orders** by querying the provider server-side for each (or the reconciliation job), not by flipping them to paid by hand; refund real duplicates through the provider.
 4. Add what would have caught it: raw event log, alert on webhook 4xx/5xx, the pending-order job, a test from `qa-engineer`.

@@ -7,9 +7,9 @@ Part of the system-designer skill. Covers the roadmap.sh System Design topics. R
 2. Background jobs
 3. DNS, CDN, load balancing, horizontal scaling
 4. Application layer (microservices, service discovery, where the backend lives, feature flags and kill switches)
-5. Databases (SQL vs NoSQL, replication, sharding, federation, denormalization)
+5. Databases (SQL vs NoSQL, replication, sharding, federation, denormalization, soft delete)
 6. Caching
-7. Asynchronism (queues, back pressure, idempotency)
+7. Asynchronism (queues, back pressure, idempotency, outgoing webhooks to customers)
 8. Communication (HTTP, TCP/UDP, REST, RPC/gRPC, GraphQL)
 9. Performance anti-patterns
 10. Monitoring
@@ -97,6 +97,26 @@ Without a switch, the only way to turn off a broken courier, AI or SMS integrati
 | Federation (split DB by function) | L, when one domain's load hurts others |
 | Sharding | L, after replicas and partitioning, when a single primary is measured at its write/storage limit. Choose the shard key carefully (tenant id is common) |
 
+### Soft delete (`deleted_at`) without the two classic bugs (S+)
+
+Archiving instead of deleting is the usual choice for business records (history, undo, audit). Adding the column is the easy part; two things break later.
+
+1. **Unique constraints still see archived rows.** The admin archives SKU `A-100`, then re-adds it or re-runs the import: "SKU already exists". Make every business unique constraint partial, so it covers only live rows:
+
+```sql
+create unique index products_shop_sku_active
+  on products (shop_id, sku) where deleted_at is null;
+-- an upsert must name the same predicate, or Postgres refuses it
+-- ("no unique or exclusion constraint matching the ON CONFLICT specification"):
+insert into products (shop_id, sku, name) values ($1, $2, $3)
+on conflict (shop_id, sku) where deleted_at is null do nothing;
+```
+
+   Supabase-js `upsert({ onConflict })` can't send that predicate: do the upsert in a Postgres function called by RPC. Prisma: if your version can't express a partial index in `schema.prisma`, add it in a `--create-only` migration and check later generated migrations don't drop it. MySQL has no partial indexes: add a stored generated column that is NULL when deleted (`active_sku varchar(64) as (if(deleted_at is null, sku, null)) stored`) and put the unique key on `(shop_id, active_sku)` (several NULLs are allowed). Or decide that re-adding means restoring the archived row, and make the form and the import do that.
+2. **Some queries forget the filter.** Archived products still show in the menu, in reports, in the stock-value total, or can be ordered by id. Put `deleted_at is null` in **one place** every list, report and lookup goes through: a view (`create view active_products with (security_invoker = true) as select * from products where deleted_at is null`; `security_invoker` needs Postgres 15+ and keeps RLS applying on Supabase) or one repository function / Prisma client extension. Not in the table's SELECT RLS policy: on Postgres 16 that makes the archiving `UPDATE … SET deleted_at = now()` itself fail with "new row violates row-level security policy" (with or without `RETURNING`); if you need it there, archive through a `security definer` function that checks the caller. Only screens that must show history (an old order's lines, the audit log, the admin's "archived" tab) read the table directly, on purpose. Search indexes drop archived rows too (`search-engineer`).
+
+Tested on Postgres 16 (archive then re-add works, a second live copy is refused, the upsert without the predicate is refused, the `security_invoker` view still applies the table's RLS, the SELECT-policy filter blocks archiving) and MySQL 8.4 (the generated-column key).
+
 ## 6. Caching
 
 | Topic | When |
@@ -117,6 +137,26 @@ Every cache needs an invalidation plan. Never cache money/stock/permission decis
 | Message queues / pub-sub | M/L: several consumers for one event, decoupling modules/services |
 | Back pressure | Whenever producers can outrun consumers: bounded queues, rate limits, reject with 429/503 early |
 | Idempotent operations | **Always** for retried work, webhooks, payments, credits, sends. Unique event id + `on conflict do nothing`, or idempotency keys |
+
+### Outgoing webhooks to customers' own systems (S+, SaaS/ERP selling to businesses)
+
+"Notify our system when an order is created" is usually built as one `fetch` inside the request: no signature, and the event is lost if the receiver is down for a minute.
+- **From a job, not the request:** write an `outgoing_events` row (event id, type, payload, `org_id`) in the same transaction as the change, and let a worker deliver it (outbox). The target URL is checked against SSRF (`security-engineer`).
+- **Signed:** a secret per subscriber (shown once, rotatable). Send the event id, a timestamp and `HMAC-SHA256(secret, timestamp + "." + body)` in headers, so the receiver can verify it and reject old timestamps (replays) and repeated event ids (duplicates). Document how to verify, with a sample.
+- **Retries with backoff:** on a timeout or a non-2xx answer, retry with growing gaps (e.g. 1 min, 5 min, 30 min, 2 h, 6 h…) for about a day; a short timeout per attempt (e.g. 10 s). The same event id on every retry.
+- **A delivery log the customer can see:** each attempt with time, status code and a short response excerpt, plus a "resend" button.
+- **Auto-disable:** after N consecutive failed events (or a day of failures), disable the endpoint and email the customer's admin; they re-enable it after fixing, and can resend what was missed.
+
+```js
+// Signing (Node)
+import { createHmac } from 'node:crypto';
+const body = JSON.stringify(event);
+const ts = Math.floor(Date.now() / 1000).toString();
+const signature = createHmac('sha256', subscriber.secret).update(`${ts}.${body}`).digest('hex');
+// headers: { 'Content-Type': 'application/json', 'X-Webhook-Id': event.id, 'X-Webhook-Timestamp': ts, 'X-Webhook-Signature': `sha256=${signature}` }
+```
+
+The receiving side recomputes the HMAC over the raw body and compares with `crypto.timingSafeEqual`; header names are your choice, document them.
 
 ## 8. Communication
 

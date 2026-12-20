@@ -153,6 +153,30 @@ db.posts.find(filter).sort({ createdAt: -1, _id: -1 }).limit(20)
 
 **Caching and connections:** create the `MongoClient` (or `mongoose.connect`) **once** per process and reuse it; on serverless, cache it on `globalThis`.
 
+**Schema changes don't touch old documents.** Changing a Mongoose schema changes only what the app writes from now on. Documents already stored keep their old shape:
+- **A default is not a backfill.** `status: { type: String, default: 'active' }` is filled in when Mongoose builds or loads a document, not in the database. `find({ status: 'active' })`, `countDocuments`, aggregations, `.lean()` reads and every other tool (Compass, a report, n8n) still see old documents without `status`, so lists and reports silently undercount.
+- **`required` doesn't fix old data.** A new `branchId: { required: true }` makes `save()` on an old document fail ("Path `branchId` is required") the next time someone edits it.
+- **A renamed field** reads `undefined` on every old document.
+
+Ship the change with a one-off script (or `migrate-mongo`), run once per environment from the deploy: add the field as optional, deploy, backfill in batches, check, then make it required in a later deploy. Until the backfill has run, read with a fallback (`doc.mobile ?? doc.phone`, `status ?? 'active'`) and query with `{ $in: ['active', null] }` if you must (matches a missing field too).
+
+```js
+// scripts/2026-12-backfill-product-branch.mjs: run once; safe to re-run
+const missing = { branchId: { $exists: false } };
+for (;;) {
+  const batch = await Product.find(missing).select('_id').limit(1000).lean();
+  if (batch.length === 0) break;
+  await Product.updateMany(
+    { _id: { $in: batch.map((d) => d._id) }, ...missing },
+    { $set: { branchId: mainBranchId } } // a real value, decided with the owner, not a placeholder
+  );
+}
+console.log('left without branchId:', await Product.countDocuments(missing)); // must be 0
+// rename: Product.updateMany({ phone: { $exists: true } }, { $rename: { phone: 'mobile' } }), in batches the same way
+```
+
+Run it on a copy or staging first; production only with the user's yes (`devops-engineer` owns running migrations in the deploy). Not run here (no MongoDB in the test environment); the script's syntax was checked with Node.
+
 ## 6. Audit scripts per database (all read-only)
 
 | Database | Script | What it finds |

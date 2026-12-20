@@ -1,6 +1,6 @@
 # Multi-tenant: several shops (clinics, schools…) on one app
 
-Read this when one deployment serves several independent businesses (a SaaS where each merchant has a shop, a platform for many clinics or restaurants), or when reviewing one. "Shop" below means the tenant; use `org_id`, `tenant_id` or `shop_id`, whichever the project already has. Scoping every query and RLS policy by the tenant (SKILL.md Step 4, item 5) is the start, not the whole job: the leaks below happen even when every `select` has `where shop_id = …`.
+Read this when one deployment serves several independent businesses (a SaaS where each merchant has a shop, a platform for many clinics or restaurants), or when reviewing one, or when a shop leaves and wants its data exported or deleted. "Shop" below means the tenant; use `org_id`, `tenant_id` or `shop_id`, whichever the project already has. Scoping every query and RLS policy by the tenant (SKILL.md Step 4, item 5) is the start, not the whole job: the leaks below happen even when every `select` has `where shop_id = …`.
 
 ## 1. Where the shop id comes from
 
@@ -21,6 +21,8 @@ alter table coupons add constraint coupons_shop_code_key unique (shop_id, code);
 ```
 
 Same for product slugs, SKUs, invoice and order numbers (a per-shop counter, not a global sequence, if numbers are shown to customers), staff emails inside a shop, category names. Prisma: `@@unique([shopId, code])`. Truly global values stay global: user login emails, custom domains, provider account ids.
+
+With soft delete, these per-shop unique constraints become partial (`… where deleted_at is null`), or re-adding an archived SKU fails: patterns.md, "Soft delete".
 
 ## 3. Foreign keys carry the shop id
 
@@ -56,6 +58,16 @@ These usually run with the service role, which skips RLS, so the code must scope
 - Exports, reports and KPIs filter by shop on the server.
 - Support access to a shop's data follows `admin-dashboard`'s impersonation rules (read-only, reason, time limit, audited).
 
+## 7. A shop leaves: export, grace period, deletion
+
+A clinic or shop cancels and asks for "all our data", then for deletion. Without a plan, someone hand-writes export queries on production (and can pull another shop's rows into the file) or deletes the shop row, which fails on foreign keys or cascades into a mess, while files, search entries and backups keep the data.
+
+- **Export is an owner-only background job.** It takes `shop_id` from the job, and every query filters on that column directly (never through a join that could cross shops). It writes one CSV (Excel-friendly, UTF-8 with BOM for Arabic) or JSON file per table plus the shop's storage folder (`shops/{shopId}/…`) into one zip in private storage, sent as a short-lived signed link, and the export is written to the audit log. The same job serves "export everything" while the shop is still a customer.
+- **Cancellation starts a grace period.** The shop goes `suspended`: staff can sign in read-only and export, nothing new is sold or sent. The period is stated in the terms (e.g. 30–90 days) and reminders go out before it ends. A trial or subscription that simply lapses follows the same path, so unpaid shops don't sit in the database forever.
+- **Then a deletion job**, after the grace period and with a last export offered: delete the shop's rows table by table in dependency order (children first), its storage prefix, its search-index and vector entries, its cache keys, and its provider keys; record it in the deletion log so a restored backup re-applies it. Backups age out on their normal schedule.
+- **What is kept:** records the law makes you keep (your own invoices to the shop for its subscription; check with the accountant) stay, detached from the deleted data. Records the shop must keep for its own customers (its sales invoices) are the shop's duty: that is why it gets the export first. Retention, the processor role and what the terms say are `privacy-legal`'s.
+- Test it on a seeded staging shop next to another shop: after deletion, no row with that `shop_id`, no file under its prefix, and the other shop untouched.
+
 ## Review checklist
 
 - [ ] The shop comes from the host or membership on the server, never from the request
@@ -64,3 +76,4 @@ These usually run with the service role, which skips RLS, so the code must scope
 - [ ] Cache keys, storage paths, search and vector filters include the shop id
 - [ ] Jobs and webhooks take the shop from the stored record; per-shop webhook secrets when shops have their own provider accounts
 - [ ] Per-shop rate limits or quotas on expensive features
+- [ ] A leaving shop can export everything; suspended → grace period → deletion across tables, files and indexes, logged

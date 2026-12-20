@@ -149,7 +149,7 @@ Short rules here; code patterns are in [references/patterns.md](references/patte
 **Do:**
 - **Factories** (a `makeOrder({...overrides})` function or faker with a fixed seed) instead of copy-pasted objects; each test creates the data it needs.
 - **Isolated DB per run:** reset + migrate + seed before the run (`supabase db reset` or `prisma migrate reset --force` **against the local/test DB only, never a shared or production one**), or wrap each test in a transaction that rolls back, or unique ids per test.
-- **Dev, test and staging run on a committed seed script with fake but realistic data** (Arabic names with ة/أ/tashkeel, `@example.com` emails, test phone numbers, edge cases like long names and nulls), never a copy of production. Fake numbers can belong to real people, so dev and test never send real SMS/WhatsApp/email: provider test mode or a log/mail sink ([references/patterns.md](references/patterns.md) section 5).
+- **Dev, test and staging run on a committed seed script with fake but realistic data** (Arabic names with ة/أ/tashkeel, `@example.com` emails, test phone numbers, edge cases like long names and nulls), never a copy of production; reference data production needs (roles, governorates, settings) lives in migrations, not only in the seed. Fake numbers can belong to real people, so dev and test never send real SMS/WhatsApp/email: provider test mode or a log/mail sink ([references/patterns.md](references/patterns.md) section 5).
 - Tests don't depend on order or on each other's data; clean up what you create (or reset).
 - Test env vars in `.env.test` (test keys: Stripe `sk_test_`, Supabase local keys); **guard**: the test setup refuses to run if the DB URL looks like production.
 

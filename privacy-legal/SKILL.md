@@ -142,6 +142,8 @@ Short rules here. Laws, deadlines, regulators and sources in [references/laws-an
 
 **Do:** in-app button + web link; **identity check**; delete profile, addresses, files and the auth user; **keep orders/invoices but anonymize and de-link them** (period set by law/your accountant); remove the person from email provider, analytics, CRM, search index; retried steps and a `deletion_requests` log; backups expire on their schedule (say so). Export as JSON (+ CSV for orders) via the app or a short-lived link.
 
+**SaaS for businesses:** when a business customer leaves, you are its processor: the terms state the export (formats), the grace period and the deletion after it; the platform keeps only its own records about that customer (subscription invoices, contract, deletion log) ([references/rights-retention-consent.md](references/rights-retention-consent.md) section 10).
+
 **Verify:** after deleting a test user, no row, file or processor record holds their email/phone except anonymized orders; export file contains their data and nobody else's.
 
 ### 6. Retention

@@ -236,6 +236,39 @@ WHERE id IN (SELECT id FROM orders WHERE status_v2 IS NULL LIMIT 5000);
 
 Tested on Postgres 16. With Prisma or Drizzle, edit the generated SQL migration file before applying it. MySQL behaves differently: add `ALGORITHM=INPLACE, LOCK=NONE` to the `ALTER TABLE` so MySQL refuses instead of locking, and check your version's online DDL docs.
 
+**Read every generated migration before it runs anywhere with real data.** Migration tools compare two schemas; they don't know your intent. Open the `.sql` file and look for `DROP COLUMN`, `DROP TABLE`, `DROP TYPE` and `ALTER … TYPE`. Any drop you didn't plan is a stop: fix the migration, don't apply it.
+- **A rename in the schema file can become drop + add.** Renaming `phone` to `mobile` in `schema.prisma` is generated as dropping `phone` and adding an empty `mobile` (Prisma's "customizing migrations" guide covers this case; check your SQL), so every customer's phone is gone after `migrate deploy`. Either keep the column and rename only the field (`mobile String? @map("phone")`, no migration at all), or create the migration without applying it (`prisma migrate dev --create-only`), replace the drop/add with `ALTER TABLE "Customer" RENAME COLUMN "phone" TO "mobile";`, then apply. If old and new app versions run together during the deploy, a rename breaks the old one: use expand → contract (add `mobile`, write both, backfill, switch reads, drop `phone` in a later deploy).
+- **drizzle-kit asks** whether a column or table was created or renamed from another one when `generate` sees one disappear and one appear. Answer "renamed" for a rename; "created" drops the old one with its data. Read the generated SQL afterwards anyway.
+- **A new required field on a table that already has rows** fails ("added the required column … without a default value"). Don't fix it with a reset, `@default("")` or a fake value that hides missing data: add it nullable, backfill real values (in batches on big tables, above), then make it required in a later migration. A constant default is fine only when that default is really true for old rows (e.g. `is_archived false`).
+- **Never `prisma db push --accept-data-loss`, `migrate reset` or `drizzle-kit push` against a database with real data**: they apply drops without a migration file to review.
+
+Tested on Postgres 16: `ALTER TABLE … RENAME COLUMN` keeps the values. The Prisma and drizzle-kit behaviour above was not run here; whatever the version does, reading the generated SQL catches it.
+
+**Changing an enum or status set on live data (Postgres).**
+- **Adding a value is safe**: `ALTER TYPE order_status ADD VALUE IF NOT EXISTS 'out_for_delivery';`. On Postgres 12+ it may run inside a transaction, but the new value can't be **used** until that transaction commits (Postgres 16: "unsafe use of new value … New enum values must be committed before they can be used"). So put the `ADD VALUE` in its own migration, and any `UPDATE`/insert/default that uses the value in a later one. Before Postgres 12 it can't run inside a transaction block at all.
+- **Renaming a value** is `ALTER TYPE … RENAME VALUE 'paid' TO 'payment_received'` (Postgres 10+): instant, but the running app still writes and filters by `'paid'`, so it fails at once. Safer on a live app: add the new value, deploy code that reads both and writes the new one, update the rows in batches, then remove the old one.
+- **Removing a value**: Postgres has no `DROP VALUE`. Move every row off it first, then swap the type: create the new enum, `ALTER TABLE orders ALTER COLUMN status TYPE order_status_new USING status::text::order_status_new`, drop the old type, rename the new one. Prisma generates a similar type swap when a value disappears from `schema.prisma`; it fails if any row still holds the value. A `text` column with a `CHECK` constraint is easier to change than an enum.
+- Every filter, KPI and job that lists statuses by hand misses the new one: define the groups once (`OPEN_STATUSES`, `RELEASES_STOCK`) in code (`code-quality`). Old mobile builds show a generic label for a status they don't know (`mobile-engineer`).
+
+Tested on Postgres 16: add value then use it in the same transaction (refused), add + commit then use (works), rename value, the type swap after moving the rows.
+
+**MongoDB / Mongoose: old documents don't change when the schema does.** There is no migration step unless you write one. A new `required` field, a default you query on (`find({ status: 'active' })` skips old documents that have no `status`; Mongoose fills defaults on loaded documents, not in queries, aggregations or `.lean()` reads) or a renamed field needs a one-off backfill script; details in `speed-engineer` (references/stacks.md, MongoDB section).
+
+**Reference data and the first owner in production.** `prisma migrate deploy` (and every tool's production command) does not run seeds. Rows production can't work without (roles and permissions, governorates with shipping fees, order statuses, payment methods, the single `settings` row) live only in `prisma/seed.ts`, so production starts empty: checkout finds no shipping zone, every permission check denies, `settings` is null and the page crashes. Then the AI runs the whole dev seed on production, with fake customers and `admin@example.com / 123456`.
+- **Split the seeds.** Reference data goes in a migration as idempotent inserts (re-running changes nothing); a later change is a new migration or an admin edit, never a re-seed. The dev seed holds only fake demo data and refuses to run on a non-dev database (`assert-dev-db.mjs` below).
+
+```sql
+-- migrations/20261220_reference_governorates.sql
+insert into governorates (code, name_ar, shipping_fee_piasters) values
+  ('CAI', 'القاهرة', 5000),
+  ('GIZ', 'الجيزة', 5000)
+on conflict (code) do nothing;
+```
+
+- **The first owner account** is created once, by the owner: a one-off script run from their machine or CI with the email as an argument (it creates the user with no password and gives the owner role), or an invite. They set the password through the normal reset/invite link. Never a hard-coded password in the seed or the code, never a public "make me admin" route, never a role field accepted at signup. The script refuses if an owner already exists.
+
+Tested on Postgres 16: the governorates insert run twice leaves 2 rows.
+
 **Production stays out of reach of dev machines, previews and AI agents.** The common way a live database gets wiped: a local `.env` or a linked CLI points at production, and a developer or an AI agent runs `prisma migrate reset`, `supabase db reset --linked`, a seed script or a test suite that empties tables.
 - Local `.env` files, preview deployments and the AI agent's environment never hold the production database URL or service-role/secret keys. Previews use a dev database or a per-PR branch (Neon/Supabase branching). On Vercel and similar platforms, check which environments each variable is ticked for: a variable added for all environments reaches every preview.
 - The Supabase CLI on a developer's machine is linked to the **dev** project. Production migrations run from CI, which holds the production access token and project ref as secrets.

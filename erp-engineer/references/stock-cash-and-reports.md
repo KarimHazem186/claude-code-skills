@@ -14,7 +14,7 @@ All SQL below was run on Postgres 16, including: average cost with an exact .5 (
 - Moving average in integer piasters, **round half up**: `avg = (2·(q·avg + rq·rc) + (q + rq)) div (2·(q + rq))`; when nothing is on hand (`q <= 0`), the new average is the receipt's cost. Tested: 1 @ 1.00 + 1 @ 1.01 → 1.01 (100.5 piasters rounds up); 80 @ 10,000 + 20 @ 11,000 → 10,200.
 - **The branch comes from the staff member's server-side session**, never from the request body. A cashier in Alexandria can't sell Cairo's stock.
 - Selling at checkout uses `store-engineer`'s atomic path, which calls `stock_out(item, branch, qty, 'sale', …)` below for the order's branch in the order's transaction and saves the returned cost on its order line. Its reservations are holds, not movements; only the sale (and a return, through `stock_in`) writes `stock_movements`.
-- **Serialized items** (a car by chassis/VIN, a phone by IMEI when tracked one by one): each unit is its own row with its own cost = purchase price + landed costs (customs, transport, repairs) added later as cost documents; profit for that unit = its sale price − its own cost. The average does not apply.
+- **Serialized items** (a car by chassis/VIN, a phone by IMEI when tracked one by one): each unit is its own row with its own cost = purchase price + landed costs (customs, transport, repairs) added later as cost documents; profit for that unit = its sale price − its own cost. The average does not apply. The chassis number, reserving one car, deposits, costs that arrive after the sale and releasing a car only when paid are in `serialized-units.md`.
 - **FIFO or another method** only if the accountant asks; moving average is the default and is stated in the `## ERP profile`.
 
 ```sql
@@ -94,7 +94,7 @@ select sum(l.qty * (l.unit_price_piasters - l.unit_cost_piasters)) as gross_prof
 - **A purchase order has no stock or balance effect.** It is a promise.
 - Stock and average cost change **only when a goods receipt is posted**; partial receipts are normal; `received_qty <= ordered_qty` is enforced in the same update.
 - The **supplier invoice** is a document on the supplier's ledger (`documents-and-balances.md`). Before posting it, compare each line with what was **received** and the **PO price**; differences (invoiced more than received, price above the PO) go to an approval, not silently into the balance. Example check: `select * from po_lines where invoiced_qty > received_qty`.
-- Landed costs (transport, customs) are added to the receipt's unit cost when known at receipt, or posted later as a cost adjustment that updates the average for the units still on hand (explain the choice to the accountant).
+- Landed costs (transport, customs) are added to the receipt's unit cost when known at receipt, or posted later as a cost adjustment that updates the average for the units still on hand (explain the choice to the accountant). For serialized units, and a bill shared across several cars or arriving after one was sold, see `serialized-units.md` §3.
 - Supplier returns are their own document: a stock decrease at the current average and a debit to the supplier.
 
 ```sql
@@ -200,7 +200,7 @@ Tested: branch ALX 95 → sends 10 → 85; branch CAI receives 9 at 10,200 → 9
 ## 4. Cash boxes, shifts and shift closing
 
 **Rules**
-- Each cash box (الخزنة / درج الكاشير) has a cached balance that **can't go negative** and an append-only `cash_movements` ledger. **Every** cash event goes through one function: cash sale, cash refund, receipt from a customer in cash, expense, payout to a supplier, deposit to the bank, over/short at close.
+- Each cash box (الخزنة / درج الكاشير) has a cached balance that **can't go negative** and an append-only `cash_movements` ledger. **Every** cash event goes through one function: cash sale, cash refund, receipt from a customer in cash, expense, payout to a supplier, over/short at close. Taking cash to the bank is a transfer document from the box to the bank account (`banks-and-general-ledger.md` §2), not a one-sided movement.
 - **Open a shift with a counted float.** If the count differs from the box's balance, a reason is required and the difference is recorded.
 - Card, wallet and InstaPay payments are **not** cash: they never enter the box; the Z report shows them separately.
 - **Close:** the cashier types the counted cash; the system computes **expected = opening float + movements of the shift**, stores expected, counted and the **variance with a reason**, posts the over/short movement, and **locks the shift**. No edits after close; corrections go in the next shift (with a manager's approval if large).
@@ -212,6 +212,7 @@ create table cash_boxes (
   id bigint generated always as identity primary key,
   branch_id bigint not null references branches,
   name text not null,
+  kind text not null default 'cash' check (kind in ('cash','bank')),          -- bank accounts are money accounts too (banks-and-general-ledger.md)
   balance_piasters bigint not null default 0 check (balance_piasters >= 0)   -- cache of cash_movements; can't go negative
 );
 create table shifts (
@@ -231,7 +232,8 @@ create table cash_movements (
   id bigint generated always as identity primary key,
   box_id bigint not null references cash_boxes,
   shift_id bigint references shifts,
-  kind text not null check (kind in ('opening_count','sale','refund','receipt','expense','payout','deposit_to_bank','over_short','driver_handover')),
+  kind text not null check (kind in ('opening_count','sale','refund','receipt','expense','payout','deposit_to_bank','over_short','driver_handover',
+                                     'transfer_out','transfer_in','cheque_cleared','bank_fee','bank_interest')),
   amount_piasters bigint not null check (amount_piasters <> 0),   -- + in, - out
   movement_date date not null,
   ref_type text, ref_id bigint,
@@ -372,6 +374,7 @@ begin
     return old;
   end if;
   if old.status = 'draft' then return new; end if;
+  if is_merge_repoint(tg_relid, to_jsonb(old), to_jsonb(new)) then return new; end if;   -- merging suppliers (documents-and-balances.md §10)
   if new.status = 'draft' then raise exception '% %: cannot go back to draft', tg_table_name, old.id using errcode = 'P0001'; end if;
   if (to_jsonb(new) - skip) is distinct from (to_jsonb(old) - skip) then
     raise exception '% % is %: create a correcting document instead', tg_table_name, old.id, old.status using errcode = 'P0001';
@@ -467,5 +470,5 @@ end $$;
 
 ## 11. Prisma and Mongo notes
 
-- **Prisma:** put tables, triggers and functions in a raw SQL migration (`prisma migrate dev --create-only`, then add the SQL), call functions with `$queryRaw` or `$executeRaw`, catch `P0001` messages into 409/422. Plain-Prisma equivalents: `updateMany({ where: { itemId, branchId, qty: { gte: q } }, data: { qty: { decrement: q } } })` and check `count`; never `findUnique` then `update({ qty: s.qty - q })`. Average cost needs the old qty and avg under a row lock: `SELECT … FOR UPDATE` in `$transaction` with raw SQL, or the SQL function.
+- **Prisma:** amounts are `BigInt` (Postgres `bigint`), not `Int`, and converted once at the API boundary (`documents-and-balances.md` §9). Put tables, triggers and functions in a raw SQL migration (`prisma migrate dev --create-only`, then add the SQL), call functions with `$queryRaw` or `$executeRaw`, catch `P0001` messages into 409/422. Plain-Prisma equivalents: `updateMany({ where: { itemId, branchId, qty: { gte: q } }, data: { qty: { decrement: q } } })` and check `count`; never `findUnique` then `update({ qty: s.qty - q })`. Average cost needs the old qty and avg under a row lock: `SELECT … FOR UPDATE` in `$transaction` with raw SQL, or the SQL function.
 - **Mongo:** transactions on a replica set; stock and cash as documents updated with a conditional `findOneAndUpdate({ qty: { $gte: q } }, { $inc: { qty: -q } })`; movements as an insert-only collection; average cost with an update pipeline (`[{ $set: { avg: … } }]`) in the same transaction; the nightly check as an aggregation comparing caches to sums.

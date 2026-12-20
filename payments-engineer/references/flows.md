@@ -24,7 +24,7 @@ model Order {
   id            String      @id @default(cuid())
   userId        String
   status        OrderStatus @default(pending)
-  totalCents    Int         // integer piasters/cents, computed on the server
+  totalCents    Int         // integer piasters/cents, computed on the server (BigInt if one order can pass 21M EGP; see the note below the schema)
   currency      String      @default("EGP") // the currency CHARGED; totalCents is in it (minor units)
   // Only when charging in a currency other than the price list (FX snapshot, §3a); null otherwise
   listTotalMinor Int?       // the total in the price-list currency
@@ -110,7 +110,7 @@ model PaymentEvent {         // every webhook/callback delivery, raw
 }
 ```
 
-Use `Decimal` instead of `Int` if the project already does; never `Float`. Supabase/Postgres: `bigint` or `numeric(12,2)`, never `real`/`double precision`.
+Use `Decimal` instead of `Int` if the project already does; never `Float`. `Int` holds up to 21,474,836.47 EGP per row; use `BigInt` for totals, balances and sums (convert at the API boundary per `erp-engineer` documents-and-balances.md §9). Supabase/Postgres: `bigint` or `numeric(12,2)`, never `real`/`double precision`.
 
 ## 2. Allowed transitions (one place)
 
@@ -322,6 +322,35 @@ export async function POST(req: Request) {
 ```
 
 Stripe: `stripe.webhooks.constructEvent(raw, req.headers.get('stripe-signature')!, process.env.STRIPE_WEBHOOK_SECRET!)`. Express: mount `express.raw({ type: 'application/json' })` on the webhook route **before** any `express.json()`. Pages Router: `export const config = { api: { bodyParser: false } }` and read the stream.
+
+## 5a. The callback URL must reach the handler (no redirects)
+
+Providers send the callback as a POST. Don't rely on a provider following a 3xx on a POST (Stripe doesn't; most fail the delivery), so treat a 3xx as a failed delivery: every paid order stays `pending` and the event is lost after the provider's retries. The usual causes:
+
+- **Locale middleware** (next-intl) rewrites `/api/webhooks/paymob` to `/ar/api/...`.
+- **Auth middleware** sends the unauthenticated request to `/login` (307).
+- **Host redirects:** apex → `www` (or the reverse), `http` → `https`, and `trailingSlash: true` in `next.config` (308 to the `/` version).
+- **Preview protection:** Vercel Deployment Protection answers 401 on preview URLs; test payments against a URL the provider can reach.
+
+Fix:
+
+```ts
+// middleware.ts (proxy.ts in Next.js 16): the matcher skips api routes, so webhooks never pass through it
+export const config = {
+  matcher: ['/((?!api|_next|_vercel|.*\\..*).*)'],
+};
+// If the middleware must run on /api (e.g. auth for other API routes), return early for webhooks instead:
+// if (req.nextUrl.pathname.startsWith('/api/webhooks/')) return NextResponse.next();
+```
+
+- Register the **exact final URL** in the provider dashboard: the host the site really answers on (`https://www.myshop.example.com` or the apex, whichever doesn't redirect), the path with or without the trailing slash the way the app serves it. Changing the domain later means updating it there too (the user's step).
+- Check it from outside:
+
+```bash
+curl -i -X POST https://www.myshop.example.com/api/webhooks/paymob -H 'content-type: application/json' -d '{}'
+```
+
+The first line must be your handler's own answer: 401/400 for this unsigned test (it reached the handler and rejected the signature), 2xx for a real test event sent from the provider dashboard. `301`, `302`, `307`, `308`, a `location:` header or an HTML login page means it is being redirected. Repeat after every domain, middleware or i18n change.
 
 ## 6. The status page (success/return URL)
 
