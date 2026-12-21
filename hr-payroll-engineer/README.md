@@ -11,11 +11,11 @@ It uses the ORM and libraries already in the project (Prisma with MySQL or Postg
 | Area | Examples |
 |---|---|
 | **1. Employees and salary packages** | Legal entities with their zone, original hire dates, effective-dated salary packages with typed components, maker-checker on salary changes, documents with expiry dates, daily, hourly and part-time pay types |
-| **2. Attendance and shifts** | Punches as UTC instants converted with the entity's IANA zone, device imports that are idempotent by device, user and time, night shifts assigned to their work day by the shift window, exceptions for HR instead of guesses, approved overtime and corrections, holiday calendars and Ramadan hours per entity, fingerprint templates kept on the device |
-| **3. Leave ledger** | Balances as an append-only ledger in half-days by origin year, oldest year used first, cancel restoring the exact buckets, accrual jobs that can't run twice, opening balances at go-live, negative balances only where the policy allows |
+| **2. Attendance and shifts** | Punches as UTC instants converted with the entity's IANA zone, device imports that are idempotent by device, user and raw device time, time-attendance devices over a USB file, a LAN agent, device push or the vendor's server (the raw log, never the summary; never cleared from code; push from registered serials only), a dated device-user map, night shifts assigned to their work day by the shift window, exceptions for HR instead of guesses, approved overtime and corrections, holiday calendars and Ramadan hours per entity, fingerprint templates kept on the device |
+| **3. Leave ledger** | Balances as an append-only ledger in hundredths of a day by origin year, cumulative accrual, oldest year used first, cancel restoring the exact buckets, accrual jobs that can't run twice, opening balances at go-live, negative balances only where the policy allows |
 | **4. The payroll engine and its rules** | Dated rule rows with source, worked example and sign-off (no overlaps, frozen once used), tenant-accepted assumptions for open method questions, gross-to-net as ordered steps, half away from zero, proration capped and floored, bonuses by the marginal or year-to-date method, gross-up that finds the minimum gross across cliffs, deductions with caps and carry-forward instead of a negative net |
-| **5. The run, payslips and confidentiality** | Draft → calculated → approved → released → paid → locked, payslips locked after calculation, one regular run per month, preparer ≠ approver, completeness checks, adjustment runs with difference lines, salary hidden by role in APIs, exports and logs |
-| **6. Payouts and bank files** | Bank-detail changes with a second approver and a cut-off, files only from released runs, one live line per payslip, stored bytes and hash with identical re-download, void with a reason and a second approver, control totals, cash sheets with signatures, returned salaries re-issued for the settled amount |
+| **5. The run, payslips and confidentiality** | Draft → calculated → approved → released → paid → locked, payslips locked after calculation, one regular run per entity, pay type and period, off-cycle runs with monthly limits across all runs, stale payslips when inputs change, parallel runs that are never paid, preparer ≠ approver, completeness checks, adjustment runs with difference lines, salary hidden by role in APIs, exports and logs |
+| **6. Payouts and bank files** | Bank-detail changes with a second approver and a cut-off, files only from released runs, bank details frozen at approval, payees and split payouts, held payslips, stored bytes and hash with identical re-download, void with a reason and a second approver, control totals, cash sheets with signatures, returned salaries re-issued for the settled amount |
 | **7. Statutory outputs, go-live and leaving** | A compliance calendar whose obligations and deadlines the accountant writes, a January checklist, year-to-date figures for a mid-year start, a parallel run where variances are explained, and a final settlement worksheet signed by the accountant |
 
 ## Payroll levels
@@ -42,7 +42,7 @@ Recruitment, performance reviews, training and a mobile app are separate decisio
 One round, at most 4, each with options (plus "Other"), skipping what the code already shows:
 
 - **Headcount and companies:** under 20 · 20–200 · several companies · several countries
-- **Attendance source:** fingerprint or face devices · mobile check-in · Excel · none
+- **Attendance source:** fingerprint or face devices (USB only or networked) · mobile check-in · Excel · none
 - **Paying salaries:** bank file · cash with a signed sheet · payroll cards or wallets · a mix
 - If needed: pay cycle and cut-off, shifts, leave policy, who gives the rule values, when and from where you move in
 
@@ -73,14 +73,16 @@ It finds:
 - payslips or payroll runs updated or deleted with no status check
 - list APIs that return salary or bank fields with no payroll permission check
 - bank account or wallet changes saved with no approval step
+- code that clears a time-attendance device's punch log
+- a device push receiver (`/iclock/cdata`) that saves punches without checking a registered serial number
 
 Whether paid runs were already edited or bank files regenerated in the real database, who may approve and release runs on the server, and every legal value can't be seen from the repo, so the script reminds you to check them.
 
-The SQL in the references (punch import run twice, night-shift work days, the leave ledger with oldest-year-first use and exact cancel, rule rows that can't overlap and are frozen once used, the run states with the lock trigger, separation of duties and completeness checks, adjustment-run difference lines, bank-detail maker-checker, bank file reservation, storage, void approval and the paid gate, control totals and the duplicate-payment query) was run on Postgres 16. The rounding helper, the marginal bonus method, the gross-up search across a cliff, the proration dates, deductions with carry-forward and the leave FIFO were run in Node on an example table (example values, not real rates). Real bank file layouts and statutory forms were not tested.
+The SQL in the references was run on Postgres 16 and loads together in one database: punch import run twice, a device offset corrected between imports, a device number reused after a leaver, double taps across devices, night-shift work days, the leave ledger in hundredths with oldest-year-first use, exact cancel and an unknown-origin opening bucket, rule rows that can't overlap and are frozen once used, rule rows by employee category, the run states with the lock trigger, off-cycle and parallel runs, monthly limits across runs, stale payslips and one-employee recalculation, holds, separation of duties and completeness checks, adjustment-run difference lines, bank-detail maker-checker and the snapshot at approval, payees and split payouts, bank file reservation, storage, void approval and the paid and lock gates, control totals and the duplicate-payment query. The rounding helper, the marginal bonus method, the gross-up search across a cliff, the proration dates, deductions with carry-forward, the leave FIFO, cumulative accrual and the device push handler were run in Node on example values (not real rates). Real bank file layouts, statutory forms and a real attendance device were not tested.
 
 ## Test results
 
-5 test cases, each answered once with the skill and once without, graded blind:
+6 test cases, each answered once with the skill and once without, graded blind:
 
 | Case | With skill | Without |
 |---|---|---|
@@ -89,18 +91,19 @@ The SQL in the references (punch import run twice, night-shift work days, the le
 | A Feb 2 hire paid too little and a negative net salary (Arabic) | 6/6 | 4/6 |
 | Pushing back on "full HR for every Arab country" for 3 small companies (Arabic) | 5/6 | 3/6 |
 | A regenerated bank salary file paid people twice | 7/7 | 2/7 |
-| **Total** | **32/33** | **17/33** |
+| Importing a fingerprint device's USB file, with an Excel report, in/out keys and a "wipe it after import" request (Arabic) | 5/6 | 6/6 |
+| **Total** | **37/39** | **23/39** |
 
-The blind grader preferred the skill's answer in all 5. Without the skill:
+The blind grader preferred the skill's answer in 5 of the 6. Without the skill:
 - The build hard-coded overtime rates, had no dated rule tables, only draft/approved/paid with no adjustment runs, and never sized the system.
 - The review stated real tax values from memory, gave no line numbers, flagged the correct "my payslips" route, and missed that whoever changes bank details must not approve the run.
 - The bank-file fix allowed cancelling a file with one person, had no control totals and no test, and offered no read-only check before touching data.
 - The proration fix skipped the 15 Feb, 28 Feb leaver and 31-day month tests and corrected past payroll without a read-only check first.
 - The pushback answer changed the database schema before the plan was agreed and stated a law number as fact.
 
-The one check the skill missed: its pushback plan moved attendance and leave to a second step. The first version for Few staff now includes a simple attendance import and a leave balance.
-
-The SQL in the references (punch import with a unique key, night shifts assigned by shift window, the leave ledger with oldest-year-first use and exact restore on cancel, dated rule rows that can't overlap or change once used, run states with the lock trigger and completeness check, separation of duties, adjustment-run difference lines, bank-detail maker-checker, bank-file reservation with stored bytes and hash, voids with a second approver, returned salaries, control totals and the duplicate-payment query) was run on Postgres 16. Rounding on negatives, the marginal lump-sum method, the gross-up search across a tax cliff, proration on the test dates, deductions carried forward and leave FIFO were run in Node, on example values that are not real rates.
+Where the skill lost points:
+- Its pushback plan moved attendance and leave to a second step. The first version for Few staff now includes a simple attendance import and a leave balance.
+- In the USB import case the answer without the skill was already strong (raw log, no device wipe, dated number map) and derived each day's in and out; the skill's answer stored the punches but left in/out for a later shifts step. The skill now requires every import to show the daily first-in/last-out view; a rerun of that case with the fixed skill scored 6/6 and the grader preferred it (it only allows clearing the device by date from the device menu after the page confirms the punches are stored).
 
 ## Files
 
@@ -108,9 +111,9 @@ The SQL in the references (punch import with a unique key, night shifts assigned
 hr-payroll-engineer/
 ├── SKILL.md                                  rules, questions, payroll levels, modes, self-check
 ├── references/
-│   ├── attendance-and-leave.md               punches and device imports, zones, shifts and night shifts, corrections, holiday calendars, the leave ledger, Prisma and MySQL notes
-│   ├── payroll-run-and-rules.md              dated rule rows, money and rounding, salary packages, gross to net, proration, bonuses, gross-up, deductions, the run with states and lock, adjustment runs, confidentiality, Prisma/MySQL and jobs
-│   └── payouts-statutory-and-exit.md         bank details, bank salary files, cash payroll, returned salaries, control totals, statutory calendar, mid-year go-live, final settlement worksheet
+│   ├── attendance-and-leave.md               punches, time-attendance devices (USB file, LAN agent, device push, vendor server), dated device-user map, zones, shifts and night shifts, corrections, holiday calendars, the leave ledger, Prisma and MySQL notes
+│   ├── payroll-run-and-rules.md              dated rule rows, money and rounding, salary packages, gross to net, proration, bonuses, gross-up, deductions, pay calendars, run kinds (regular, off-cycle, adjustment, parallel), monthly limits across runs, stale payslips, employment periods and status, deduction orders and consents, the run with states and lock, adjustment runs, confidentiality, Prisma/MySQL and jobs
+│   └── payouts-statutory-and-exit.md         bank details frozen at approval, payees and split payouts, holds, bank salary files, cash payroll, returned salaries, control totals, statutory calendar, mid-year go-live with monthly history, final settlement worksheet, a customer leaving
 └── scripts/
     └── hr-check.mjs                          read-only payroll checker
 ```

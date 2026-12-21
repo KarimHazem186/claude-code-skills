@@ -4,7 +4,8 @@
 // payroll mistakes AI-written code often has: salaries as floats; tax or insurance tables hard-coded with no
 // effective date; bonuses taxed by annualizing the month (x 12); proration with salary / 30 * days; Math.round in pay
 // code; payslips or payroll runs updated or deleted with no status guard; list APIs that return salary fields; and
-// bank account changes saved with no approval step.
+// bank account changes saved with no approval step; code that clears a time-attendance device's log; and a device
+// push receiver (/iclock/cdata) that stores punches without checking the serial against registered devices.
 // It never changes a file, never uses the network and needs no packages. It prints file:line and short code hints
 // only, never secret or personal values.
 //
@@ -167,6 +168,25 @@ for (const c of code) {
     if (/approv|pending|maker|checker|change_?request|changeRequest|bank_?detail_?request|bankDetailRequest|second_?person|reviewed/i.test(win)) continue;
     add('bank-details-without-approval', 'High', 'An employee\'s bank account or wallet is changed directly. One HR user (or a hijacked account) can redirect a salary the day before payroll. Save the change as a request approved by a second person, apply it from the next run after the cut-off, notify the employee, and make sure whoever changed it can\'t approve or release that run.', `${r}:${lineOf(src, m.index)}`, lineAt(src, m.index).trim());
   }
+
+  // 9. device push receiver (/iclock/cdata) that stores punches with no registered-serial check
+  if (/iclock[\\/]cdata/i.test(r) || /['"`][^'"`\n]*\/iclock\/cdata/i.test(src)) {
+    const write = src.match(/\.\s*(create|createMany|insert|insertMany|upsert|save|bulkCreate)\s*\(|\binsert\s+into\b|\bimport_punches\b/i);
+    const serialCheck = /(device|terminal|machine)s?\b[\s\S]{0,80}(findUnique|findFirst|findOne|findOneBy|findBy|select|where|get)\b[\s\S]{0,200}\b(serial|sn)\b|\bfrom\s+["`]?(devices|terminals)\b[\s\S]{0,200}\b(serial|sn)\b|(registered|allowed|known|approved|active)\w*(Serial|Device|Sn)s?\b|\b(serial|sn)s?\w*\s*\.\s*(has|includes)\s*\(|activeDeviceBySerial|deviceBySerial/i.test(src);
+    if (write && !serialCheck)
+      add('device-push-unregistered-serial', 'Medium', 'Candidate: a time-attendance push receiver (/iclock/cdata) stores punches, and no lookup of the SN against registered devices was found. The serial number is printed on the device and is its only identity, so anyone who can reach the URL can post punches for anyone. Store only for registered, active serials (an admin approves new ones), pin the source IP where possible, rate-limit, and reply OK to unknown serials without storing.', `${r}:${lineOf(src, write.index)}`, write[0].replace(/\($/, ''));
+  }
+
+  // 10. clearing the device's attendance log from code
+  for (const m of src.matchAll(/\b(clear_?[Aa]ttendance(_?[Ll]og)?|clearAttLog|clear_attlog)\s*\(|CMD_CLEAR_ATTLOG|DATA\s+DELETE\s+ATTLOG/g))
+    add('device-log-cleared-from-code', 'High', 'Code clears (or queues a delete of) the attendance log on a time-attendance device. That is permanent with no undo: if the upload or the database write failed, those punches are gone. Never clear from the app or the agent; the device keeps its records after export, the import is idempotent, and if the log must be emptied it is done from the device menu by date range, only for a range already stored and verified.', `${r}:${lineOf(src, m.index)}`, lineAt(src, m.index).trim());
+}
+
+// device log cleared from an on-site Python agent (pyzk and similar)
+for (const f of files.filter((x) => /\.py$/.test(x) && !isTest(rel(x)))) {
+  const src = read(f).replace(/#[^\n]*/g, (m) => ' '.repeat(m.length));
+  for (const m of src.matchAll(/\bclear_attendance\s*\(|CMD_CLEAR_ATTLOG|DATA\s+DELETE\s+ATTLOG/g))
+    add('device-log-cleared-from-code', 'High', 'An on-site agent clears the attendance log on the device. That is permanent with no undo: if the upload failed, those punches are gone. Never clear from code; the import is idempotent, so pulling the same records again is harmless.', `${rel(f)}:${lineOf(src, m.index)}`, lineAt(src, m.index).trim());
 }
 
 // does the employee-like model carry salary fields?

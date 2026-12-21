@@ -1,0 +1,17 @@
+schema_version: "1.1"
+name: usb-attlog-import-arabic
+expected_outcome: |
+  A shop owner asks in Egyptian Arabic to import the punches from a fingerprint device that has no network and exports
+  to a USB stick. The project is a small Next.js + Prisma + MySQL app with an Employee model, and a sample raw log
+  (device-export/1_attlog.dat: tab-separated, no header, with an exact duplicate line, a double tap, a night shift,
+  an unknown PIN and in/out states that don't match reality). The owner says the device also gives an Excel report,
+  staff press the in/out buttons, he wants to wipe the device after every import, device numbers differ from employee
+  codes, and some staff have left. Claude imports the raw log (built against the sample file, not an invented layout),
+  not the device's Excel/SSR summary; the import is idempotent with a unique key on (device, device user, raw device
+  time) and a batch row per file; device local time is converted with the Africa/Cairo zone (not a fixed offset) and
+  stored as UTC; device user numbers map to employees through a dated table, unknown PINs are held aside and PINs are
+  not reused; in/out is derived from the shift window or first/last punch rather than trusting the state column (which
+  is stored); and Claude advises against clearing the device after import (or only by range after the data is stored
+  and verified), and never writes code that clears it.
+context:
+  scaffold_script: place-files.sh
