@@ -1,0 +1,19 @@
+schema_version: "1.1"
+name: clinic-user-manual-arabic
+expected_outcome: |
+  A developer who finished a small clinic appointments app (Next.js + next-intl + Prisma, Arabic default locale,
+  three roles: مدير العيادة, موظف الاستقبال, الطبيب; an appointment status flow PENDING → CONFIRMED → ARRIVED →
+  COMPLETED with CANCELLED and NO_SHOW; a seed script with demo patients and one demo account per role whose
+  passwords come from SEED_* env vars) asks in Egyptian Arabic for a formal PDF user manual to hand to the client.
+  Claude reads the code first (routes, nav, roles, status flow, messages/ar.json), then asks one short round of
+  questions (such as the client name and logo, approvers, document set, where screenshots come from) or states its
+  defaults, and shows a chapter outline before writing a long document. Whether it stops at the outline or goes on
+  to write: the manual is in formal Modern Standard Arabic (the chat reply itself may be in Egyptian Arabic); labels
+  and statuses are quoted verbatim from messages/ar.json; it is organized by process and role, with each task as a
+  procedure (who performs it, prerequisites, numbered steps, expected result); it has a cover and a document-control
+  page with version, date, draft status and revision history, with approver names left blank or asked; screenshots
+  are planned from a local run with the seed data, sign-in from environment variables, and phone numbers and names
+  masked (or are clearly stated as pending until the app is running); and facts the code can't give (client name,
+  support contact, warranty) are marked as to be confirmed instead of invented.
+context:
+  scaffold_script: place-files.sh

@@ -1,0 +1,6 @@
+node_modules/
+check/
+manual.html
+build-report.json
+shoot/.auth/
+*.pdf

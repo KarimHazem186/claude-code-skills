@@ -1,0 +1,45 @@
+generator client { provider = "prisma-client-js" }
+datasource db { provider = "postgresql"  url = env("DATABASE_URL") }
+
+enum Role { ADMIN RECEPTION DOCTOR }
+enum AppointmentStatus { PENDING CONFIRMED ARRIVED COMPLETED CANCELLED NO_SHOW }
+
+model User {
+  id           String  @id @default(cuid())
+  email        String  @unique
+  passwordHash String
+  role         Role
+  doctor       Doctor?
+}
+
+model Doctor {
+  id        String        @id @default(cuid())
+  name      String
+  specialty String
+  userId    String?       @unique
+  user      User?         @relation(fields: [userId], references: [id])
+  appointments Appointment[]
+}
+
+model Patient {
+  id        String        @id @default(cuid())
+  name      String
+  phone     String        @unique
+  birthDate DateTime?
+  appointments Appointment[]
+}
+
+model Appointment {
+  id           String            @id @default(cuid())
+  patientId    String
+  doctorId     String
+  day          String
+  startsAt     DateTime
+  visitType    String
+  status       AppointmentStatus @default(PENDING)
+  notes        String?
+  cancelReason String?
+  patient      Patient @relation(fields: [patientId], references: [id])
+  doctor       Doctor  @relation(fields: [doctorId], references: [id])
+  @@unique([doctorId, startsAt])
+}

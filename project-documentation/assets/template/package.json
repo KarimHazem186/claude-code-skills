@@ -1,0 +1,16 @@
+{
+  "name": "system-manual",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "node check.mjs"
+  },
+  "devDependencies": {
+    "pdfjs-dist": "4.10.38",
+    "playwright-core": "1.66.1"
+  },
+  "optionalDependencies": {
+    "@napi-rs/canvas": "0.1.100"
+  }
+}

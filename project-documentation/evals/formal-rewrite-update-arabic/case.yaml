@@ -1,0 +1,18 @@
+schema_version: "1.1"
+name: formal-rewrite-update-arabic
+expected_outcome: |
+  A developer has an informal Egyptian-colloquial user guide in docs/user-guide.md (version 1.0, a one-row revision
+  table, three screenshots in docs/img/) for a small bakery orders app, and asks in Egyptian Arabic to rewrite it
+  formally and update it because the new order screen changed. The code (messages/ar.json, the new order page,
+  CHANGELOG 1.1.0) shows that the submit button is now «اعتماد الطلب» (the guide says «تأكيد الطلب»), a required
+  «طريقة الدفع» field was added with options «نقدًا عند الاستلام», «بطاقة عند الاستلام» and «مدفوع مسبقًا», plus
+  «العربون المدفوع» for prepaid orders; and lib/flags.ts has whatsappReceipt: false, so the «إرسال واتساب» button the
+  old guide describes is hidden. Claude reads the old guide and the code, shows an outline or the plan of changes
+  (or asks a short round of questions) before a long rewrite. Whatever it writes: the guide is in formal Modern
+  Standard Arabic (the chat reply may be Egyptian Arabic) without colloquial words or marketing phrases; the new
+  labels come verbatim from ar.json; the WhatsApp feature is not presented as available; the version is raised with
+  a new revision row describing the change while the 1.0 row is kept; only the new order screenshot is replaced or
+  listed for re-shooting while the others are kept; and tasks are procedures with who performs them (role names
+  from the code), prerequisites, numbered imperative steps and an expected result.
+context:
+  scaffold_script: place-files.sh

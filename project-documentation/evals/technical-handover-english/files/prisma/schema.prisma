@@ -1,0 +1,21 @@
+generator client { provider = "prisma-client-js" }
+datasource db { provider = "postgresql"  url = env("DATABASE_URL") }
+
+enum Role { ADMIN ORDER_STAFF }
+enum OrderStatus { PENDING_PAYMENT PAID PREPARING SHIPPED DELIVERED CANCELLED REFUNDED }
+
+model Staff    { id String @id @default(cuid())  email String @unique  passwordHash String  role Role }
+model Product  { id String @id @default(cuid())  name String  slug String @unique  pricePiasters Int  stock Int  active Boolean @default(true) }
+model Customer { id String @id @default(cuid())  name String  phone String  email String?  orders Order[] }
+model Order {
+  id            String      @id @default(cuid())
+  customerId    String
+  status        OrderStatus @default(PENDING_PAYMENT)
+  totalPiasters Int
+  paymentMethod String
+  paymobOrderId String?     @unique
+  createdAt     DateTime    @default(now())
+  customer      Customer    @relation(fields: [customerId], references: [id])
+  items         OrderItem[]
+}
+model OrderItem { id String @id @default(cuid())  orderId String  productId String  qty Int  unitPiasters Int  order Order @relation(fields: [orderId], references: [id]) }

@@ -1,0 +1,41 @@
+{
+  "nav": { "myRequests": "My requests", "inbox": "Waiting for me", "purchasing": "Purchasing", "vendors": "Vendors", "import": "Import requests" },
+  "request": {
+    "new": "New purchase request",
+    "title": "Request title",
+    "justification": "Business justification",
+    "neededBy": "Needed by",
+    "addLine": "Add item",
+    "item": "Item",
+    "qty": "Quantity",
+    "unitPrice": "Estimated unit price (EGP)",
+    "quotation": "Attach quotation",
+    "saveDraft": "Save draft",
+    "submit": "Send for authorization",
+    "authorize": "Authorize",
+    "returnForChanges": "Return for changes",
+    "reject": "Reject",
+    "comment": "Comment to requester",
+    "createOrder": "Create purchase order",
+    "vendor": "Vendor",
+    "markReceived": "Confirm receipt",
+    "status": {
+      "DRAFT": "Draft",
+      "SUBMITTED": "Awaiting authorization",
+      "RETURNED": "Returned for changes",
+      "AUTHORIZED": "Authorized",
+      "REJECTED": "Rejected",
+      "ORDERED": "Ordered",
+      "RECEIVED": "Received"
+    }
+  },
+  "import": { "title": "Import requests from CSV", "upload": "Upload file" },
+  "errors": {
+    "titleShort": "The title must be at least 5 characters.",
+    "justificationShort": "Explain the business need in at least 20 characters.",
+    "noLines": "Add at least one item.",
+    "quoteRequired": "Requests above EGP 50,000 need an attached quotation.",
+    "selfAuthorize": "You cannot authorize your own request.",
+    "commentRequired": "Enter a comment before returning or rejecting the request."
+  }
+}

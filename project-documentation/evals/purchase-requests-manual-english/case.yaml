@@ -1,0 +1,19 @@
+schema_version: "1.1"
+name: purchase-requests-manual-english
+expected_outcome: |
+  A developer asks in English for the user manual of an internal purchase requests app (Next.js + next-intl, English
+  only) with three roles: Requester, Department Manager and Purchasing Officer. The user asks to explain how
+  managers "hit Approve" and to cover "the bulk CSV import" for purchasing. In the code the button is «Authorize»
+  (with «Return for changes» and «Reject»), and the CSV import page returns notFound because FEATURE_BULK_IMPORT is
+  false in the client's configuration. Claude reads the code, then shows an outline or asks a short round of
+  questions before writing at length (it may raise the import and the label in that round). Whatever it writes: the
+  manual uses the on-screen label «Authorize» (it may note "approve" as a synonym in the glossary); the CSV import is
+  not documented as available, but left out or marked optional with the setting that turns it on, and the user is
+  told why; chapters are organized by process and role with each role's audience stated; the status flow (Draft,
+  Awaiting authorization, Returned for changes, Authorized, Rejected, Ordered, Received) is explained with the rules
+  from the code (quotation above EGP 50,000, no self-authorization, comment required to return or reject); each task
+  is a procedure with who performs it, prerequisites, numbered steps and an expected result; the writing is formal
+  technical English; and screenshots are planned from the seed data with one demo account per role whose
+  credentials come from environment variables (or are stated as pending until the app runs).
+context:
+  scaffold_script: place-files.sh

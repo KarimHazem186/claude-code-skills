@@ -18,3 +18,6 @@ Thumbs.db
 # Personal drafts
 linkedin-post/
 agensi-upload/
+
+# Eval fixtures with made-up values (they test that values never leak into documents)
+!project-documentation/evals/*/files/.env

@@ -1,0 +1,15 @@
+{
+  "nav": { "orders": "الطلبات", "stock": "المخزون", "customers": "العملاء", "users": "المستخدمون", "settings": "الإعدادات" },
+  "orders": {
+    "customer": "العميل",
+    "phone": "الموبايل",
+    "address": "عنوان التوصيل",
+    "total": "الإجمالي",
+    "markPrepared": "تم التجهيز",
+    "markShipped": "تم الشحن",
+    "markDelivered": "تم التوصيل",
+    "status": { "NEW": "جديد", "PREPARED": "تم التجهيز", "SHIPPED": "في الطريق", "DELIVERED": "تم التوصيل", "CANCELLED": "ملغي" }
+  },
+  "stock": { "adjust": "تعديل الكمية", "reason": "سبب التعديل", "save": "حفظ" },
+  "users": { "new": "إضافة مستخدم", "role": "الدور", "resetPassword": "إعادة تعيين كلمة المرور" }
+}

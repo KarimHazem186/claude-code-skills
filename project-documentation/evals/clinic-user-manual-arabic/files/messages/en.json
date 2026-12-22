@@ -1,0 +1,62 @@
+{
+  "nav": {
+    "today": "Today's appointments",
+    "appointments": "Appointments",
+    "patients": "Patients",
+    "doctors": "Doctors",
+    "reports": "Reports",
+    "users": "Users"
+  },
+  "auth": {
+    "title": "Sign in",
+    "email": "Email",
+    "password": "Password",
+    "submit": "Sign in",
+    "signOut": "Sign out",
+    "invalid": "The email or password is incorrect"
+  },
+  "patients": {
+    "new": "Add patient",
+    "name": "Patient name",
+    "phone": "Mobile number",
+    "birthDate": "Date of birth",
+    "save": "Save patient",
+    "search": "Search by name or mobile number"
+  },
+  "appointments": {
+    "new": "New appointment",
+    "patient": "Patient",
+    "doctor": "Doctor",
+    "date": "Date",
+    "slot": "Available time",
+    "visitType": "Visit type",
+    "visitTypes": { "first": "New consultation", "followUp": "Follow-up" },
+    "notes": "Reception notes",
+    "save": "Save appointment",
+    "confirm": "Confirm booking",
+    "checkIn": "Check in",
+    "complete": "Finish consultation",
+    "cancel": "Cancel appointment",
+    "cancelReason": "Cancellation reason",
+    "noShow": "Mark as no-show",
+    "status": {
+      "PENDING": "Pending confirmation",
+      "CONFIRMED": "Confirmed",
+      "ARRIVED": "Waiting",
+      "COMPLETED": "Seen",
+      "CANCELLED": "Cancelled",
+      "NO_SHOW": "No-show"
+    }
+  },
+  "messages": {
+    "saved": "Appointment saved",
+    "confirmed": "Booking confirmed and a message was sent to the patient"
+  },
+  "errors": {
+    "slotTaken": "This time is already booked. Choose another time.",
+    "tooLateToCancel": "An appointment cannot be cancelled less than two hours before it starts",
+    "reasonRequired": "Enter a cancellation reason",
+    "invalidTransition": "This action is not available for the appointment in its current status",
+    "forbidden": "You do not have permission to do this"
+  }
+}
