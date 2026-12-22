@@ -51,6 +51,15 @@ function add(rule, severity, why, where, text = '') {
   findings.get(rule).items.push({ where, text: redact(String(text)).replace(/\s+/g, ' ').trim().slice(0, 140) });
 }
 const SECRETY = /(SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE|API_KEY|ACCESS_KEY|SERVICE_ROLE|DATABASE_URL|DB_URL|DSN|CREDENTIALS)/i;
+// Browser-exposed env names. Always secret: SECRET/SERVICE_ROLE/PRIVATE/PASSWORD/DATABASE_URL.
+// Server-only providers or *_TOKEN: secret unless the name says it is a public kind of key.
+const PUBLIC_VAR = /\b(?:NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_|PUBLIC_)[A-Z0-9_]+/g;
+const PUBLIC_SECRET = /SECRET|SERVICE_ROLE|PRIVATE|PASSWORD|DATABASE_URL/;
+const PUBLIC_SERVER_ONLY = /OPENAI|ANTHROPIC|GEMINI|GROQ|DEEPSEEK|RESEND|TWILIO|SENDGRID|MAILGUN|PAYMOB|_TOKEN$/;
+// browser-by-design project tokens (Mixpanel, Cesium ion); not SENTRY: a public SENTRY_AUTH_TOKEN is a real leak (the DSN isn't a _TOKEN)
+const KNOWN_PUBLIC = /ANON|PUBLISHABLE|MAPS|MAPBOX|FIREBASE_API_KEY|MIXPANEL|CESIUM/;
+const DB_PORTS = ['5432', '3306', '27017', '6379', '9200', '5672', '15672', '8080'];
+const LOOPBACK = /^(127\.0\.0\.1|::1|\[::1\]|localhost)$/;
 
 // ------------------------------------------------------------------ detect
 let pkg = {};
@@ -102,8 +111,10 @@ for (const f of codeFiles) {
       const name = m.slice(1).find(Boolean);
       if (!['NODE_ENV', 'PORT', 'HOSTNAME', 'CI', 'VERCEL', 'VERCEL_ENV', 'VERCEL_URL', 'NEXT_RUNTIME', 'NEXT_PHASE', 'TZ'].includes(name) && !used.has(name)) used.set(name, `${rel(f)}:${i + 1}`);
     }
-    if (/(NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_|PUBLIC_)\w*(SECRET|SERVICE_ROLE|PRIVATE|PASSWORD|DATABASE_URL)/.test(l))
-      add('secret-in-public-env', 'Critical', 'A secret-looking variable has a public prefix: it is bundled into the browser code for anyone to read.', `${rel(f)}:${i + 1}`, l.match(/(NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_|PUBLIC_)\w+/)[0]);
+    for (const v of new Set(l.match(PUBLIC_VAR) ?? [])) {
+      if (PUBLIC_SECRET.test(v) || (PUBLIC_SERVER_ONLY.test(v) && !KNOWN_PUBLIC.test(v)))
+        add('secret-in-public-env', 'Critical', 'A secret-looking variable or a server-only provider key (OpenAI, Gemini, Resend, Twilio, a *_TOKEN…) has a public prefix: it is bundled into the browser code for anyone to read and use on your bill. Move the call to the server and rotate the key.', `${rel(f)}:${i + 1}`, v);
+    }
   });
 }
 const exampleFile = ['.env.example', '.env.sample', '.env.template'].find(exists);
@@ -159,15 +170,35 @@ for (const f of dockerfiles) {
 // ------------------------------------------------------------------ 4. Compose
 for (const f of composeFiles) {
   const src = read(f), r = rel(f), lines = src.split('\n');
+  const indent = (x) => x.match(/^\s*/)[0].length;
+  // the key a list item belongs to (ports:, expose:, …): nearest earlier line with less indentation
+  // (YAML allows the list at the same indentation as its key: "ports:\n- 5432")
+  const parentKey = (i) => {
+    for (let j = i - 1; j >= 0; j--) {
+      if (!lines[j].trim() || /^\s*#/.test(lines[j])) continue;
+      const d = indent(lines[j]) - indent(lines[i]);
+      if (d < 0 || (d === 0 && !/^\s*-/.test(lines[j]))) return (lines[j].match(/^\s*-?\s*([\w-]+):/) ?? [])[1];
+    }
+  };
   lines.forEach((l, i) => {
     const n = `${r}:${i + 1}`;
-    // list items (- "5432:5432") and inline lists (ports: ["5432:5432", "80:80"])
+    // list items (- "5432:5432") and inline lists (ports: ["5432:5432", "80:80"]); a bare "5432" publishes a random host port on all interfaces
     const inline = l.match(/^\s*ports:\s*\[([^\]]*)\]/);
     const ports = inline
-      ? [...inline[1].matchAll(/["']?(?:(\d+\.\d+\.\d+\.\d+):)?(\d+):(\d+)/g)]
-      : [l.match(/^\s*-\s*["']?(?:(\d+\.\d+\.\d+\.\d+):)?(\d+):(\d+)/)].filter(Boolean);
-    if (ports.some((port) => ['5432', '3306', '27017', '6379', '9200', '5672', '15672', '8080'].includes(port[3]) && port[1] !== '127.0.0.1'))
+      ? [...inline[1].matchAll(/["']?(?:(\d+\.\d+\.\d+\.\d+):)?(?:(\d+):)?(\d+)(?:\/\w+)?["']?\s*(?:,|$)/g)]
+      : [l.match(/^\s*-\s*["']?(?:(\d+\.\d+\.\d+\.\d+):)?(\d+):(\d+)/)
+         || (/^\s*-\s*["']?\d+(\/\w+)?["']?\s*$/.test(l) && parentKey(i) === 'ports' && [l, undefined, undefined, l.match(/\d+/)[0]])].filter(Boolean);
+    if (ports.some((port) => DB_PORTS.includes(port[3]) && port[1] !== '127.0.0.1'))
       add('db-port-public', 'Critical', 'A database/cache/admin port is published on all interfaces: Docker bypasses ufw, so it is open to the internet. Remove the port or bind to 127.0.0.1.', n, l);
+    // long syntax: - target: 5432 / published: 5432 / host_ip: 127.0.0.1 (keys in any order)
+    const item = l.match(/^(\s*)-\s+[\w-]+:/);
+    if (item && parentKey(i) === 'ports') {
+      const block = [l.replace(/^(\s*)-/, '$1 ')];
+      for (let j = i + 1; j < lines.length && (!lines[j].trim() || indent(lines[j]) > item[1].length); j++) block.push(lines[j]);
+      const get = (k) => (block.join('\n').match(new RegExp(`^\\s*${k}:\\s*["']?([^"'\\s#]+)`, 'm')) ?? [])[1];
+      if (DB_PORTS.includes(get('target')) && !LOOPBACK.test(get('host_ip') ?? ''))
+        add('db-port-public', 'Critical', 'A database/cache/admin port is published on all interfaces: Docker bypasses ufw, so it is open to the internet. Remove the port or bind to 127.0.0.1.', n, `target: ${get('target')}${get('published') ? ', published: ' + get('published') : ''} (no host_ip: 127.0.0.1)`);
+    }
     if (/^\s*image:\s*\S+:latest\s*$/.test(l) || /^\s*image:\s*[^:\s]+\s*$/.test(l)) add('compose-image-latest', 'Low', 'Image without a fixed tag: a restart can pull a different version and rollbacks are unclear. Use a version or the git SHA.', n, l);
     const kv = l.match(/^\s*-?\s*([A-Z][A-Z0-9_]*)\s*[:=]\s*["']?([^"'\s$#{][^"'\s]*)["']?\s*$/);
     if (kv && SECRETY.test(kv[1]) && kv[2].length >= 6 && !/^(changeme|example|placeholder|xxx+|your[-_]?)/i.test(kv[2]))

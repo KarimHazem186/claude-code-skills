@@ -2,7 +2,7 @@
 
 Read this before writing or reviewing anything that stores punches (fingerprint, face or card devices, a USB export, a device that pushes to the server, a mobile, QR or web check-in, an Excel import from a device), shifts and rosters (including night shifts that cross midnight), late and overtime minutes, holiday calendars and Ramadan hours, manual attendance corrections, or leave balances (accrual, requests, cancellations, carry-forward, opening balances at go-live, leave at exit). How attendance turns into pay (absence deductions, overtime pay, proration) is in `payroll-run-and-rules.md`; leave pay at exit in `payouts-statutory-and-exit.md`.
 
-The SQL below is self-contained and was run on Postgres 16 (a throwaway container), on its own and, without its stand-in block, after `payroll-run-and-rules.md`'s and `payouts-statutory-and-exit.md`'s SQL in one database (the same checks passed both ways), including: the same device file imported twice (the second import added nothing); an overlapping file imported after the device's clock offset was corrected (only the new punch was added, the old one kept its time, and the batch recorded the offset it used); a fixed-offset device that ignores summer time; a night shift 22:00–06:00 whose morning punch landed on the previous work day; a punch outside every rostered window, an unknown PIN, a punch outside the employee's employment period and punches dated in the future or before the device was installed (each listed as an exception, not guessed); a PIN reused after a leaver, as a safety net (old punches stayed with the leaver, new ones went to the new hire, no duplicated rows; an overlapping mapping was refused); two taps 20 seconds apart on two devices (one punch, flagged as a single punch, raw taps kept); the device health view flagging a log at 90 % of capacity (above the 80 % example threshold), an overdue sync and a clock drift; a manual correction approved by its own requester (refused); an update and a delete on the leave ledger (refused); a manual adjustment with no second person or signed by its maker (refused); a monthly accrual job run twice (one row); a 5-day leave taken from the carried year first and then this year's policy and statutory days, its cancellation restoring exactly those buckets, a request above the balance (refused) and a second cancel of the same request (refused); an unknown-origin opening balance (used first; a second one and one without evidence refused); and at exit, approved future leave cancelled while past leave stayed, and a leave spanning the exit date refused. The JavaScript (the push receiver with a fake data layer: a resend acknowledged in full and adding nothing, an unknown serial and a wrong IP storing nothing, a malformed line held aside, a database failure answered 503, `Shell` and log-delete commands never sent; the FIFO with an unknown-origin bucket; the cumulative accrual totalling exactly the year) was run with Node 24. Prisma and MySQL notes at the end were **not** run; test them in the project.
+The SQL below is self-contained and was run on Postgres 16 (a throwaway container), on its own and, without its stand-in block, after `payroll-run-and-rules.md`'s and `payouts-statutory-and-exit.md`'s SQL in one database (the same checks passed both ways), including: the same device file imported twice (the second import added nothing); an overlapping file imported after the device's clock offset was corrected (only the new punch was added, the old one kept its time, and the batch recorded the offset it used); a fixed-offset device that ignores summer time; a night shift 22:00–06:00 whose morning punch landed on the previous work day; a punch outside every rostered window, an unknown PIN, a punch outside the employee's employment period and punches dated in the future or before the device was installed (each listed as an exception, not guessed); a PIN reused after a leaver, as a safety net (old punches stayed with the leaver, new ones went to the new hire, no duplicated rows; an overlapping mapping was refused); two taps 20 seconds apart on two devices (one punch, flagged as a single punch, raw taps kept); the device health view flagging a log at 90 % of capacity (above the 80 % example threshold), an overdue sync and a clock drift; a manual correction approved by its own requester (refused); an update and a delete on the leave ledger (refused); a manual adjustment with no second person or signed by its maker (refused); a monthly accrual job run twice (one row); a 5-day leave taken from the carried year first and then this year's policy and statutory days, its cancellation restoring exactly those buckets, a request above the balance (refused) and a second cancel of the same request (refused); an unknown-origin opening balance (used first; a second one and one without evidence refused); and at exit, approved future leave cancelled while past leave stayed, and a leave spanning the exit date refused; absence candidates over five rostered days (a day the only device recorded nobody gave one device incident for 3 employees and no `no_punch` rows; a day on approved leave and a holiday gave no candidate; one employee without punches on a normal day was a candidate, and HR's `unpaid_absence` decision showed on it; an employee enrolled on no device was a plain `no_punch`, never a device incident, and a day on an approved mission was no candidate). The JavaScript (the push receiver with a fake data layer: a resend acknowledged in full and adding nothing, an unknown serial and a wrong IP storing nothing, a malformed line held aside, a database failure answered 503, `Shell` and log-delete commands never sent; the FIFO with an unknown-origin bucket; the cumulative accrual totalling exactly the year) was run with Node 24. Prisma and MySQL notes at the end were **not** run; test them in the project.
 
 **Never put a legal number in code or in this file's tables from memory** (annual leave days, sick-leave tiers, overtime limits, Ramadan hours, public holidays). They are rows filled from HR's policy and the lawyer's or accountant's confirmation, each with a source. The values in the tests below are **example values, not real entitlements**.
 
@@ -225,7 +225,8 @@ export async function handleGetRequest({ query }, db) {                         
 - **A punch that fits no window is an exception** for HR to resolve (unrostered work, wrong device user), never assigned by guessing. So are unknown PINs, punches outside an employment period and punches with a suspect clock.
 - **First in and last out per (employee, work date)**, after collapsing duplicate taps across devices, give worked minutes, computed from UTC instants, so a summer-time night counts its real hours. A day with one punch left is a missing check-in or check-out for HR. Late, early leave and overtime minutes come from the shift with **grace minutes and rounding rules as policy rows** (HR decides; the law may limit them: ask).
 - **Overtime counts only when approved** (pre-approval or approval after the fact, by someone other than the employee); unapproved extra minutes are shown, not paid. Rates are rule rows (`payroll-run-and-rules.md`); **overtime-hour limits are rule rows too** (per day, week or year, warn or block, values from the lawyer). **Time off in lieu** is a leave type fed from approved overtime (an accrual line keyed by the overtime approval), with any expiry from policy.
-- **Holiday calendars and Ramadan hours are per entity and per year**, entered by HR each year with their dates (`holidays(entity, date, name)`, `shift_overrides(entity, from, to, shift)`), never computed or hard-coded. A group with entities in two countries has two calendars and two zones.
+- **Absence is a candidate list, never an automatic deduction.** A rostered day becomes a candidate only when it has no punches, no approved correction, no approved leave, no holiday and no approved mission or work from home; HR confirms each one before the attendance cut-off (`absence_candidates` and `absence_decisions`, end of section 4). **A device that recorded nobody all day is a device incident** (`device_incidents`): fix the punches, don't dock the whole branch.
+- **Holiday calendars and Ramadan hours are per entity and per year**, entered by HR each year with their dates (`holidays(entity, holiday_date, name)`, `shift_overrides(entity, from, to, shift)`), never computed or hard-coded. A group with entities in two countries has two calendars and two zones.
 
 ```sql
 create table shifts (
@@ -455,6 +456,60 @@ select employee_id, leave_type, source, origin_year, sum(hundredths) as hundredt
 ```
 
 Cancelling a leave that already started (or was paid in a closed payroll) is a policy decision: either refuse after the start date or restore only the days not yet taken; if pay was affected, the difference goes into an adjustment run (`payroll-run-and-rules.md`), never an edit of the closed payslip.
+
+**Absence candidates (section 3).** A rostered past work day with no attendance is a *candidate*, after taking out approved leave, holidays, missions and work from home, and approved corrections. HR confirms each one before the attendance cut-off; only a confirmed `unpaid_absence` reaches the payroll inputs. A day on which none of the employee's devices recorded anybody is a **device incident**: one item for HR (collect the punches, approve corrections), never an absence for every employee on it.
+
+```sql
+create table holidays (entity_id bigint not null references entities, holiday_date date not null, name text not null,
+                       primary key (entity_id, holiday_date));                    -- HR enters them each year
+create table away_approvals (                                                     -- missions and work from home
+  id          bigint generated always as identity primary key,
+  employee_id bigint not null references employees,
+  kind        text not null check (kind in ('mission','wfh')),
+  starts      date not null, ends date not null check (ends >= starts),
+  approved_by text not null
+);
+create table absence_decisions (                                                  -- HR confirms before the attendance cut-off
+  employee_id bigint not null references employees,
+  work_date   date   not null,
+  decision    text   not null check (decision in ('unpaid_absence','not_absent')),
+  reason      text   not null check (length(trim(reason)) >= 3),
+  decided_by  text   not null,
+  decided_at  timestamptz not null default now(),
+  primary key (employee_id, work_date)
+);
+
+-- rostered past work days with no punch, no leave, no holiday, no mission or WFH and no approved correction.
+-- A candidate, never a deduction: only an 'unpaid_absence' decision goes into the payslip's inputs.
+create view absence_candidates as
+select r.employee_id, r.work_date, r.shift_id, ep.entity_id,
+       case when exists (select 1 from device_user_map m where m.employee_id = r.employee_id
+                           and daterange(m.valid_from, m.valid_to, '[]') @> r.work_date)
+             and not exists (                                       -- enrolled, and none of their devices recorded anyone that day
+              select 1 from device_user_map m join punch_employee pe on pe.device_id = m.device_id and pe.local_date = r.work_date
+               where m.employee_id = r.employee_id and daterange(m.valid_from, m.valid_to, '[]') @> r.work_date)
+            then 'device_incident' else 'no_punch' end as kind,
+       d.decision
+  from roster r
+  join employment_periods ep on ep.employee_id = r.employee_id
+   and r.work_date between ep.start_date and coalesce(ep.end_date, 'infinity')
+  join entities en on en.id = ep.entity_id
+  left join absence_decisions d on d.employee_id = r.employee_id and d.work_date = r.work_date
+ where r.work_date < (now() at time zone en.tz)::date
+   and not exists (select 1 from attendance_days a where a.employee_id = r.employee_id and a.work_date = r.work_date)
+   and not exists (select 1 from attendance_corrections c where c.employee_id = r.employee_id and c.work_date = r.work_date and c.status = 'approved')
+   and not exists (select 1 from holidays h where h.entity_id = ep.entity_id and h.holiday_date = r.work_date)
+   and not exists (select 1 from leave_requests l where l.employee_id = r.employee_id and l.status = 'approved' and r.work_date between l.starts and l.ends)
+   and not exists (select 1 from away_approvals w where w.employee_id = r.employee_id and r.work_date between w.starts and w.ends);
+
+-- a device that recorded nobody on a rostered day is one incident, not one absence per employee
+create view device_incidents as
+select m.device_id, c.work_date, count(distinct c.employee_id) as employees_affected
+  from absence_candidates c join device_user_map m on m.employee_id = c.employee_id
+   and daterange(m.valid_from, m.valid_to, '[]') @> c.work_date
+ where c.kind = 'device_incident'
+ group by m.device_id, c.work_date;
+```
 
 The same FIFO and the cumulative accrual in JavaScript (hundredths as integers), used in tests and previews:
 

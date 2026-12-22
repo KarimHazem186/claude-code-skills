@@ -123,6 +123,7 @@ Short rules here. Postgres, Supabase, MySQL and MongoDB recipes (normalize funct
 - In Postgres, do it **in SQL** (an `IMMUTABLE` function used by a generated column, and called on the parameter inside the RPC), so there is only one source of truth. When JS must normalize too (external engine, client highlighting), keep a mirrored function with the same test cases.
 - **`unaccent` doesn't touch Arabic** (its default rules are for Latin accents, and the function isn't `IMMUTABLE`, so it can't go straight into a generated column); don't rely on it for Arabic.
 - Stripping «ال» is optional: a contains-match already finds «الموبايل» for «موبايل»; stripping helps prefix and full-text matches but can damage words (after normalization «ألوان» becomes «الوان», and naive stripping turns it into «وان»). Default: don't strip; let full-text or trigram handle it.
+- Persian-keyboard ی/ک (from pasted supplier sheets) look like ي/ك but don't match: map them too when the data has them (optional).
 - Franco/transliteration («a7med» → «أحمد») and synonyms across languages are next steps (a synonyms table), not default.
 - **Never turn a letter into a wildcard to "handle spelling".** Map only the known variants above; a pattern like `طب_ع` for «طباعه» also matches «طبيعي» and floods results. **Words of 1–2 letters** («بي» in «اتش بي», «hp») match whole words only, and only in names, codes, brands and categories, not descriptions. When only some of the query's words match, require them in the name.
 
@@ -162,6 +163,7 @@ Short rules here. Postgres, Supabase, MySQL and MongoDB recipes (normalize funct
 - **RLS can switch the search index off.** When the table's select policy has a real condition (`using (is_published)`, `using (store_id = …)`), Postgres won't use trigram or full-text indexes for `ilike`, `%` or `@@` as `anon`/`authenticated`, because those operators aren't leakproof: every search becomes a full scan (tested on PostgreSQL 16; a `using (true)` policy doesn't cause it). Always check with `EXPLAIN` **as the app's role** (`set role anon;` / `authenticated`), not as the owner. Fine on small tables; on big ones the usual fix is a `SECURITY DEFINER` search function that repeats every visibility and tenant rule in its `where`, returns only public columns, sets `search_path`, and is executable only by `anon`/`authenticated`. That trades RLS for explicit filters, so say so and hand it to `security-engineer` for review.
 - **External engines:** admin/master/write keys only on the server (no `NEXT_PUBLIC_`/`VITE_`/`EXPO_PUBLIC_`); the browser gets a search-only key, and for per-tenant or per-user data a **scoped key generated on the server** (Algolia secured API keys, Meilisearch tenant tokens, Typesense scoped search keys) with the tenant filter embedded and an expiry.
 - **Index only what every holder of the browser key may see.** Never put emails, phone numbers, addresses, cost prices, supplier data, internal notes or tokens into a public index; admin search over private data goes through a server route that checks the role, or a separate index with server-only access. Encrypted fields (national ID, bank account) are never indexed in any form; search them by their HMAC lookup column (`security-engineer` exposure-and-platform.md §13).
+- **Semantic search with pgvector:** the tenant filter runs after the HNSW index picks its nearest candidates, so a small store can get 0–3 results; turn on iterative scan (pgvector 0.8+) or raise `ef_search`, and test with the smallest tenant.
 - Access control in general belongs to `security-engineer`; search reuses it.
 
 **Verify:** a search as store A never returns store B's rows or unpublished/deleted rows; the browser bundle has no admin key; the index's fields are listed and none is private.
@@ -172,14 +174,14 @@ Short rules here. Postgres, Supabase, MySQL and MongoDB recipes (normalize funct
 
 **Do:** (details in [references/search-box-and-relevance.md](references/search-box-and-relevance.md))
 - **Rank exact > starts-with > contains, title over description**, then popularity or recency if it matters, then **a stable tie-break (`id`)** so pages don't shuffle.
-- Filters (category, price range, in stock) and sort options run in the same query, after the tenant/visibility filter. Facet counts only at Relevant level and up, computed once per search, not per keystroke.
+- Filters (category, price range, in stock) and sort options run in the same query, after the tenant/visibility filter. **Location/distance:** PostGIS `geography` with a GiST index, `ST_DWithin` + order by `<->` + limit in the same RPC (longitude first in `ST_MakePoint`); the user's location is rounded and not logged (`privacy-legal`). Facet counts only at Relevant level and up, computed once per search, not per keystroke.
 - **Synonyms** as a small table you control (موبايل/جوال/mobile/phone, تيشيرت/تي شيرت/t-shirt, طابعة/طباعه/برنتر/printer, ماوس/فاره/mouse), applied to the query. It matters most when product names are in English only and customers type Arabic.
 - **Product type beats brand, the main item beats its accessories:** for «hp printer», printers first; for «ماوس», mice before mouse pads, cables or a bag that comes "with a mouse" (unless the query names the accessory); a whole word beats the start of a model code («HP» above «HP563»).
-- **Typo tolerance:** trigram `similarity`/`word_similarity` for small typos; heavy typos and "did you mean" are Engine level.
+- **Typo tolerance:** small typos need a matching branch in the `where` (`q <% search_text`, trigram `word_similarity`, served by the trigram index), not only `similarity()` in the ranking, or «سامسونح» finds nothing; heavy typos and "did you mean" are Engine level.
 - **Highlight** the matched part in the result (by matching the normalized query against the normalized text, then marking the same span in the original text). **Never render engine or `ts_headline` highlights as HTML** (`dangerouslySetInnerHTML`, `v-html`): the stored text is user content, so a title with `<img onerror>` runs script for every searcher. Ask the engine for plain-text markers, split on them and wrap matches in `<mark>` elements in JSX ([references/search-box-and-relevance.md](references/search-box-and-relevance.md) §5).
 - **Empty state with a next step:** "no results for «…»", suggestions (popular searches, remove a filter), never a blank page. Looks belong to `ux-designer`; the logic and data belong here.
 
-**Verify:** the exact title appears first; the same search twice gives the same order; an empty search shows suggestions; a product named `<img src=x onerror=alert(1)>` shows as text in highlighted results.
+**Verify:** «سامسونح» finds «سامسونج»; the exact title appears first; the same search twice gives the same order; an empty search shows suggestions; a product named `<img src=x onerror=alert(1)>` shows as text in highlighted results.
 
 ### 7. The search box: debounce, cancel, minimum length
 
@@ -189,6 +191,7 @@ Short rules here. Postgres, Supabase, MySQL and MongoDB recipes (normalize funct
 - **Debounce search-as-you-type ~250–300 ms** and **cancel the previous request** (`AbortController`), or ignore responses that don't match the latest query.
 - **Minimum length** 2 characters (Arabic names can be short; trigram indexes work best from 3), Enter searches immediately.
 - Keep the query in the URL (`?q=…&category=…`) so results are shareable and Back works.
+- **A hosted engine bills per search request, and a public key lets scrapers page through the index:** cap results per page, set the provider's rate limits and usage alerts on the search-only key, and route heavy anonymous search through your own API with a rate limit (`security-engineer`).
 - Loading and error states for the result list; never show the previous query's results under a new query.
 
 **Verify:** typing «سامسونج» quickly sends one or two requests, not seven; an old response never replaces a newer one.

@@ -149,11 +149,12 @@ Short rules here. Event code, identity, funnels and experiments are in [referenc
 **Why:** "which channel brings buyers?" is only answerable if the source is saved at signup; pixels fired from the browser alone under-count and double-count.
 
 **Do:**
-- **UTM basics:** consistent `utm_source`/`utm_medium`/`utm_campaign` on every link the user shares; capture first-touch UTM and referrer at signup and store them on the user row (server-side) so the database can answer "orders by channel".
+- **UTM basics:** consistent `utm_source`/`utm_medium`/`utm_campaign` on every link the user shares; capture first-touch UTM and referrer at signup and store them on the user row (server-side) so the database can answer "orders by channel". **WhatsApp, DMs, bio links, QR codes and SMS arrive as "Direct"**: every link the business shares there gets its own tagged link from a short list kept with the tracking plan.
+- **Hosted payment pages steal the credit:** returning from the gateway starts a new GA4 session with the gateway as referrer. Add the gateway domains to GA4's unwanted referrals, and save the browser's `client_id` and `session_id` on the order at checkout start for the server purchase.
 - **Meta/TikTok pixels only when the user runs those ads.** Load them only after marketing consent where consent is needed. Send purchases server-side too (Meta Conversions API, TikTok Events API) with the **same event id** as the browser event so the platform dedupes (Meta matches `event_id` + event name within 48 hours; check current docs). Access tokens stay on the server.
-- Hashed emails/phones for ad matching are a privacy decision: only with consent and a stated purpose; ask the user, never default to it.
+- Hashed emails/phones for ad matching are a privacy decision: only with consent and a stated purpose; ask the user, never default to it. **Server-side sends (Conversions API, Events API, enhanced conversions, server-side GTM) check the marketing consent stored on the user or with the order** before adding hashed email/phone, IP or click ids; no banner blocks the server. The legal rule is `privacy-legal`'s.
 
-**Verify:** a test purchase shows once in the ad platform's test events tool, marked as deduplicated.
+**Verify:** a test purchase shows once in the ad platform's test events tool, marked as deduplicated; a test order with marketing declined sends no hashed identifiers or click ids; a purchase through the hosted payment page keeps its original source in GA4.
 
 ### 6. Experiments and feature flags
 
@@ -162,7 +163,7 @@ Short rules here. Event code, identity, funnels and experiments are in [referenc
 **Do:** (patterns in [references/tracking-and-events.md](references/tracking-and-events.md))
 - **Assignment is sticky and decided server-side when it affects price or access** (feature flag evaluated with the user's id; anonymous visitors by a stable id). **The charged price always comes from the server for the assigned variant**; never trust a variant or price sent by the browser (the money side is `payments-engineer`'s).
 - Record **exposure** when the user actually sees the variant (`$feature_flag_called` in PostHog, or your own `experiment_viewed` with the variant).
-- One primary metric and the run time decided before starting; check whether traffic is enough (most early apps don't have it; say so and suggest a simpler before/after comparison or user interviews).
+- One primary metric and the run time (whole weeks) decided before starting, and **no stopping early** when it first looks significant; a variant split far from the planned split means the test is broken; check whether traffic is enough (most early apps don't have it; say so and suggest a simpler before/after comparison or user interviews).
 - Remove the flag and the losing variant after the decision.
 
 **Verify:** the same user sees the same variant on every visit and device after login; exposure counts per variant are roughly equal.
@@ -186,7 +187,9 @@ Short rules here. Event code, identity, funnels and experiments are in [referenc
 
 **Do:**
 - **One init per tool**, in one provider/layout component; never gtag + `<GoogleAnalytics>` + GTM for the same property.
-- **Env guard and separate projects:** no tracking in development (or a separate dev project key); production key only in production (where production env vars live is `devops-engineer`'s). Public project keys (PostHog `phc_…`, GA4 measurement id, pixel id) are fine in the browser; **personal API keys (`phx_…`), the GA4 Measurement Protocol `api_secret` and Conversions API tokens stay server-only.**
+- **Env guard and separate projects:** no tracking in development (or a separate dev project key); production key only in production, guarded by an explicit `NEXT_PUBLIC_APP_ENV`, not `NODE_ENV`, which preview deployments on Vercel/Netlify also set to production (where production env vars live is `devops-engineer`'s). Public project keys (PostHog `phc_…`, GA4 measurement id, pixel id) are fine in the browser; **personal API keys (`phx_…`), the GA4 Measurement Protocol `api_secret` and Conversions API tokens stay server-only.**
+- **SPA pageviews:** posthog-js in a Next.js/React SPA needs `capture_pageview: 'history_change'` or a recent `defaults` date, or it counts only the first page load.
+- **Billing limits at setup:** set the tool's billing limit or usage alerts per product, turn off autocapture or replay where no question needs them, sample replay (check current pricing units).
 - **Ad-blockers:** a reverse proxy on your own domain (PostHog documents Next.js rewrites and a managed proxy) recovers many blocked browser events; server-side events for business facts matter more. Proxy traffic counts against your hosting bandwidth.
 - **Verify events actually arrive** in the tool's live/debug view (PostHog activity feed, GA4 DebugView with `debug_mode`, Plausible realtime, ad platform test events) before saying done.
 
@@ -257,7 +260,7 @@ This skill may be active together with the other skills in this set (`product-ma
 - [ ] Purchase/signup/subscription events are sent from the server after the fact is true, once, with the same user id as the client
 - [ ] `identify` with the internal user id after login, `reset` on logout; no email as the id
 - [ ] No email, phone, name, address, national id, tokens or full URLs with query strings in event properties
-- [ ] One init per tool, env guard or dev project, production key only in production; secrets server-only, public project keys left alone
+- [ ] One init per tool, explicit app-env guard (not `NODE_ENV` alone) or dev project, production key only in production, SPA pageviews on navigation, billing limits set; secrets server-only, public project keys left alone
 - [ ] Purchases carry the order id for dedupe (GA4 `transaction_id`, pixel + CAPI shared `event_id`) and GA4/ad `value` in major units with `currency` (150, not 15000)
 - [ ] Consent: banner only where needed; GA4 consent default before config; pixels only after marketing consent; recordings masked or off
 - [ ] Each new event seen once in the tool's live/debug view from the expected source; the purchase count compared with the database

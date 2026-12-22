@@ -10,13 +10,13 @@ It is provider-neutral. When the project uses Anthropic/Claude, it hands SDK and
 
 | Area | Examples |
 |---|---|
-| **1. Keys, routes and abuse** | Model calls only on the server, no AI keys in `NEXT_PUBLIC_` / `VITE_` / `EXPO_PUBLIC_`, auth on the AI route, per-user rate limits, per-user and monthly spend caps, provider usage alerts, rotating a leaked key |
-| **2. Model choice, limits and cost** | Smallest model that passes the evals, model IDs in config, output caps, timeouts, retry limits, history limits, step caps for agents, batch work in a queue, a monthly cost formula |
-| **3. Prompts and prompt injection** | Fixed system prompt, user and retrieved text passed as delimited data, no secrets in prompts, defense by permissions instead of wording, injection test cases in Arabic and English |
+| **1. Keys, routes and abuse** | Model calls only on the server, no AI keys in `NEXT_PUBLIC_` / `VITE_` / `EXPO_PUBLIC_`, auth on the AI route, per-user rate limits, per-user and monthly spend caps reserved atomically (also settled when a stream is cancelled), provider usage alerts, rotating a leaked key |
+| **2. Model choice, limits and cost** | Smallest model that passes the evals, model IDs in config, output caps, timeouts, retry limits, history limits, step caps for agents, batch work in a queue, a monthly cost formula, alerts and evals for retired models |
+| **3. Prompts and prompt injection** | Fixed system prompt, chat history loaded on the server for the session user (never trusted from the browser), user and retrieved text passed as delimited data, no secrets in prompts, defense by permissions instead of wording, injection test cases in Arabic and English |
 | **4. Output handling** | No raw HTML from the model, allowlisted links and images (markdown-image data leaks), JSON validated with a schema, streaming with `dir="auto"` for Arabic |
-| **5. RAG** | Supabase pgvector schema, HNSW index with the matching operator class, RLS or a server-set tenant filter, the same embedding model for documents and questions, chunking by meaning, citations, "I don't know" below a threshold |
+| **5. RAG** | Supabase pgvector schema, HNSW index with the matching operator class, RLS or a server-set tenant filter, the same embedding model for documents and questions, chunking by meaning, citations, "I don't know" below a threshold, answer caches keyed by tenant |
 | **6. Tools and agents** | Narrow tools that run as the user, read tools free, write tools as drafts a human approves, step and cost caps, an audit log |
-| **7. Evals** | 15–50 real questions with expected facts, off-topic, injection and other-tenant cases, run before any prompt, model or retrieval change |
+| **7. Evals** | 15–50 real questions with expected facts, off-topic, injection and other-tenant cases, run before any prompt, model or retrieval change; no dosage, diagnosis, legal or money advice, with handoff to a human |
 | **8. Privacy and moderation** | Metadata logs instead of full prompts, retention, sending providers only what's needed, a note on Egypt's data protection law, moderation for public AI output |
 
 ## AI levels
@@ -67,7 +67,7 @@ It finds:
 - user input, retrieved documents or secret env values placed in the system prompt
 - model output rendered as raw HTML (`dangerouslySetInnerHTML`, `v-html`, `{@html}`, `innerHTML`, `rehype-raw` without sanitizing)
 - vector search without tenant isolation: `security definer` match functions without a filter, match functions on tables without RLS, service-role `.rpc('match_…')` calls without a tenant argument, the tenant taken from the request, raw `<=>` SQL and Pinecone queries without a filter
-- AI routes without auth or a rate limit, side-effect tools (refund, cancel, send…) with no approval step, full prompts in logs, the same model ID hardcoded across files
+- AI routes without auth or a rate limit, chat routes that send the browser-supplied `messages` history to the model as-is, side-effect tools (refund, cancel, send…) with no approval step, full prompts in logs, the same model ID hardcoded across files
 
 Provider dashboards (usage limits, which keys are live) and RLS policies applied outside the migrations can't be seen from the repo, so the script reminds you to check them.
 

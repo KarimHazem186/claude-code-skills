@@ -14,9 +14,9 @@ It never invents provider limits, SMS or WhatsApp prices, or Egyptian sender-ID 
 | **2. Sending pipeline** | Commit first, then send from a job (Inngest, Trigger.dev, BullMQ, pg-boss, QStash, outbox + cron), retries with backoff, idempotency key + a unique `messages_sent` row, receipts from the verified payment event |
 | **3. Deliverability** | Sending subdomains, SPF, DKIM, DMARC from `p=none` to `reject`, no free-mailbox senders, Gmail/Yahoo bulk-sender rules, spam-rate thresholds, warm-up |
 | **4. OTP** | `crypto.randomInt`, hashed codes, expiry, attempt limits, cooldown, per-number/IP/global caps, country allow-list, no codes in logs, SMS pumping playbook |
-| **5. Bounces and complaints** | Signed provider webhooks, a suppression table checked before every send |
-| **6. Consent and unsubscribe** | Transactional vs marketing streams, recorded consent, `List-Unsubscribe` + `List-Unsubscribe-Post`, preferences per category, a note on Egypt's data protection law |
-| **7. Templates** | Plain-text part, escaped user fields, React Email / MJML, Arabic RTL email (`dir="rtl"`, tables, inline CSS, LTR numbers), production links, single-use reset tokens |
+| **5. Bounces and complaints** | Signed provider webhooks, a per-channel suppression table checked before every send, STOP/إلغاء replies on SMS and WhatsApp, WhatsApp delivery status and fallback when a message fails after a 200 |
+| **6. Consent and unsubscribe** | Transactional vs marketing streams, recorded consent, `List-Unsubscribe` + `List-Unsubscribe-Post`, preferences per category, double opt-in on public signup forms, a note on Egypt's data protection law |
+| **7. Templates** | Plain-text part, escaped user fields, React Email / MJML, Arabic RTL email (`dir="rtl"`, tables, inline CSS, LTR numbers), production links, single-use reset tokens, no click tracking on auth and receipt mail |
 | **8. Test vs live, cost** | Mailpit / sandbox in dev, allow-list in staging, live keys only in production, per-message cost formulas for SMS and WhatsApp, spend alerts |
 
 ## Messaging levels
@@ -94,9 +94,9 @@ The model already knows most of this, so the score gap is small. The blind grade
 notifications-engineer/
 ├── SKILL.md                                 rules, questions, messaging levels, modes, self-check
 ├── references/
-│   ├── sending-pipeline.md                  messaging module, outbox and queues, idempotency, providers, dev/staging/live, cost formulas
-│   ├── deliverability-and-templates.md      sending subdomains, SPF/DKIM/DMARC, Gmail/Yahoo bulk rules, one-click unsubscribe, suppression, Arabic RTL template, web push (checked Dec 2026)
-│   └── otp-sms-whatsapp.md                  OTP design, SMS autofill line (WebOTP), SMS pumping playbook, SMS in Egypt, WhatsApp templates/window/pricing model, choosing the OTP channel (checked Dec 2026)
+│   ├── sending-pipeline.md                  messaging module, outbox and queues, idempotency, delivery status, providers, dev/staging/live, cost formulas
+│   ├── deliverability-and-templates.md      sending subdomains, SPF/DKIM/DMARC, Gmail/Yahoo bulk rules, one-click unsubscribe, double opt-in, suppression, Arabic RTL template, web push (checked Dec 2026)
+│   └── otp-sms-whatsapp.md                  OTP design, SMS autofill line (WebOTP), SMS pumping playbook, SMS in Egypt, WhatsApp templates/window/pricing model, signed inbound and status webhook, choosing the OTP channel (checked Dec 2026)
 └── scripts/
     └── notify-check.mjs                     read-only messaging checker
 ```

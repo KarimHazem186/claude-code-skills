@@ -52,7 +52,9 @@ prisma.post.findMany({
 
 **Counts on big tables:** `prisma.x.count()` is an exact `count(*)`. For a large table use an estimate via raw SQL (Postgres: `select reltuples::bigint from pg_class where relname = 'posts'`; MySQL: `table_rows` in `information_schema.tables`; SQL Server: see section 4).
 
-**Client and connections:** create **one** `PrismaClient` per process (in Next.js dev, store it on `globalThis`). On serverless, use a pooler (Prisma Accelerate, or the provider's pooler such as PgBouncer/Supavisor with `?pgbouncer=true`, check version) and a small `connection_limit`.
+**Client and connections:** create **one** `PrismaClient` per process (in Next.js dev, store it on `globalThis`). On serverless, use a pooler (Prisma Accelerate, or the provider's pooler such as PgBouncer/Supavisor with `?pgbouncer=true`, check version) and a small `connection_limit`. Migrations (`prisma migrate deploy`) use a session or direct connection (`directUrl`, or the datasource URL in `prisma.config.ts` on newer versions, check version), never the transaction pooler; which URL goes where is `devops-engineer`'s (push-to-deploy.md §6).
+
+**Batch writes:** never `await prisma.product.create()` inside a loop over an import. `createMany({ data: rows, skipDuplicates: true })` per 500–1,000 rows (it returns only a count; `createManyAndReturn` where supported, check version), and `prisma.$transaction([...])` when several batched statements must land together. Updates with different values per row: one raw `update … from (values …)` statement per batch rather than one `update` per row.
 
 **Verify:** turn on query logging (`new PrismaClient({ log: ['query'] })`) and count queries per page; run `EXPLAIN` through `prisma.$queryRaw` on the main queries.
 
@@ -75,6 +77,10 @@ Then `drizzle-kit generate` makes the migration.
 
 **Pagination:** `.limit(20)` always; keyset with `where(or(lt(posts.createdAt, c.createdAt), and(eq(posts.createdAt, c.createdAt), lt(posts.id, c.id))))` and `orderBy(desc(posts.createdAt), desc(posts.id))`.
 
+**Batch writes:** `db.insert(products).values(rows)` with an array of 500–1,000 rows per call (`.onConflictDoNothing()` for re-runnable imports), inside `db.transaction()` when batches must land together.
+
+**Connections:** behind a transaction-mode pooler (Supabase port 6543, PgBouncer) prepared statements must be off, or requests fail at random with `prepared statement "s1" already exists`: postgres.js `postgres(url, { prepare: false })`; node-postgres only prepares named queries, so don't pass a `name`. Create the client once per process (cache it on `globalThis` on serverless) with a small `max`. `drizzle-kit migrate` uses a session or direct connection.
+
 ## 3. MySQL / MariaDB
 
 **Indexes:**
@@ -94,6 +100,8 @@ where created_at < ? or (created_at = ? and id < ?)
 order by created_at desc, id desc
 limit 20;
 ```
+
+**Batch writes:** one multi-row `insert into products (sku, name) values (?, ?), (?, ?), …` per 500–1,000 rows inside a transaction, not one `insert` per row (`insert … on duplicate key update` for re-runnable imports). Keep each statement under `max_allowed_packet`.
 
 **Counts on big tables:** `select table_rows from information_schema.tables where table_schema = database() and table_name = 'posts';` is an estimate (fine for "about 3.2M orders").
 
@@ -149,6 +157,8 @@ const filter = c
   : {}
 db.posts.find(filter).sort({ createdAt: -1, _id: -1 }).limit(20)
 ```
+
+**Batch writes:** `insertMany(docs, { ordered: false })` or `bulkWrite([...])` with 500–1,000 operations per call (upserts: `updateOne` with `upsert: true` inside `bulkWrite`), never `save()` or `create()` per document in a loop.
 
 **Counts:** `estimatedDocumentCount()` for "about N" on a whole collection (uses metadata); `countDocuments(filter)` is exact and scans matching documents, so avoid it on every page view of large collections.
 

@@ -11,10 +11,10 @@ It uses the ORM and libraries already in the project (Prisma, Supabase, raw SQL,
 | Area | Examples |
 |---|---|
 | **1. Documents and posting** | Draft → posted → cancelled for every money and stock document, posting in one transaction, a DB trigger that refuses edits and deletes of posted rows, a lock date for closed months, backdating limits, numbers per branch, type and year assigned at posting |
-| **2. Balances and statements** | Customer and supplier balances as sums of an append-only ledger, atomic cache updates, receipts allocated to invoices with allocated ≤ open, statements (كشف حساب) with a running balance, aging, a nightly mismatch check |
+| **2. Balances and statements** | Customer and supplier balances as sums of an append-only ledger, atomic cache updates, receipts allocated to invoices with allocated ≤ open, statements (كشف حساب) with a running balance, aging, a nightly mismatch check, credit limits checked at posting with cheques under collection counted as exposure |
 | **3. Cheques** | In hand → deposited → cleared / bounced, re-deposit, returned, endorsed to a supplier, a bounce document instead of deleting the receipt, the same cheque can't be entered twice, a daily due list |
-| **4. Installments and bank financing** | Integer piasters with the remainder on the last installment, clamped month-end due dates from the start date, late derived from the Cairo date, payments to the oldest installment, reschedule as a new version, the bank as a party in financed sales |
-| **5. Purchases, stock and cost** | PO with no stock effect, goods receipts with partial deliveries, supplier invoice matching, stock per branch with movements, moving average cost rounded half up, cost snapshot on sale lines, serialized items (cars) with their own cost, transfers in two steps with shortages |
+| **4. Installments and bank financing** | Integer piasters with the remainder on the last installment, clamped month-end due dates from the start date, late derived from the Cairo date, payments to the oldest installment, reschedule as a new version, the installment price vs the cash price (when the markup is booked is the accountant's call), late fees as their own approved document, the bank as a party in financed sales |
+| **5. Purchases, stock and cost** | PO with no stock effect, goods receipts with partial deliveries, supplier invoice matching, stock per branch with movements, moving average cost rounded half up, cost snapshot on sale lines, serialized items (cars) with their own cost, transfers in two steps with shortages, supplier price differences and landed cost split between stock on hand and cost of sales, supplier returns at average cost with a variance line, input VAT on purchases with the supplier's tax number |
 | **6. Cash boxes, shifts and expenses** | One function for every cash movement, boxes that can't go negative, shifts opened with a counted float and closed with expected, counted and variance with a reason, then locked; expenses with a category, a box and approval above a limit |
 | **7. Opening balances** | Opening stock, balances and cheques as posted documents dated the day before go-live, imported with a dry run and an external key, totals checked with the owner, then the lock date set |
 | **8. Approvals and reports** | Maker-checker for discounts, overrides, refunds, write-offs and expenses (approver ≠ requester, bound to the amount and version), reports as of a Cairo date that equal a SQL sum, accountant exports with numbers that stay numbers |
@@ -70,11 +70,11 @@ node "$HOME\.claude\skills\erp-engineer\scripts\erp-check.mjs" .
 ```
 
 It finds:
-- a balance, remaining amount or stock written from a value read earlier (`balance: c.balance - amount`, `x.balance -= y` then save)
+- a balance, remaining amount or stock written from a value read earlier (`balance: c.balance - amount`, `x.balance -= y` then save, `const nb = c.balance - amount` then `balance: nb`, and in SQL functions `select balance into v` then `set balance = v - …`)
 - receipts, payments, cheques, invoices, expenses or stock movements deleted (deleting drafts is allowed)
-- money documents whose amount or date is updated with no "only while draft" condition
+- money documents whose amount or date is updated with no "only while draft" condition (Prisma, and Supabase `.from('receipts').update(…)` with no `.eq('status', …)`)
 - `toFixed` in installment or split code, `parseFloat` on money, Float money columns
-- `setMonth(getMonth() + n)` for due dates
+- `setMonth(getMonth() + n)` for due dates (only in schedule or due-date code, not a calendar widget)
 - cheques (or the sale they pay) marked cleared or paid when entered
 - profit computed from a product's or car's current cost
 - stock added in the same handler that creates a purchase order
@@ -101,7 +101,7 @@ The blind grader preferred the skill's answer in all 5. Without the skill:
 - The pushback answer rewrote a route nobody asked about and left out average cost and opening balances.
 - The review gave no line numbers and didn't ask which fix comes first.
 
-The SQL in the references (posting and the lock-date trigger, allocation under a real two-session race, numbering, cheques, installment payments, average cost, transfers, cash shifts, expenses and approvals, opening balances, the Supabase revokes, merging accounts, reserving a car under a two-session race, deposits, costs per car, the release gate, bank transfers and reconciliation, balanced journal entries, FEFO batches with two sessions selling the last units, units of measure, stock counts with approvals, employee custody with two sessions at once, low stock, commission reversal after a bounced cheque) was run on Postgres 16. The schedule split, month clamping, the money helper, chassis normalization, the cost split and the unit conversions were run in Node.
+The SQL in the references (posting and the lock-date trigger, allocation under a real two-session race, numbering, cheques, installment payments, average cost, transfers, cash shifts, expenses and approvals, opening balances, the Supabase revokes, merging accounts, reserving a car under a two-session race, deposits, costs per car, the release gate, bank transfers and reconciliation, balanced journal entries, FEFO batches with two sessions selling the last units, units of measure, stock counts with approvals, employee custody with two sessions at once, low stock, commission reversal after a bounced cheque, credit limits with uncleared cheques and two sessions at once, input VAT on supplier invoices, supplier price variances and returns split between stock and cost of sales, an installment plan with a cash price) was run on Postgres 16. The schedule split, month clamping, the money helper, chassis normalization, the cost split and the unit conversions were run in Node.
 
 ## Files
 
@@ -109,9 +109,9 @@ The SQL in the references (posting and the lock-date trigger, allocation under a
 erp-engineer/
 ├── SKILL.md                                  rules, questions, back-office levels, modes, self-check
 ├── references/
-│   ├── documents-and-balances.md             documents and states, the immutability and lock-date trigger, numbering, posting and cancelling, ledger balances, allocation, statements, aging, the nightly check, moving off an editable balance, bigint money, merging duplicate accounts
-│   ├── cheques-installments-financing.md     the cheque lifecycle and bounce documents, installment schedules (split, clamped months, Cairo dates), reschedule versions, fixing old schedules, bank financing
-│   ├── stock-cash-and-reports.md             stock per branch, moving average cost, profit from snapshots, purchases and goods receipts, transfers, cash boxes and shifts, expenses and approvals, nightly checks, opening balances, reports, accountant exports
+│   ├── documents-and-balances.md             documents and states, the immutability and lock-date trigger, numbering, posting and cancelling, ledger balances, allocation, statements, aging, the nightly check, moving off an editable balance, bigint money, merging duplicate accounts, credit limits
+│   ├── cheques-installments-financing.md     the cheque lifecycle and bounce documents, installment schedules (split, clamped months, Cairo dates), reschedule versions, fixing old schedules, bank financing, cash price and late fees
+│   ├── stock-cash-and-reports.md             stock per branch, moving average cost, profit from snapshots, purchases and goods receipts, input VAT, price variances and supplier returns, transfers, cash boxes and shifts, expenses and approvals, nightly checks, opening balances, reports, accountant exports
 │   ├── serialized-units.md                   chassis numbers and buy-backs, reserving one car, customer deposits, shared and late costs per car, release only when paid
 │   ├── banks-and-general-ledger.md           bank accounts, transfers between accounts, bank reconciliation, a general ledger, fixed assets, cost centers and cash flow at Group level
 │   └── inventory-and-staff-extras.md         batches and expiry (FEFO), units of measure, stocktaking, low stock, employee advances and custody, sales commission, offline selling

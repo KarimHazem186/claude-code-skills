@@ -67,8 +67,9 @@ Pick the most useful 4 from this pool:
    Options: Yes, I can open it · No, help me set it up · I don't know what that is
 7. **Business type** (for structured data) — Options: Online shop · Local business with an address (clinic, restaurant, service area) · Blog/media · SaaS/app
 8. **Planned URL change** (only if a migration is mentioned) — "Are the old URLs already in Google?" Options: Yes, the site has traffic · No, it's new · Not sure
+9. **AI crawlers** (public content sites) — "Should AI tools (ChatGPT, Perplexity, Claude) show and learn from your pages?" Options: Show in AI answers, no training · Show and allow training · Block all AI crawlers · Not sure, leave as is
 
-If the user can't be asked (non-interactive run, no question tool) or doesn't know: state the assumed answers in one line and continue; never stop with only questions. Assume **search is a main source, public pages = home + products/services (+ blog if present), the languages already in the code, English-word slugs, Search Console not set up**, and continue.
+If the user can't be asked (non-interactive run, no question tool) or doesn't know: state the assumed answers in one line and continue; never stop with only questions. Assume **search is a main source, public pages = home + products/services (+ blog if present), the languages already in the code, English-word slugs, Search Console not set up, AI crawlers left as found (no new blocks)**, and continue.
 
 Offer to save the answers:
 
@@ -80,6 +81,8 @@ Offer to save the answers:
 - Slugs: English words, lowercase, hyphens; no trailing slash
 - Structured data: Organization, WebSite, Product, BreadcrumbList, BlogPosting
 - Search Console: domain property verified (DNS); sitemap submitted YYYY-MM-DD; Bing Webmaster imported
+- Host: https://example.com only (default platform domain 308s to it)
+- AI crawlers: appear in AI search yes; training: no (GPTBot, ClaudeBot, Google-Extended, CCBot blocked); CDN bot settings checked
 - Always use the `seo-engineer` skill when adding public pages, changing URLs, metadata, robots, sitemaps or locales.
 ```
 
@@ -109,12 +112,15 @@ Short rules here; code recipes, structured data examples and the migration/Searc
 
 **Do:** (Next.js `robots.ts`/`sitemap.ts` and other stacks in [references/recipes.md](references/recipes.md))
 - **Production allows crawling; previews and staging never do.** Decide `robots` and `noindex` from the environment (`VERCEL_ENV` or your own `SITE_ENV`), never by editing a file before launch. Block only when the environment is explicitly preview/staging, so a missing variable never hides production. Staging also needs a password or `X-Robots-Tag: noindex`.
-- **`robots.txt` blocks only what must not be crawled** (`/api/`, `/admin`, cart, internal search, infinite filter combinations) and points to the sitemap. **`robots.txt` doesn't remove pages from Google; `noindex` does**, and Google must be allowed to crawl a page to see its `noindex`.
+- **`robots.txt` blocks only what must not be crawled** (`/api/`, `/admin`, cart, internal search, infinite filter combinations) and points to the sitemap. Rules are prefix matches, so with locale prefixes list each one (`/ar/cart`, `/en/search`); `Disallow: /cart` doesn't block `/ar/cart`. **`robots.txt` doesn't remove pages from Google; `noindex` does**, and Google must be allowed to crawl a page to see its `noindex`.
 - **A sitemap lists only canonical, indexable, 200-status URLs**, generated from the database for dynamic pages, with an accurate `lastmod` (or none). Over 50,000 URLs, split into a sitemap index (check current limits in Google's docs). Per-locale URLs carry their `hreflang` alternates.
-- **Status codes tell the truth:** a missing product returns **404** (`notFound()`), a deleted one 404 or **410**, a moved one a **permanent redirect** (301/308). A "Product not found" page with status 200 is a **soft 404**.
+- **Status codes tell the truth:** a missing product returns **404** (`notFound()`), a deleted one 404 or **410**, a moved one a **permanent redirect** (301/308). A "Product not found" page with status 200 is a **soft 404**. Once a page streams (a `loading.tsx` in its segment or any parent, `<Suspense>` above the lookup) the 200 is already sent, so `notFound()` and `redirect()` there can't set the status: look up before streaming and redirect in `next.config` or middleware ([references/recipes.md](references/recipes.md) §4).
+- **Products that run out:** temporarily out of stock stays 200 and visible with `availability: OutOfStock` (or `BackOrder`/`PreOrder`); discontinued with a close replacement → 301 to it; otherwise 404/410. Never unpublish a seasonal item for weeks, and never redirect removed products to the home page or a category in bulk (Google treats that as soft 404s).
+- **One host:** the platform's default domain (`*.vercel.app`, Netlify, Railway) counts as production too; 308 the platform's default domain and `www.` to `SITE_URL` in middleware (only when `NEXT_PUBLIC_SITE_URL` is set; leave other hosts alone, so an internal proxy host can't loop), or at least `X-Robots-Tag: noindex` there.
+- **AI crawlers are a choice, not an accident:** appearing in AI answers (OAI-SearchBot, PerplexityBot, Claude-SearchBot; Google's AI features follow Googlebot) is separate from allowing training (GPTBot, ClaudeBot, Google-Extended). Ask the owner, write it in robots and the profile, and check the CDN/WAF bot settings (Cloudflare can block AI crawlers by default) ([references/recipes.md](references/recipes.md) §2).
 - Pages behind login: no SEO work; keep them out of the sitemap and send logged-out visitors to login (or `noindex`).
 
-**Verify:** `curl -sI https://site/` shows 200 and no `X-Robots-Tag: noindex`; `https://site/robots.txt` and `/sitemap.xml` open in production; a preview URL shows `noindex`; a fake product URL returns 404; Search Console's URL Inspection says "URL is on Google" or names the reason.
+**Verify:** `curl -sI https://site/` shows 200 and no `X-Robots-Tag: noindex`; `https://site/robots.txt` and `/sitemap.xml` open in production; a preview URL shows `noindex`; the platform's default host (`<project>.vercel.app`) 308s to the real domain; `robots.txt` blocks a localized private path (`/ar/cart`); a fake product URL returns 404 with curl (not 200 from a streamed page); Search Console's URL Inspection says "URL is on Google" or names the reason.
 
 ### 2. Rendering: the content is in the HTML, not only after JavaScript
 
@@ -148,7 +154,7 @@ Short rules here; code recipes, structured data examples and the migration/Searc
 
 **Do:**
 - **Clean, stable, lowercase, hyphenated slugs** (`/products/cotton-shirt`), not `?id=123`. Pick one trailing-slash style and one host (`www` or not, HTTPS) and redirect the others permanently.
-- **Arabic slugs:** Arabic words in the URL match what people search but are percent-encoded when copied; English or transliterated slugs share cleanly. Both work for Google; pick one per the profile and keep it. Never change it later without redirects.
+- **Arabic slugs:** Arabic words in the URL match what people search but are percent-encoded when copied; English or transliterated slugs share cleanly. Both work for Google; pick one per the profile and keep it. Build every URL (sitemap, canonical, hreflang, JSON-LD) with one helper that percent-encodes Arabic slugs the same way (`encodeURI`), so the alternates match. Never change it later without redirects.
 - Every indexable page is reachable by a normal link within a few clicks from home: navigation, category pages, related items, breadcrumbs (`BreadcrumbList` markup on deep pages). No orphan pages that exist only in the sitemap.
 - **Pagination:** each page has its own URL (`?page=2` or `/page/2`), a self canonical (not to page 1), and real links between pages. Infinite scroll also needs those paginated URLs.
 - **Faceted filters and internal search are crawl traps:** filter combinations get `noindex` or a canonical to the main category, sort/view params never get indexed; internal search results are `noindex` and blocked if they explode. Index a filter page only if people search for it and it has a real heading and text (e.g. "red dresses").
@@ -270,7 +276,8 @@ This skill may be active together with the other skills in this set (`product-ma
 - [ ] A sitemap lists only canonical, 200-status, indexable URLs (per locale where relevant) and is referenced in `robots.txt`
 - [ ] Indexable content is in the server HTML (no `'use client'` + `useEffect` fetch for it); links are real `<a href>`
 - [ ] Every indexable page has a unique title and description, a self canonical, Open Graph; `metadataBase` set
-- [ ] Missing pages return 404/410, moved pages a single permanent redirect; no soft 404s
+- [ ] Missing pages return 404/410 (checked with curl, not after streaming), moved pages a single permanent redirect; out-of-stock stays 200; no soft 404s or bulk redirects to home
+- [ ] One host (default platform domain redirects); localized private paths blocked; the AI crawler choice is written down
 - [ ] Locales: one URL per language, reciprocal `hreflang` with `x-default`, `lang`/`dir` on `<html>`, no IP redirects
 - [ ] JSON-LD is valid, matches what's visible, no fake ratings; tested in Rich Results Test (or the user was told how)
 - [ ] One `h1` per page, `alt` on meaningful images, no thin/duplicate or mass-generated pages

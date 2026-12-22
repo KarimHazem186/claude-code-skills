@@ -1,6 +1,6 @@
 # Discovery, validation and success metrics
 
-Read this in Shape mode (problem, users, validation plan), when choosing success metrics or analytics events, when the user asks "how do I know if people want this?", and when deciding pricing or the business model (§7).
+Read this in Shape mode (problem, users, validation plan), when choosing success metrics or analytics events, when the user asks "how do I know if people want this?", and when deciding pricing, the business model or whether each order earns more than it costs (§7).
 
 ---
 
@@ -40,6 +40,8 @@ Script (adapt; ask in the user's language):
 Write each conversation as 5 lines: who, today's way, pain (their words), how often, commitment yes/no.
 
 ## 3. Cheap tests before code
+
+**Test the riskiest assumption first.** List the assumptions the idea rests on (the pain is real, they'll pay, the supply side will join, they'll come back) and rank each by "if wrong, the idea dies" × "how unsure we are". Test the top one first with the cheapest method below. Weeks spent on UI preferences are wasted if the pitch owners never agree to use the system.
 
 | Test | What it tells you | Effort |
 |---|---|---|
@@ -112,3 +114,24 @@ Prices themselves come from the user and real customers, never from you. What yo
 - **B2B payment terms:** businesses usually pay by bank transfer or cheque against an invoice, often with net-30 terms and tax withheld at source, not by card at signup; the accountant confirms the invoicing and tax side. What happens when a client stops paying is in the contract (a lawyer), not a hidden switch.
 - **Test the price before building billing:** show the price to 5 real target customers (a one-page offer or a call), or take a deposit or a signed order. "Would you pay?" doesn't count; paying does.
 - **Write the decision down** (decisions log): unit, plans and what each includes, what's free, the trial, the date. Then hand the build to `payments-engineer` (subscriptions, invoices, plan limits).
+
+### Unit economics: does each order or user earn more than it costs?
+
+Before building, check that one unit (an order, a booking, a paying shop per month) brings in more than it costs to serve. A commission smaller than the card fee plus the OTP SMS loses money on every booking, quietly, and more as it grows. Every number is an `Assumption:` from the user or the provider's current price list ("check current fees"), never from you.
+
+```markdown
+| Per booking (assumptions, check current fees) | Amount |
+|---|---|
+| Revenue: our commission or fee | <...> |
+| Payment gateway: % + fixed fee per transaction | − <...> |
+| Messages: OTP SMS, WhatsApp confirmation, reminder (per message × count) | − <...> |
+| Courier / delivery, COD collection fee, failed COD returns (rate × cost) | − <...> |
+| AI calls per use (tokens), if any | − <...> |
+| Refunds and chargebacks (rate × average) | − <...> |
+| **Contribution per unit** | <revenue − variable costs> |
+| Fixed per month: hosting, per-tenant costs, tools, support time | <...> |
+| **Break-even** | fixed costs ÷ contribution per unit = units per month |
+```
+
+- If the contribution is negative or close to zero, change the price, the unit or the flow (cash instead of card for small orders, fewer SMS, WhatsApp by hand) before building.
+- **Flag any feature whose per-use cost isn't covered**: OTP on every login, an AI summary on every page view, SMS reminders on a free plan. Cost limits for AI go to `ai-features-engineer`, for SMS and OTP to `notifications-engineer`.

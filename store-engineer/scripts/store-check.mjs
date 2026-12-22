@@ -80,6 +80,8 @@ const isServerAction = (src) => /^\s*(['"])use server\1/m.test(src.slice(0, 400)
 const isExpress = (src) => /\b(router|app|r)\s*\.\s*(get|post|put|patch|delete|all)\s*\(\s*['"`]/.test(src) || /@(Post|Patch|Put|Controller)\s*\(/.test(src);
 const isEntry = (c) => !isClient(c.src) && (isRouteHandler(c.r) || isServerAction(c.src) || isExpress(c.src));
 const SELL_PATH = /(checkout|order|orders|cart|purchase|buy|place-order|placeorder|payment|pay)/i;
+const LOCKED = /for\s+update|forUpdate|lockForUpdate|lock\s*:\s*['"`{]/i;   // the row was locked first (a correct pattern)
+const lockedBefore = (text, i) => LOCKED.test(text.slice(Math.max(0, i - 800), i));
 const TX = /\$transaction|withTransaction|startSession|\.transaction\s*\(|\brpc\s*\(|\bBEGIN\b|\bdb\.tx\s*\(/;
 
 function bodyVars(src) {
@@ -127,10 +129,14 @@ for (const c of code) {
 
   // ---------------------------------------------------------------- 2. stock read then written
   const STOCK = '(stock|quantity|inventory|stockQuantity|stock_quantity|countInStock|qtyAvailable|available)';
-  for (const m of src.matchAll(new RegExp(`\\b${STOCK}\\s*:\\s*[\\w.?]+\\.${STOCK}\\s*-\\s*[\\w.]+`, 'g')))
-    add('stock-read-then-write', 'High', 'Stock is computed in JavaScript from a value read earlier and written back. Two orders at the same moment both see "1 left" and both sell it (stock goes negative). Use one atomic conditional update per line: Prisma updateMany({ where: { id, stock: { gte: q } }, data: { stock: { decrement: q } } }) + check count, SQL UPDATE … WHERE stock >= q + rows affected, Mongo findOneAndUpdate({ _id, stock: { $gte: q } }, { $inc: { stock: -q } }); all lines in one transaction.', `${r}:${lineOf(src, m.index)}`, m[0]);
-  for (const m of src.matchAll(new RegExp(`(?:const|let|var)\\s+(\\w+)\\s*=\\s*[\\w.?]+\\.${STOCK}\\s*-\\s*[\\w.]+`, 'g'))) {
-    if (new RegExp(`\\b${STOCK}\\s*:\\s*${m[1]}\\b|\\.${STOCK}\\s*=\\s*${m[1]}\\b`).test(src.slice(m.index)))
+  // 'quantity' / 'available' are also cart fields: for those, only count a match next to a DB write
+  const DB_WRITE = /\b(update|updateMany|updateOne|upsert|save|findOneAndUpdate|findByIdAndUpdate|bulkWrite)\s*\(|\.from\s*\(/;
+  const dbNear = (i) => DB_WRITE.test(src.slice(Math.max(0, i - 300), i + 300));
+  const ambiguous = (s) => /^(quantity|available)$/.test(s);
+  if (!isClient(src)) for (const m of src.matchAll(new RegExp(`\\b${STOCK}\\s*:\\s*[\\w.?]+\\.${STOCK}\\s*-\\s*[\\w.]+`, 'g')))
+    if (!ambiguous(m[1]) || dbNear(m.index)) add('stock-read-then-write', 'High', 'Stock is computed in JavaScript from a value read earlier and written back. Two orders at the same moment both see "1 left" and both sell it (stock goes negative). Use one atomic conditional update per line: Prisma updateMany({ where: { id, stock: { gte: q } }, data: { stock: { decrement: q } } }) + check count, SQL UPDATE … WHERE stock >= q + rows affected, Mongo findOneAndUpdate({ _id, stock: { $gte: q } }, { $inc: { stock: -q } }); all lines in one transaction.', `${r}:${lineOf(src, m.index)}`, m[0]);
+  if (!isClient(src)) for (const m of src.matchAll(new RegExp(`(?:const|let|var)\\s+(\\w+)\\s*=\\s*[\\w.?]+\\.${STOCK}\\s*-\\s*[\\w.]+`, 'g'))) {
+    if ((!ambiguous(m[2]) || dbNear(m.index)) && new RegExp(`\\b${STOCK}\\s*:\\s*${m[1]}\\b|\\.${STOCK}\\s*=\\s*${m[1]}\\b`).test(src.slice(m.index)))
       add('stock-read-then-write', 'High', 'A new stock value is computed in JavaScript and saved. Replace with an atomic conditional decrement and check the rows affected.', `${r}:${lineOf(src, m.index)}`, `${m[1]} = x.stock - qty, then saved`);
   }
   if (/\.save\s*\(/.test(src)) {
@@ -138,17 +144,46 @@ for (const c of code) {
       add('stock-read-then-write', 'High', 'Mongoose document stock is decreased in memory and saved (doc.stock -= qty; doc.save()). Parallel orders overwrite each other. Use findOneAndUpdate({ _id, stock: { $gte: q } }, { $inc: { stock: -q } }) and check for null, inside a transaction when several lines are involved.', `${r}:${lineOf(src, m.index)}`, 'doc.stock -= qty … save()');
   }
 
+  // atomic decrement with no condition in the same call (often after an `if (p.stock < q) throw` in JavaScript)
+  const STOCK_ONLY = '(stock|inventory|stockQuantity|stock_quantity|countInStock|qtyAvailable)';
+  const UNCOND_WHY = 'Stock is decremented with no "enough left" condition in the same update. A JavaScript check before it (if (p.stock < q) throw) doesn\'t help: two orders both pass it and both decrements succeed, so stock goes to -1. Put the condition in the update itself: Prisma updateMany({ where: { id, stock: { gte: q } }, data: { stock: { decrement: q } } }) + count === 1, Mongo filter { _id, stock: { $gte: q } }, SQL … WHERE id = $1 AND stock >= $2 + rows affected. (A CHECK (stock >= 0) constraint makes it fail instead of going negative, on SQL only.)';
+  const callBefore = (i, re) => { // the nearest DB write call that starts before i and contains i
+    let best = null;
+    for (const m of src.slice(Math.max(0, i - 600), i).matchAll(re)) best = Math.max(0, i - 600) + m.index + m[0].length - 1;
+    if (best === null) return null;
+    const a = callArgs(src, best);
+    return best + a.length > i ? a : null;
+  };
+  if (!isClient(src)) {
+    for (const m of src.matchAll(new RegExp(`\\b${STOCK_ONLY}\\s*:\\s*\\{\\s*decrement\\b`, 'g'))) {
+      if (lockedBefore(src, m.index)) continue;
+      const a = callBefore(m.index, /\b(update|updateMany|upsert)\s*\(/g);
+      if (a && !/\bgte?\s*:|\blte?\s*:/.test(a)) add('stock-decrement-unconditional', 'High', UNCOND_WHY, `${r}:${lineOf(src, m.index)}`, `${m[1]}: { decrement } with no gte in where`);
+    }
+    for (const m of src.matchAll(new RegExp(`\\$inc\\s*:\\s*\\{\\s*['"]?${STOCK_ONLY}['"]?\\s*:\\s*-`, 'g'))) {
+      if (lockedBefore(src, m.index)) continue;
+      const a = callBefore(m.index, /\b(updateOne|updateMany|findOneAndUpdate|findByIdAndUpdate|update)\s*\(/g);
+      if (a && !/\$gte?\b/.test(a)) add('stock-decrement-unconditional', 'High', UNCOND_WHY, `${r}:${lineOf(src, m.index)}`, `$inc: { ${m[1]}: -q } with no $gte in the filter`);
+    }
+  }
+  for (const m of src.matchAll(new RegExp(`\\bset\\s+["\`]?${STOCK_ONLY}["\`]?\\s*=\\s*["\`]?\\1["\`]?\\s*-`, 'gi'))) {
+    const stmt = src.slice(m.index, m.index + 400).split(/;|`\s*[,)]/)[0];
+    if (!lockedBefore(src, m.index) && !new RegExp(`\\b${m[1]}\\s*>=?|<=?\\s*["'\\x60]?${m[1]}\\b`, 'i').test(stmt)) add('stock-decrement-unconditional', 'High', UNCOND_WHY, `${r}:${lineOf(src, m.index)}`, `SET ${m[1]} = ${m[1]} - … with no ${m[1]} >= in WHERE`);
+  }
+
   // ---------------------------------------------------------------- 3. stock restored with no guard
   const restoreFile = /(cancel|refund|return|restock|reject|expire|release|status)/i.test(r) || /\b(cancel\w*|refund\w*|restock\w*|releaseStock|returnOrder)\s*\(/.test(src);
   if (restoreFile && !isClient(src)) {
     const INC = new RegExp(`\\b${STOCK}\\s*:\\s*\\{\\s*increment\\b|\\$inc\\s*:\\s*\\{\\s*['"]?${STOCK}['"]?\\s*:\\s*(?!-)|\\b${STOCK}\\s*=\\s*${STOCK}\\s*\\+|\\.${STOCK}\\s*\\+=|\\b${STOCK}\\s*:\\s*[\\w.?]+\\.${STOCK}\\s*\\+`, 'g');
-    const guarded = /stockRestored|stock_restored|restocked|restockedAt|restocked_at/.test(src)
-      || /updateMany\s*\(\s*\{\s*where\s*:\s*\{[^}]*\bstatus\b/.test(src)
-      || /findOneAndUpdate\s*\(\s*\{[^}]*\bstatus\b/.test(src)
-      || /\bwhere\b[^;]{0,200}\bstatus\s*(=|in\b)/i.test(src) && /\b(UPDATE|update)\b/.test(src) && /rowCount|row_count|count/.test(src)
-      || /\.eq\s*\(\s*['"`]status['"`]/.test(src)
-      || /\.count\s*(===|!==|==|!=)\s*[01]\b|\bcount\s*(===|!==)\s*[01]\b/.test(src);
-    if (!guarded) for (const m of src.matchAll(INC))
+    // the guard must be near the increment (the same function), not anywhere in the file
+    const guarded = (w) => /stockRestored|stock_restored|restocked|restockedAt|restocked_at/.test(w)
+      || /updateMany\s*\(\s*\{\s*where\s*:\s*\{[^}]*\bstatus\b/.test(w)
+      || /findOneAndUpdate\s*\(\s*\{[^}]*\bstatus\b/.test(w)
+      || /\bwhere\b[^;]{0,200}\bstatus\s*(=|in\b)/i.test(w) && /\b(UPDATE|update)\b/.test(w) && /rowCount|row_count|count/.test(w)
+      || /\.eq\s*\(\s*['"`]status['"`]/.test(w)
+      || /\.count\s*(===|!==|==|!=)\s*[01]\b|\bcount\s*(===|!==)\s*[01]\b/.test(w);
+    const mapLayout = /\b(TRANSITIONS|SIDE_EFFECTS)\b/.test(src) && /updateMany\s*\(\s*\{\s*where\s*:\s*\{[^}]*\bstatus\b/.test(src);
+    if (!mapLayout) for (const m of src.matchAll(INC)) if (!guarded(src.slice(Math.max(0, m.index - 1200), m.index + 300)))
       add('stock-restore-unguarded', 'Medium', 'Stock is added back on cancel/return/refund with no flag or status condition. Pressing cancel twice (or a retried request) restores it twice. Restore inside a conditional state change (updateMany({ where: { id, status: from } }) and count === 1) or guard with a stockRestored flag, in the same transaction.', `${r}:${lineOf(src, m.index)}`, m[0]);
   }
 
@@ -163,7 +198,7 @@ for (const c of code) {
       || /\.eq\s*\(\s*['"`]status['"`]/.test(src)
       || /where[^;]{0,120}status\s*=\s*\$\d/i.test(src);
     if (takesStatus && writes && !checked)
-      add('status-from-body-unchecked', 'Medium', 'An order status is taken from the request and written with no transition check. An order can jump from pending to delivered, or be cancelled after shipping, and side effects (stock, coupon) are skipped or repeated. Keep one transitions map, read the current status from the DB, and update conditionally (where: { id, status: from }) so two clicks can\'t apply twice.', `${r}:${lineOf(src, takesStatus.index)}`, 'status from the body');
+      add('status-from-body-unchecked', 'High', 'An order status is taken from the request and written with no transition check. An order can jump from pending to delivered, or be cancelled after shipping, and side effects (stock, coupon) are skipped or repeated. Keep one transitions map, read the current status from the DB, and update conditionally (where: { id, status: from }) so two clicks can\'t apply twice.', `${r}:${lineOf(src, takesStatus.index)}`, 'status from the body');
   }
 
   // ---------------------------------------------------------------- 5. float money in code
@@ -187,7 +222,7 @@ for (const c of code) {
     const conditional = /\b(lt|lte)\s*:|\$lt\b|\$expr|<\s*\w*(max|limit)/i.test(before) || /where[^;]{0,200}\b\w*used\w*\s*<\s*\w*max/i.test(src);
     const inTx = TX.test(src);
     if (!inTx || !conditional)
-      add('coupon-usage-race', 'Medium', `Coupon usage is incremented ${!inTx ? 'outside a transaction with the order' : 'without a condition on the limit'}. Parallel checkouts all pass a "used < max" check made earlier, so a 10-use coupon gets used hundreds of times. Increment conditionally (where used < maxUses, check count) inside the same transaction that creates the order; give the use back on cancel.`, `${r}:${lineOf(src, m.index)}`, m[0]);
+      add('coupon-usage-race', 'High', `Coupon usage is incremented ${!inTx ? 'outside a transaction with the order' : 'without a condition on the limit'}. Parallel checkouts all pass a "used < max" check made earlier, so a 10-use coupon gets used hundreds of times. Increment conditionally (where used < maxUses, check count) inside the same transaction that creates the order; give the use back on cancel.`, `${r}:${lineOf(src, m.index)}`, m[0]);
   }
 
   // ---------------------------------------------------------------- 7. Mongoose order lines without a unit price
@@ -251,6 +286,11 @@ for (const p of prismaFiles) {
       add('order-line-no-price', 'Medium', 'Order lines have no stored unit price; screens and invoices read the current product price. Store a snapshot (unit price, name, SKU, VAT, discount share) when the order is placed.', `${p.r}:${lineOf(p.src, m.index)}`, `model ${m[1]} without a price field`);
 }
 for (const s of sqlFiles) {
+  for (const m of s.src.matchAll(/\bset\s+"?(stock|inventory|stock_quantity|qty_available)"?\s*=\s*"?\1"?\s*-/gi)) {
+    const stmt = s.src.slice(m.index, m.index + 400).split(';')[0];
+    if (!lockedBefore(s.src, m.index) && !new RegExp(`\\b${m[1]}\\s*>=?|<=?\\s*["'\\x60]?${m[1]}\\b`, 'i').test(stmt))
+      add('stock-decrement-unconditional', 'High', 'An SQL function or migration decrements stock with no "stock >= q" in the same UPDATE. A check made before it doesn\'t stop two parallel orders. Add AND stock >= q to the WHERE and check the rows affected (GET DIAGNOSTICS … ROW_COUNT).', `${s.r}:${lineOf(s.src, m.index)}`, `SET ${m[1]} = ${m[1]} - … with no ${m[1]} >= in WHERE`);
+  }
   for (const m of s.src.matchAll(/\b(\w*(price|total|amount|fee|discount|vat|cost)\w*)\s+(real|float4?|float8|double\s+precision)\b/gi))
     add('float-money', 'Medium', 'A money column uses a floating-point type. Use integer piasters (int/bigint) or numeric.', `${s.r}:${lineOf(s.src, m.index)}`, `${m[1]} ${m[3]}`);
   for (const m of s.src.matchAll(/create\s+table\s+(?:if\s+not\s+exists\s+)?(?:\w+\.)?"?(order_items|order_lines|order_products|line_items)"?\s*\(([\s\S]*?)\);/gi))

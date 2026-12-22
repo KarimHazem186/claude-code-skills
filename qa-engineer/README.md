@@ -10,7 +10,7 @@ AI usually writes no tests, or tests that only check its own mocks, snapshot eve
 |---|---|
 | **1. Strategy** | Rank risks (wrong totals, someone seeing another user's data, lost orders), test those first; many integration tests, unit tests for pure logic, few E2E |
 | **2. Unit tests** | Money in piastres/cents, coupons and VAT, rounding, dates and timezones (Cairo vs UTC), validation schemas, Arabic digits (٠١٢ and ۰۱۲) |
-| **3. Integration / API** | The real route or server action with a real test database (Supabase local, Docker, Testcontainers); "user B can't read user A's data"; mocks only for external services (MSW) |
+| **3. Integration / API** | The real route or server action with a real test database (Supabase local, Docker, Testcontainers); "user B can't read user A's data"; mocks only for external services (MSW); races between different users for stock, seats and coupons; jobs and cron run twice or retried; server actions without mocking the auth check |
 | **4. E2E (Playwright)** | The critical flows only, `getByRole`/`getByLabel` selectors, no sleeps, login once and reuse it, phone + desktop, the Arabic RTL page |
 | **5. Test data** | Factories, reset + seed per run with fake Arabic data (never a production copy), unique data per test, no real messages from dev, a guard that refuses to run against production |
 | **6. Flaky tests** | Find the cause (sleeps, shared data, real clock, real network); retries are not a fix |
@@ -64,7 +64,7 @@ It finds:
 - tests with no assertion, or one that can't fail (`expect(true).toBe(true)`)
 - `.only` / `.skip` left in
 - snapshot-only tests and tests that only check mocks were called
-- a test that mocks the very module it tests
+- a test that mocks the very module it tests, or mocks the database layer (own `db` module, Prisma, Supabase, Drizzle, Mongoose) in a test of a route, action or service, so the real query never runs (component render tests, `*.test.tsx` or Testing Library, are skipped)
 - `waitForTimeout`/sleeps and fragile selectors (`nth-child`, XPath, long CSS chains) in E2E
 - real external URLs, a hosted Supabase project or a remote database in tests
 - live keys (`sk_live_`, a Supabase service-role key) in tests or `.env.test`

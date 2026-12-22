@@ -36,17 +36,23 @@ import { useEffect } from 'react'
 export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const key = process.env.NEXT_PUBLIC_POSTHOG_KEY
-    if (!key || process.env.NODE_ENV !== 'production') return   // or a separate dev project key
+    if (!key || process.env.NEXT_PUBLIC_APP_ENV !== 'production') return   // set only on the production deployment; or a separate key per environment
     posthog.init(key, {
       api_host: '/ph',                       // reverse proxy path (below), or https://eu.i.posthog.com
       ui_host: 'https://eu.posthog.com',
-      // defaults: '<date>',                 // config snapshot option in recent SDKs: check current docs
+      capture_pageview: 'history_change',    // count client-side navigations, not only the first load
+      capture_pageleave: true,
+      // or instead: defaults: '<the latest date in the PostHog docs>' (a config snapshot that includes history_change)
       // person_profiles: 'identified_only' is the documented default: anonymous visitors don't create profiles
     })
   }, [])
   return <PostHogProvider client={posthog}>{children}</PostHogProvider>
 }
 ```
+
+- **Pageviews in a single-page app** (Next.js App Router, React Router, Vue): without `capture_pageview: 'history_change'` or a recent `defaults` date, posthog-js counts only the first page load, so pageviews and funnels that start with one look several times too low. If the project already captures `$pageview` by hand on route change (the older documented pattern), keep one of the two, never both.
+- **The environment guard:** Vercel and Netlify build preview deployments with `NODE_ENV=production`, so a `NODE_ENV` guard sends QA clicks on preview URLs into the production project. Use an explicit `NEXT_PUBLIC_APP_ENV` set only on the production deployment (or the platform's production flag exposed to the client at build time, e.g. `NEXT_PUBLIC_VERCEL_ENV`: check current docs), or a separate project key per environment.
+- **Billing limits:** autocapture, session replay and heatmaps are billed separately and one viral post can multiply them. At setup, set the billing limit or usage alerts per product in the project settings, turn off autocapture or replay where no question needs them, and sample replay (check current pricing units).
 
 **Identity:** `posthog.identify(user.id, { plan })` after login and on load when logged in; `posthog.reset()` on logout (PostHog strongly recommends it, even without shared devices). `alias` is usually not needed. Server events use the same id as `distinctId`.
 
@@ -115,7 +121,9 @@ skipTrailingSlashRedirect: true,
 
 **`value` is in major units, with `currency`:** `gtag('event', 'purchase', { transaction_id: order.id, value: order.totalMinor / 10 ** MINOR_DIGITS[order.currency], currency: order.currency, items })`. EGP 15000 piasters → `value: 150`; keep `amount_piasters` (minor units) in your own events. Copying piasters into `value` makes revenue and Google Ads conversion value 100× too high. Check one test purchase in DebugView shows 150, not 15000.
 
-**Server-side (Measurement Protocol):** `POST https://www.google-analytics.com/mp/collect?measurement_id=…&api_secret=…` from the server only (`api_secret` is a secret). Send the browser's `client_id` (from the `_ga` cookie, saved at checkout) so the purchase joins the session; without it the purchase is detached from its traffic source. Use the same `transaction_id` as any browser purchase.
+**Server-side (Measurement Protocol):** `POST https://www.google-analytics.com/mp/collect?measurement_id=…&api_secret=…` from the server only (`api_secret` is a secret). Send the browser's `client_id` and `session_id` (read them at checkout start with `gtag('get', 'G-XXXXXXX', 'client_id', cb)` and `'session_id'`, or from the `_ga` cookies, and save them on the order) so the purchase joins the visitor's session; without them the purchase is detached from its traffic source. Use the same `transaction_id` as any browser purchase.
+
+**Hosted checkout steals the credit.** Returning from a card gateway's or wallet's payment page starts a new session with the gateway as referrer, so GA4 credits revenue to "gateway / referral" instead of the ad. Add the gateway's domains to the data stream's "List unwanted referrals" (Admin → Data streams → Configure tag settings; check current menu names), and send the server purchase with the saved `client_id`/`session_id`. Check: a test purchase through the gateway keeps its original source in GA4.
 
 **Verify:** DebugView (add `debug_mode: true` to test events; Google's MP examples also set a positive `engagement_time_msec`). Measurement Protocol hits may not show in DebugView with a made-up `client_id`: test with a real one. Standard reports can lag by hours.
 
@@ -135,7 +143,7 @@ Both are fine for Minimal level visit counts. Neither replaces the database for 
 
 ## 5. Mixpanel
 
-Residency is chosen per project at creation and can't be changed (a new project is needed). EU projects must send to `https://api-eu.mixpanel.com` (`api_host` in the JS SDK); Mixpanel is sunsetting its legacy US→EU forwarding, so don't rely on it. The project token is public; the API secret / service account are server-only. Same rules: identify with the user id, reset on logout, purchases from the server.
+Set the project's data or billing limits and alerts at setup if the plan offers them (check current pricing units). Residency is chosen per project at creation and can't be changed (a new project is needed). EU projects must send to `https://api-eu.mixpanel.com` (`api_host` in the JS SDK); Mixpanel is sunsetting its legacy US→EU forwarding, so don't rely on it. The project token is public; the API secret / service account are server-only. Same rules: identify with the user id, reset on logout, purchases from the server.
 
 ---
 
@@ -147,5 +155,6 @@ Only when the user runs those ads.
 - **`value` in major units with `currency`** (`custom_data: { value: 150, currency: 'EGP' }` for 15000 piasters; same `MINOR_DIGITS` table as `payments-engineer` flows.md §3a), for the pixel and the server event alike; the Test Events tool should show 150, not 15000.
 - **Dedupe:** Meta discards a duplicate when the pixel's `eventID` equals the server's `event_id` and the event names match, for the same pixel within 48 hours (per Meta's docs). Generate the id once (e.g. `order_<id>`), pass it to the browser for the pixel and use it on the server.
 - Matching parameters (hashed email/phone, `fbp`/`fbc` cookies) improve attribution but are personal data: only with consent and a stated purpose, and the user decides.
+- **Server-side sends check the stored consent, not just the banner.** Meta Conversions API, TikTok Events API, Google enhanced conversions and server-side GTM run on the server, where no banner blocks them: send hashed email/phone, IP, user agent or click ids (`fbclid`/`fbc`, `ttclid`, `gclid`) only when the marketing consent saved on the user or with the order (the banner choice at checkout) allows it; otherwise send the event without them or not at all. What the law requires is `privacy-legal`'s (rights-retention-consent §4). Verify: a test order placed with marketing declined reaches the server event with no identifiers (or no event).
 - TikTok's Events API follows a similar pixel + server pattern with an event id for dedupe: **check TikTok's current docs** for field names before coding.
 - Verify in the platform's Test Events tool: one purchase, shown as deduplicated.

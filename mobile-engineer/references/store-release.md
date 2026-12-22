@@ -23,7 +23,9 @@ Identity checks can take days. Start them before the code is "done". Never ask f
 - Put this on the timeline: first production release ≈ account verification + 14+ days of testing + review.
 
 Other Play requirements:
-- **Target API level:** new apps and updates must target a recent Android API level (in 2026: Android 16 / API 36 for new apps and updates from 31 Aug 2026; check current page). Recent Expo SDKs set this; old SDKs may block uploads, so upgrade the SDK.
+- **Target API level:** new apps and updates must target a recent Android API level (in 2026: Android 16 / API 36 for new apps and updates from 31 Aug 2026; check current page). Recent Expo SDKs set this; old SDKs may block uploads, so upgrade the SDK. After the bump, check fixed bottom buttons under edge-to-edge (reliability.md §6).
+- **16 KB memory page size:** apps targeting Android 15+ must support 16 KB page sizes (check the current Play page for dates). Recent Expo SDKs comply; if Play Console flags it, the cause is usually an old native library or a prebuilt `.so`: upgrade that library.
+- **Photo and video permissions:** apps that need photos only once or occasionally (a profile picture, a receipt) must use the system photo picker and must not declare `READ_MEDIA_IMAGES` / `READ_MEDIA_VIDEO`; only apps whose core purpose needs broad gallery access may, with a declaration (check current policy wording). Use `expo-image-picker` (on recent versions it opens the Android photo picker; check its docs), add the two permissions to `android.blockedPermissions` unless the gallery is core, and check the permissions of a preview build (Play Console → App bundle explorer, or `aapt dump permissions app.apk`), because libraries such as media-library can add them.
 - **AAB** (Android App Bundle) for new apps; Play App Signing.
 - **Data safety form** (App content): what data the app and its SDKs collect/share, encryption in transit, deletion. Must match reality, including analytics and crash SDKs.
 - **Account deletion:** if users can create an account in the app, provide (a) a way to request deletion inside the app (or an in-app link to the web page) and (b) a **web page** where users can request deletion without reinstalling, entered in the Data safety form. Disclose any data kept for legal/fraud reasons.
@@ -46,6 +48,7 @@ Most common first-submission rejections and what to do:
 
 - TestFlight: internal testers immediately; external testers after a light beta review.
 - Replying to a rejection: fix, submit a new build if native/config changed (purpose strings are native config), and reply in App Store Connect saying exactly what changed and where to find it (e.g. "Settings → Account → Delete account").
+- **Sign in with Apple and account deletion:** apps that offer Sign in with Apple must also revoke the user's Apple tokens when the account is deleted (Apple's REST "revoke tokens" endpoint), or the review can fail under 5.1.1(v) and the user's Apple ID still lists the app. The server needs the user's Apple refresh token (from exchanging the authorization code at sign-in) and a client secret JWT signed with your Sign in with Apple key; the delete function calls revoke **before** deleting the auth user. Supabase and other auth providers may not do this for you: check their current docs and add it to the delete function by hand if needed.
 - Privacy manifests and required-reason APIs: Expo and most libraries ship their own; if Apple emails about missing reasons, update the SDK/libraries or add the reasons per current Expo docs.
 
 ## 4. Store listing basics
@@ -73,6 +76,6 @@ Name, short and full description (Arabic and English listings if both audiences)
 - [ ] Account deletion in the app (and web page for Play)
 - [ ] Specific purpose string for every permission used; unused permissions removed
 - [ ] Privacy policy URL; App Privacy / Data safety answers match SDKs and data
-- [ ] Play: closed test 12+ testers × 14 days done (new personal account); target API level OK
-- [ ] Apple: Sign in with Apple or equivalent if third-party login; no IAP rule problem
+- [ ] Play: closed test 12+ testers × 14 days done (new personal account); target API level OK; no Play Console 16 KB warning; no `READ_MEDIA_*` unless the gallery is core
+- [ ] Apple: Sign in with Apple or equivalent if third-party login (and its tokens revoked on account deletion); no IAP rule problem
 - [ ] Crash-free on a real Android and iPhone; screenshots and listing in each language

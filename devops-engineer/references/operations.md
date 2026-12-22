@@ -196,6 +196,8 @@ Tested on Postgres 16: a mass `UPDATE` plus a `DELETE`, then a later legitimate 
 |---|---|---|---|
 | Domain example.com | YYYY-MM-DD | owner | registrar (auto-renew on) |
 | Card on the hosting account | MM/YY | owner | billing page |
+| SMS / WhatsApp balance, AI API credit or quota | when the balance runs low | owner | provider dashboard (set a low-balance alert there too) |
+| Provider API tokens and OAuth refresh tokens, webhook secrets with an expiry | YYYY-MM-DD | developer | provider dashboard, then the host's env vars |
 
 ## DNS records (last reviewed YYYY-MM-DD)
 | Record | Points at | Still ours? |

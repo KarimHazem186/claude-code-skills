@@ -14,8 +14,8 @@ AI usually builds checkout the dangerous way: the browser sends the total, the "
 | **4. Webhooks and callbacks** | Raw-body signature (Stripe, Paddle, Lemon Squeezy) or field-list signature (Paymob; Kashier via `signatureKeys`), constant-time compare, idempotency on the provider transaction id, retries and out-of-order events, raw event log, 2xx fast |
 | **5. Order and payment states** | An explicit state machine (pending, paid, fulfilled, failed, expired, cancelled, refunded, partially refunded, awaiting COD / transfer review), conditional updates |
 | **6. Refunds and cancellations** | Authorized role only, once per request, never more than paid, recorded with who and why |
-| **7. Subscriptions, reconciliation, payouts** | Access from webhook state, trials, failed renewals and dunning, cancel at period end, plan changes; pending orders queried then expired; daily reconciliation; payouts only through a provider |
-| **8. Keys and card data** | Test vs live keys, no secrets in `NEXT_PUBLIC_*`, never logging or storing card numbers or CVV, PCI scope in plain words, alerts that matter |
+| **7. Subscriptions, reconciliation, payouts** | Access from webhook state, trials, failed renewals and dunning, cancel at period end, plan changes; self-run renewal charges claimed once per period; pending orders and unconfirmed transfers queried or expired; daily reconciliation; payouts only through a provider |
+| **8. Keys and card data** | Test vs live keys, no secrets in `NEXT_PUBLIC_*`, never logging or storing card numbers or CVV, PCI scope in plain words (redirect preferred, no third-party scripts around an embedded iframe, the yearly self-assessment), alerts that matter |
 
 ## Payments levels
 
@@ -62,8 +62,8 @@ node "$HOME\.claude\skills\payments-engineer\scripts\pay-check.mjs" .
 It finds:
 - payment or order amounts taken from the browser request, client code calling the provider directly
 - orders marked paid (or a plan upgraded) on a success/return page, in client code, or in a GET redirect handler
-- webhook/callback routes without signature or HMAC verification, HMAC keyed with an API key instead of the webhook/HMAC secret, `===` signature compares
-- webhooks without idempotency on the provider transaction/event id
+- webhook/callback routes (Next.js, Express, Pages Router, Supabase Edge Functions) without signature or HMAC verification (a `jwt.verify` or `verifyOrder` doesn't count), HMAC keyed with an API key instead of the webhook/HMAC secret, `===` signature compares
+- webhooks without idempotency: no unique constraint, upsert or lookup on the provider transaction/event id (holding the id in a variable isn't enough)
 - JSON parsed before a raw-body signature check (Stripe, Paddle, Lemon Squeezy), Pages Router webhooks without `bodyParser: false`
 - `Float` / `double precision` / `real` money columns, order/payment tables without a currency
 - secret-looking payment variables with a `NEXT_PUBLIC_` prefix or read in client code, hardcoded live secret keys
@@ -92,9 +92,9 @@ Without the skill, the review didn't check the callback amount against the order
 payments-engineer/
 ├── SKILL.md                                   rules, questions, Payments levels, modes, self-check
 ├── references/
-│   ├── providers.md                           Paymob, Kashier, Fawry, Stripe, Paddle, Lemon Squeezy, COD and manual transfers (checked Dec 2026)
-│   ├── flows.md                               data model, Decimal pitfalls, state machine, checkout, zero totals, fee gross-up, charging in another currency, both webhook kinds, callback URLs that must not redirect, status page, refunds, money test cases
-│   └── subscriptions-and-reconciliation.md    subscription states and events, periods and proration on your own schedule, plan limits and downgrades (entitlements), trial reuse, expiry job, daily reconciliation, payouts and marketplaces, disputes and chargebacks
+│   ├── providers.md                           Paymob, Kashier, Fawry, Stripe, Paddle, Lemon Squeezy, COD and manual transfers, Stripe async payments, PCI self-assessment questions (checked Dec 2026)
+│   ├── flows.md                               data model, Decimal pitfalls, state machine, checkout, zero totals, fee gross-up, charging in another currency, both webhook kinds, authorize vs capture, refund and void callbacks, expiry per payment method, callback URLs that must not redirect, status page, refunds, money test cases
+│   └── subscriptions-and-reconciliation.md    subscription states and events, periods and proration on your own schedule, renewal charges once per period, plan limits and downgrades (entitlements), trial reuse, expiry job, daily reconciliation, payouts and marketplaces, disputes and chargebacks
 └── scripts/
     └── pay-check.mjs                          read-only payments checker
 ```

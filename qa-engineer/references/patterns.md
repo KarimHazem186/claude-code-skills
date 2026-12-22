@@ -17,6 +17,8 @@ Read this before writing tests in Write or Fix mode. Adapt to the project's real
 
 Reuse what is installed. Ask before adding a new dependency.
 
+**Async Server Components** (`export default async function Page()`) can't be rendered by Testing Library. Test their data function as a unit or integration test, and the rendered page with Playwright; Testing Library is for client components. Don't mock everything around the page to make `render()` work.
+
 ---
 
 ## 2. Unit tests: table-driven edge cases
@@ -119,6 +121,26 @@ expect(res.status).toBe(200);
 expect(await db.order.count({ where: { cartId } })).toBe(1);
 ```
 
+**Request context:** outside a Next.js request, `cookies()` and `headers()` throw "was called outside a request scope" and `revalidatePath`/`revalidateTag` throw an invariant error (checked on Next.js 16.5); `redirect()` always throws an error with the message `NEXT_REDIRECT`. Don't answer that by mocking the whole auth module: the permission check then stops being tested. In order of preference:
+
+1. **Keep the action thin** and test the inner function, which takes what it needs: `cancelOrder(db, user, input)` with real users from the test DB; the action only reads the session and calls it.
+2. Mock **only** `next/headers` (return a real test user's session cookie) and `next/cache` (no-op), and assert a redirect with `await expect(action(form)).rejects.toThrow('NEXT_REDIRECT')`.
+3. Test over HTTP against `next build && next start` with a real login.
+
+```ts
+let sessionCookie = '';                                  // set per test from a real user: sessionCookie = await loginAs(b)
+vi.mock('next/headers', () => ({
+  cookies: async () => {
+    const all = () => (sessionCookie ? [{ name: 'session', value: sessionCookie }] : []);
+    return { get: (n: string) => all().find((c) => c.name === n), getAll: all, has: (n: string) => all().some((c) => c.name === n), set: vi.fn(), delete: vi.fn() };
+  },
+  headers: async () => new Headers(),
+}));
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
+```
+
+Name the cookie(s) the project's auth library really uses (`@supabase/ssr` reads `getAll()` and writes `set()`, with `sb-<project-ref>-auth-token` cookies, possibly split into `.0`, `.1`); copy them from a real test login rather than guessing.
+
 ### Supabase
 
 - `supabase start` runs Postgres, Auth and the API locally; `supabase db reset` re-applies migrations and `seed.sql` (local only).
@@ -149,6 +171,49 @@ it('the payroll worker for tenant A leaves tenant B unchanged', async () => {
 - **Schema test** (Prisma): read `Prisma.dmmf.datamodel.models`; every model has `tenantId` except an explicit allowlist of global tables; every unique key includes `tenantId`; every relation between tenant models has `tenantId` in its `fields`. Tested on Prisma 6.19: a `@@unique([code])` and a relation on `[employeeId]` alone were both reported. Code: `system-designer` multi-tenant.md section 0 describes the rules it checks.
 - **Raw SQL grep in CI:** `$queryRawUnsafe` anywhere, or `$queryRaw`/`$executeRaw` outside the raw-SQL folder, fails the build (`code-quality`, conventions).
 - **The guard itself:** the scoped client throws with no tenant; a write by tenant A with tenant B's id (update, nested `connect`) fails and B's row is unchanged; an update whose body carries `tenantId` is refused.
+
+### Races between different users (stock, seats, slots, single-use coupons, balances)
+
+The double-submit test above is one user with an idempotency key. The oversell is **different users at the same moment**: stock 1, two customers order, both succeed. For each limited resource, fire N parallel requests from different users and assert exactly the allowed number succeeded and the counter is right. These need **separate connections and committed data**: a test wrapped in one rollback transaction can't reproduce a race (the second connection can't see the uncommitted rows), so they run on a DB reset between tests (truncate or `supabase db reset`), not rollback isolation.
+
+```ts
+it('stock 1, five customers at once: exactly one order succeeds', async () => {
+  const p = await makeProduct({ stock: 1 });
+  const users = await Promise.all([1, 2, 3, 4, 5].map(() => makeUser()));
+  const res = await Promise.all(users.map((u) =>
+    request(app).post('/orders').set('Authorization', `Bearer ${tokenFor(u)}`).send({ productId: p.id, qty: 1 })));
+  expect(res.filter((r) => r.status === 201)).toHaveLength(1);
+  expect((await getProduct(p.id)).stock).toBe(0);
+  expect(await countOrders({ productId: p.id })).toBe(1);
+});
+```
+
+Same shape for a single-use coupon (N users redeem it, one succeeds), the last seat or slot, and a balance (N withdrawals that together exceed it). The rule that makes it pass (a conditional `update … where stock >= 1`, a unique constraint, a row lock) is `store-engineer`'s or `booking-engineer`'s; this test proves it.
+
+### Background jobs, cron and queue consumers
+
+A reminder cron that runs twice after a deploy, or is retried after crashing halfway, sends customers the SMS twice. Call the job's handler directly (the function the cron or worker calls) against the test DB, with frozen time, and check that it is safe to run again:
+
+```ts
+afterEach(() => vi.useRealTimers());                     // runs even when an assertion fails
+
+it('the reminder job sends one message per booking, even when run twice or retried after a crash', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });                // only Date: real timers keep the DB driver working
+  vi.setSystemTime(new Date('2026-03-10T08:00:00Z'));
+  await Promise.all([2, 3, 4].map((h) => makeBooking({ startsAt: new Date(Date.UTC(2026, 2, 10, 8 + h)) })));
+  failSmsOnCall(2);                                      // MSW: the SMS provider times out on the 2nd request
+  await expect(runReminders()).rejects.toThrow();
+  await runReminders();                                  // the retry
+  await runReminders();                                  // a second run (overlapping cron, redeploy)
+  const msgs = await listMessages({ kind: 'reminder' });
+  expect(msgs).toHaveLength(3);
+  expect(msgs.every((m) => m.status === 'sent')).toBe(true);
+});
+```
+
+Also: a job for tenant or user A leaves B's rows unchanged (see "Two tenants"); a job that finds nothing to do writes nothing. How the job claims rows and dedupes sends is `notifications-engineer`'s and `system-designer`'s; this test proves the result.
+
+Tested on Postgres 16 with Vitest 5 and `pg`: a conditional `update … where stock >= 1` let exactly one of five parallel orders through on separate connections, while a read-then-write version oversold and the same test caught it; a reminder handler that writes a unique `(booking_id, kind)` row before sending gave one sent message per booking after a crash on the 2nd send, a retry and a third run.
 
 ### Mocking: only external services, at the network edge (MSW v2)
 

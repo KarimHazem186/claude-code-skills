@@ -8,7 +8,7 @@ AI-built screens usually work in one language, on one laptop, with valid input t
 
 | Area | Examples of what it checks and fixes |
 |---|---|
-| **1. Screens and flows** | Useful empty, no-results and error states; error messages that say what to do; confirmation (or undo) for delete; never losing what the user typed; email/phone change screens; Facebook/Instagram in-app browsers; WhatsApp links |
+| **1. Screens and flows** | Useful empty, no-results and error states; error messages that say what to do; confirmation (or undo) for delete; never losing what the user typed (unsaved-changes guard, draft autosave); optimistic updates that roll back; "someone else changed this" on a 409; email/phone change screens; Facebook/Instagram in-app browsers; WhatsApp links |
 | **2. Forms and validation** | One zod schema shared by the browser and the server; limits that match the database; Arabic digits (٠١٢) normalized; errors next to the field; the right input type and autocomplete |
 | **3. Translation and RTL** | No hardcoded text; `lang`/`dir`; logical CSS (`ms-`/`me-` not `ml-`/`mr-`); Arabic plurals (6 forms); numbers, money and dates with `Intl`; mirrored arrows; Arabic fonts; Arabic search normalization; Arabic PDF invoices and print stylesheets |
 | **4. Accessibility** | Real buttons and links, alt text, visible focus, contrast, 24px+ touch targets, no zoom blocking, announced errors (WCAG 2.2 AA) |
@@ -50,7 +50,8 @@ node "$HOME\.claude\skills\ux-designer\scripts\ux-lint.mjs" .
 It finds:
 - images without `alt`
 - fields without a label (or with only a placeholder)
-- clickable `div`s
+- clickable `div`s, and widget roles (`role="button"`, `link`, `tab`, `menuitem`, `checkbox`...) without `tabIndex` and a key handler (React or Vue); containers like `dialog` or `menu` are not flagged
+- submit buttons disabled until the form is valid
 - removed focus outlines
 - blocked zoom
 - raw error text shown to users
@@ -101,9 +102,9 @@ In every case, the server-side checks were kept and never loosened.
 ux-designer/
 ├── SKILL.md                       the rules, questions, modes and self-check
 ├── references/
-│   ├── forms-inputs.md            shared schema, normalizing input, rules per input type, uploads, SMS code autofill (WebOTP), dates, date ranges and searchable dropdowns, keeping input after React 19 form actions, 429 and other errors
+│   ├── forms-inputs.md            shared schema, normalizing input, rules per input type, uploads, SMS code autofill (WebOTP), dates, date ranges and searchable dropdowns, keeping input after React 19 form actions, unsaved-changes guard and drafts, 429, 409 and other errors, optimistic updates
 │   ├── i18n-rtl.md                library per framework, message files, plurals, Intl, RTL, Arabic fonts and search, gender-neutral copy, hydration and time zones, font/image/template licenses, global-error page, Arabic PDFs (Puppeteer), Arabic download file names and printing
-│   ├── a11y-responsive.md         WCAG 2.2 AA numbers, WCAG 2.2 items AI misses (drag, redundant entry, consistent help, lang, captions), keyboard and focus (row menu opening a dialog), screen sizes, dark mode, how to verify
+│   ├── a11y-responsive.md         WCAG 2.2 AA numbers, WCAG 2.2 items AI misses (drag, redundant entry, consistent help, lang, captions), keyboard and focus (row menu opening a dialog, focus after SPA navigation), screen sizes, dark mode, how to verify
 │   └── account-and-links.md       changing email or phone (screens and messages), Facebook/Instagram in-app browsers, WhatsApp links
 └── scripts/
     └── ux-lint.mjs                read-only pattern checker

@@ -15,6 +15,7 @@ What problem this solves and for whom. One paragraph.
 - Scale: users now / in 12 months; peak requests per second; biggest growing data
 - Latency target: e.g. p95 < 300 ms for …
 - Availability target:
+- RPO (max data loss) / RTO (max downtime): e.g. 5 min / 4 h (backup and PITR setup: devops-engineer)
 - Consistency: what must be strongly consistent (money, stock, permissions…)
 - Security / privacy / compliance:
 - Cost ceiling, team size:

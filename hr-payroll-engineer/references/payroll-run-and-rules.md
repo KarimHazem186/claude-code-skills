@@ -2,7 +2,7 @@
 
 Read this before writing or reviewing salary packages, tax, social insurance or any other statutory parameter, the gross-to-net calculation, proration for joiners, leavers and unpaid absence, overtime pay, bonuses and other lump sums, gross-up (an agreed net salary), loans and other deductions, a negative net, the payroll run and its states, payslips, recalculation, or corrections to a month that was already released. Bank files, cash payouts, statutory outputs, go-live balances and the final settlement are in `payouts-statutory-and-exit.md`; attendance and leave in `attendance-and-leave.md`.
 
-The SQL below is self-contained and was run on Postgres 16 (a throwaway container). All three references' SQL loads into one database in this order, with no errors: this file, then `payouts-statutory-and-exit.md` and `attendance-and-leave.md`, each without its stand-in block. Tested: an entity with an unknown time zone (refused); overlapping confirmed rule rows for one scope, a rule row confirmed by the person who entered it, and editing a used rule row (all refused); a pensioner and a standard employee getting different rows in one run, and an under-age employee with no row of their own getting none (not the general row); overlapping employment periods (refused); a monthly calendar period not starting on the 1st, a second regular run for the month, and an off-cycle run without a type (refused), while a weekly run of the same entity is allowed; a parallel run approved, or carrying a deduction forward (refused); the employee-month total across a regular and a bonus run, parallel excluded, with an adjustment line counted in the month it corrects; a leaver settled off-cycle not reported missing, and flagged if the regular run pays them too; a mid-month transfer needing a payslip in the second entity's run; a blocking validation, and someone who recalculated an employee, approving (refused); an approved raise marking only that payslip stale, release refused until that one employee is recalculated in the calculated run; a payslip amount or line edited after approval, un-holding by editing the payslip, and a late change in a released run (refused, nothing marked stale); a hold placed after approval (allowed) and one in a paid run (refused); employment statuses overlapping or approved by their maker, two active deduction orders with the same rank (refused); a revoked or missing consent stopping a deduction; plus the older checks (preparer or salary-change approver approving, skipping states, a direct status update, a negative net, adjustment difference lines). The JavaScript (rounding, lump sums, gross-up, proration, deductions, monthly limits across runs) was run with Node 24 on the made-up example table below, and the printed results come from that run. Prisma and MySQL notes were **not** run; test them in the project.
+The SQL below is self-contained and was run on Postgres 16 (a throwaway container). All three references' SQL loads into one database in this order, with no errors: this file, then `payouts-statutory-and-exit.md` and `attendance-and-leave.md`, each without its stand-in block. Tested: an entity with an unknown time zone (refused); overlapping confirmed rule rows for one scope, a rule row confirmed by the person who entered it, and editing a used rule row (all refused); a pensioner and a standard employee getting different rows in one run, and an under-age employee with no row of their own getting none (not the general row); overlapping employment periods (refused); a monthly calendar period not starting on the 1st, a second regular run for the month, and an off-cycle run without a type (refused), while a weekly run of the same entity is allowed; a parallel run approved, or carrying a deduction forward (refused); the employee-month total across a regular and a bonus run, parallel excluded, with an adjustment line counted in the month it corrects; a leaver settled off-cycle not reported missing, and flagged if the regular run pays them too; a mid-month transfer needing a payslip in the second entity's run; a blocking validation, and someone who recalculated an employee, approving (refused); an approved raise marking only that payslip stale, release refused until that one employee is recalculated in the calculated run; a payslip amount or line edited after approval, un-holding by editing the payslip, and a late change in a released run (refused, nothing marked stale); a hold placed after approval (allowed) and one in a paid run (refused); employment statuses overlapping or approved by their maker, two active deduction orders with the same rank (refused); a revoked or missing consent stopping a deduction; plus the older checks (preparer or salary-change approver approving, skipping states, a direct status update, a negative net, adjustment difference lines); a month corrected twice (March released, +500.00 basic in a May adjustment, then a June recalculation adding 200.00 overtime: only the 200.00 overtime came out, where comparing with the original run alone repaid the 500.00; a parallel run in March was ignored); pay-input sheets (the same file and row uploaded twice gave one batch and one row, approval by the uploader refused, approval marking the open payslip stale, a corrected sheet superseding the first so the input went from 500.00 to 600.00 and not 1,100.00, and a sheet for a released period refused). The JavaScript (rounding, lump sums, gross-up, proration, deductions, monthly limits across runs) was run with Node 24 on the made-up example table below, and the printed results come from that run. Prisma and MySQL notes were **not** run; test them in the project.
 
 **Every number in the examples is an example value, not a real rate.** The real values (tax bands and exemptions, social-insurance rates, floor and ceiling, minimum wage, overtime premiums, deduction caps, end-of-service formulas) come from the accountant or lawyer and current official sources, are entered as dated rows with a source and a worked example, and are never written from memory.
 
@@ -178,7 +178,8 @@ create table salary_packages (
 - **Proration: one documented method, capped and floored.** `daily × days employed` gives odd results: hired on the 2nd of February is paid less than 27/28 of the month, a leaver on the last day of February is paid 28/30, a full 31-day month pays 31/30 (more than the wage), and more than 30 unpaid days in a 31-day month makes pay negative. Pick one method with the accountant (calendar days of the month, or a fixed 30-day convention with a rule for 31-day months and February), **a full month is always the monthly wage, the result is capped at the monthly wage and floored at 0**, and test exactly: hired the 2nd, hired the 15th, left on the last day of February, a full 31-day month, more unpaid days than the month has.
 - **Lump sums (bonus, leave encashment, back pay) are not monthly income.** Annualizing the month that contains them (×12) taxes the bonus as if it came every month and over-withholds. Use the **marginal method**: `tax_annual(regular × 12 + lump) − tax_annual(regular × 12)` in the month paid, or a **cumulative year-to-date method with a year-end true-up**. Which one: the accountant decides (a rule row); it may differ by lump-sum type.
 - **Gross-up (agreed net):** with progressive bands and cliffs, `net(gross)` is **not monotonic** (a cliff where a band is lost makes net drop as gross rises). Search for the **minimum gross with net ≥ target** segment by segment between cliff points (plain bisection over the whole range can return a gross that isn't the minimum), and **flag targets in a cliff zone**. Tell HR plainly: near a cliff, a raise can lower take-home pay.
-- **Overtime is paid only from approved overtime minutes** (`attendance-and-leave.md`), at premiums, divisors and bases from rule rows.
+- **Overtime is paid only from approved overtime minutes** (`attendance-and-leave.md`), at premiums, divisors and bases from rule rows. **Absence is deducted only for days HR confirmed** as `unpaid_absence` (`absence_decisions`), never for every day without punches.
+- **Variable pay comes from approved input batches**, never from a sheet read at calculation time or typed into a payslip: an upload keyed on the file's SHA-256, maker-checker, a cut-off, a corrected sheet that supersedes the old one (section 6, `pay_inputs`).
 - **Paid leave has a pay treatment.** Each leave type has a dated rule row (its `leave_types.pay_rule_code`, e.g. `leave_pay_treatment:sick`: pay percentage per tier of days, which base, who bears it). The run reads the approved leave days from the ledger and applies it, instead of paying 100% or docking the days as absence. Where a third party (the insurer) reimburses part of it, the run writes a reimbursement-receivable line for the books (`erp-engineer`).
 - **Employer contributions are payslip lines flagged `employer_cost`** (not in the net), so remittances, the journal and the employer-cost report add up from lines, never from a separate formula.
 - **Validations, not silent passes:** the engine writes a `payslip_validations` row when full-time-equivalent pay is below the minimum-wage row in force, when a deduction cap or the insurance ceiling was hit, or when a rule row is missing. Severity (`warn` or `block`) comes from the rule row. An unresolved `block` stops approval, and a `warn` is shown to the approver.
@@ -324,7 +325,7 @@ $$;
 - **An employee settled off-cycle isn't paid again:** completeness counts a non-cancelled `final_settlement` run for that employment period and month as done, and flags a regular payslip for the same month.
 - **Parallel runs** (a shadow run beside the old Excel, or a **what-if simulation** of a raise or a rule change) are `kind = 'parallel'` with a `purpose`. They are never approved or released, produce no bank, cash or authority files, write no ledger, loan, carry or YTD effects, are outside the one-regular-run index, monthly totals and completeness, and contain only employees the user may see (the user's data scope and the confidential flag, section 8). Output: a per-employee, per-component variance report against the old figures or the live run.
 - **Payslips and their lines can change only while the run is `draft` or `calculated`** (a DB trigger). After that only the payslip's status moves: to `stale` (approved run) or `held`. The bank-detail snapshot is written as the run is approved (`payouts-statutory-and-exit.md`). **A run at `released` or later is a closed period**: never edited, corrections are **adjustment runs** (section 7).
-- **Late changes make payslips stale, not lost.** Each payslip stores `inputs_hash` (the package row, attendance snapshot, approved leave and overtime, loan schedule, employment status and rule row ids it used). An approved change for that employee and dates marks a payslip in a `calculated` or `approved` run `stale` (`mark_payslips_stale`, called by the triggers on packages and statuses and by the leave, attendance and loan code). **A stale payslip blocks approval and release.** Recalculate **only that employee** inside the `calculated` run (revoke an approved run first); the others stay as reviewed. A change dated in a closed period goes to an adjustment run instead.
+- **Late changes make payslips stale, not lost.** Each payslip stores `inputs_hash` (the package row, attendance snapshot, confirmed absences, approved leave and overtime, approved pay-input batch ids, loan schedule, employment status and rule row ids it used). An approved change for that employee and dates marks a payslip in a `calculated` or `approved` run `stale` (`mark_payslips_stale`, called by the triggers on packages and statuses and by the leave, attendance and loan code). **A stale payslip blocks approval and release.** Recalculate **only that employee** inside the `calculated` run (revoke an approved run first); the others stay as reviewed. A change dated in a closed period goes to an adjustment run instead.
 - **Employment status is effective-dated** (`active`, `suspended_with_pay`, `suspended_without_pay`, `contract_suspended`, `work_stoppage`, maker-checker). Pay percentage, insurance and tax per status come from the `employment_status_pay` rule row, `draft` until the lawyer confirms it. A suspended employee gets a payslip at that percentage, not a missing one. Reinstatement back pay is an adjustment run linked to the status record.
 - **A payment hold is not "not owed".** A held payslip (`status = 'held'` plus a hold record with the reason, who asked and a second approver, in `payouts-statutory-and-exit.md`) is calculated in full, stays an open liability, is left out of files, does not block the run from `paid`, and is released into a later file or cash sheet. Dropping pay that is owed is never done with `run_exclusions`.
 - **Separation of duties:** the preparer, and anyone who recalculated an employee in the run, can't approve; whoever created or approved a salary change (or a bank-detail change) for an employee in the run since the last run can't approve or release it.
@@ -648,6 +649,62 @@ function bookRun(totalsAfterThisRun, booked) {                  // booked = sums
 
 Run on 15,000.00 regular pay and a 60,000.00 bonus in one month: one combined run withholds 1,604.20 insurance and 17,166.67 tax. The regular run (1,604.20 and 2,166.67) plus the bonus run (0.00 and 15,000.00) withhold the same total, and so does the opposite order (1,604.20 and 2,500.00, then 0.00 and 14,666.67). Applying the ceiling and the monthly tax inside each run separately withholds 3,208.40 insurance (the ceiling applied twice) and 15,875.00 tax (the bonus taxed from the lowest bands, not on top of the regular pay).
 
+**Variable pay inputs** (commission, incentives, one-off additions and deductions) arrive as a sheet per period. Each upload is a batch keyed on the file's SHA-256 (the same file twice is one batch), rows keyed by `row_key` (one row once). A **second person approves** it; a corrected sheet **supersedes** the approved one for that period and source (it replaces it, never adds to it) and marks the affected payslips stale; a sheet for a period whose regular run is released or later is refused (an adjustment run instead). The engine reads `approved_pay_inputs` and puts the batch ids into `inputs_hash`.
+
+```sql
+-- variable pay for one period (commission, incentives, one-off additions and deductions), usually a manager's sheet
+create table pay_input_batches (
+  id            bigint generated always as identity primary key,
+  entity_id     bigint not null references entities,
+  period_start  date   not null, period_end date not null,
+  source        text   not null,                           -- 'incentives_sheet', 'sales_commission', 'manual'
+  file_sha256   text   not null,                           -- the same file uploaded again maps to the same batch
+  status        text   not null default 'draft' check (status in ('draft','approved','superseded','rejected')),
+  uploaded_by   text   not null,
+  approved_by   text   check (approved_by <> uploaded_by),
+  approved_at   timestamptz,
+  unique (entity_id, period_start, source, file_sha256)
+);
+create unique index one_approved_input_batch on pay_input_batches (entity_id, period_start, source) where status = 'approved';
+create table pay_inputs (
+  batch_id        bigint not null references pay_input_batches,
+  row_key         text   not null,                         -- the sheet's row id, or employee code + component
+  employee_id     bigint not null references employees,
+  component       text   not null,                         -- a component the engine knows: 'commission', 'incentive', ...
+  amount_piasters bigint not null,                         -- a deduction is negative
+  primary key (batch_id, row_key)
+);
+
+-- approve a sheet: the one approved before for that period and source is superseded (a corrected sheet replaces it,
+-- never adds to it), and open payslips of everyone in either sheet become stale
+create function approve_pay_inputs(p_batch bigint, p_user text) returns void language plpgsql as $$
+declare b pay_input_batches; e bigint;
+begin
+  select * into b from pay_input_batches where id = p_batch for update;
+  if b.status is distinct from 'draft' then raise exception 'batch % is not a draft', p_batch using errcode = 'P0001'; end if;
+  if b.uploaded_by = p_user then raise exception 'the uploader can''t approve the sheet' using errcode = 'P0001'; end if;
+  if exists (select 1 from payroll_runs r where r.entity_id = b.entity_id and r.period_start = b.period_start
+                and r.kind = 'regular' and r.status in ('released','paid','locked')) then
+    raise exception 'the period is closed: corrections go into an adjustment run' using errcode = 'P0001';
+  end if;
+  for e in select distinct i.employee_id from pay_inputs i join pay_input_batches o on o.id = i.batch_id
+            where o.id = p_batch or (o.entity_id = b.entity_id and o.period_start = b.period_start and o.source = b.source and o.status = 'approved') loop
+    perform mark_payslips_stale(e, b.period_start, b.period_end);
+  end loop;
+  update pay_input_batches set status = 'superseded'
+   where entity_id = b.entity_id and period_start = b.period_start and source = b.source and status = 'approved';
+  update pay_input_batches set status = 'approved', approved_by = p_user, approved_at = now() where id = p_batch;
+end $$;
+
+-- what the engine reads (and puts the batch ids into inputs_hash)
+create view approved_pay_inputs as
+select b.entity_id, b.period_start, i.employee_id, i.component, sum(i.amount_piasters) as amount_piasters,
+       array_agg(distinct b.id) as batch_ids
+  from pay_inputs i join pay_input_batches b on b.id = i.batch_id
+ where b.status = 'approved'
+ group by 1, 2, 3, 4;
+```
+
 ---
 
 ## 7. Corrections to a closed month: adjustment runs
@@ -657,15 +714,27 @@ Run on 15,000.00 regular pay and a 60,000.00 bonus in one month: one combined ru
 - **A closed run is never "fixed" by editing it.** The correction is an **adjustment run** (`kind = 'adjustment'`, `adjusts_run_id` = the original) in the **current open period**: recalculate the affected employees for the original period with the corrected inputs **and the rule rows in force for that period**, and write only the **difference lines** (recalculated − original, per component) with `for_period` set.
 - Positive differences are paid with the adjustment run; negative ones are recovered under the deduction rules (caps, carry-forward); whether a recovery needs the employee's written consent is a lawyer's question.
 - **Tax on back pay** (taxed in the month paid, or spread back to its months) is a method question for the accountant (a rule row).
+- **The difference is taken against everything already booked for that employee-month**, not against the original run alone: the original run, earlier adjustment lines with that `for_period`, and off-cycle runs in that month (every non-cancelled, non-parallel run, the same set as `employee_month_booked`, so two adjustment runs open at once can't both pay the same change; if an earlier one is cancelled, recalculate the later one). Comparing with the original run only pays a correction a second time when the month is corrected twice (March released, +500.00 for a late raise paid in May, an overtime fix in June pays the 500.00 again). **So the recalculation must cover the whole employee-month too:** the regular payslip AND every off-cycle component in that month (bonus, leave encashment), recomputed with that month's limits, never the regular payslip alone; otherwise each off-cycle line comes back as "recalculated 0 − booked X" and a March bonus is clawed back in June's overtime fix.
 - The adjustment run goes through the same states, approvals and payouts as a regular run, and its lines count in the employee-month totals of the month they correct.
 - **A month before go-live has no original run:** the original is the `imported_history` row for that employee-month (`payouts-statutory-and-exit.md`).
 
 ```sql
--- difference lines for one employee: recalculated lines (jsonb array of {component, amount}) minus the original run's lines
-create function adjustment_differences(p_original_run bigint, p_employee bigint, p_recalc jsonb)
+-- difference lines for one employee and month: the recalculated lines (jsonb array of {component, amount}) minus
+-- EVERYTHING already booked for that employee-month at this employer: the original run, earlier adjustment lines
+-- with that for_period, off-cycle runs in the month (any non-cancelled, non-parallel run, like employee_month_booked).
+-- p_this_run = the adjustment run being built, so its own lines are never counted.
+-- p_recalc = the WHOLE employee-month recomputed (the regular payslip AND every off-cycle component in that month,
+-- with the month's limits), never the regular payslip alone: otherwise off-cycle lines come back as negative differences.
+create function adjustment_differences(p_original_run bigint, p_employee bigint, p_recalc jsonb, p_this_run bigint default null)
 returns table (component text, original bigint, recalculated bigint, difference bigint) language sql stable as $$
-  with o as (select l.component, sum(l.amount_piasters) as amt from payslip_lines l join payslips p on p.id = l.payslip_id
-              where p.run_id = p_original_run and p.employee_id = p_employee group by l.component),
+  with m as (select r.entity_id, p.assigned_month as month from payroll_runs r join payslips p on p.run_id = r.id
+              where r.id = p_original_run and p.employee_id = p_employee limit 1),
+       o as (select l.component, sum(l.amount_piasters) as amt
+               from payslip_lines l join payslips p on p.id = l.payslip_id join payroll_runs r on r.id = p.run_id, m
+              where p.employee_id = p_employee and r.entity_id = m.entity_id
+                and r.status <> 'cancelled' and r.kind <> 'parallel' and r.id is distinct from p_this_run
+                and date_trunc('month', coalesce(l.for_period, p.assigned_month))::date = m.month
+              group by l.component),
        n as (select x->>'component' as component, sum((x->>'amount')::bigint) as amt from jsonb_array_elements(p_recalc) x group by 1)
   select coalesce(o.component, n.component), coalesce(o.amt, 0), coalesce(n.amt, 0), coalesce(n.amt, 0) - coalesce(o.amt, 0)
     from o full join n on n.component = o.component
@@ -683,7 +752,7 @@ $$;
 - **Mask in logs and exports** (salary, IBAN or account number except the last 4, national ID); never send them to analytics or AI prompts.
 - **Encrypt what is looked up but never summed** (bank account, national ID) in the app, with the key outside the database (`security-engineer` owns the mechanics); **don't encrypt salary amounts** that the run must sum: protect them by role.
 - **Confidential payroll group:** a per-employee `pay_confidential` flag (management pay) limits that employee's pay to named users in every screen, report, variance view, export, journal detail, bank-file preview, simulation and AI feature. Everyone else sees only totals that include them. Role scope by org unit can't do this alone.
-- **A payslip** shows every line with its name, the period and pay date, the employer, days paid, the contribution wage, any cap or ceiling applied, year-to-date totals, carried deductions, the remaining loan balance, the leave balance and a masked payout method (last 4 digits). It is in the employee's language (RTL for Arabic, `ux-designer`), as a PDF stored privately with a short-lived link, password-protected when it leaves the app. Sending it by email or WhatsApp belongs to `notifications-engineer`; employees without app access get a printed copy signed on receipt.
+- **A payslip** shows every line with its name, the period and pay date, the employer, days paid, the contribution wage, any cap or ceiling applied, year-to-date totals, carried deductions, the remaining loan balance, the leave balance and a masked payout method (last 4 digits). It is in the employee's language (RTL for Arabic, `ux-designer`), as a PDF stored privately with a short-lived link, password-protected when it leaves the app. **The PDF is frozen at release:** rendered once as the run is released, stored with its bytes and SHA-256 (`payslip_documents(payslip_id, storage_key, sha256, rendered_at)`), and every later download serves that file. Re-rendering from today's data shows a renamed department, a new address or a changed rule on last year's payslip; a correction comes with the adjustment run's own payslip. Sending it by email or WhatsApp belongs to `notifications-engineer`; employees without app access get a printed copy signed on receipt.
 - **Payslip queries:** an employee's question references a payslip line, has an owner and a response target, can open an adjustment trigger, and its outcome is audited. It is never a chat thread nobody closes.
 
 ---

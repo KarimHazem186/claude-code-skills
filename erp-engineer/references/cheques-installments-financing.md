@@ -2,7 +2,7 @@
 
 Read this before writing or reviewing anything about cheques (شيكات, post-dated cheques received from customers or given to suppliers), installment plans the business runs itself (تقسيط), down payments, rescheduling, early payoff, late installments, or a sale financed by a bank (تمويل بنكي). It builds on `documents-and-balances.md` (documents, `post_document`, the ledger, the lock date). Installments through a payment provider (valU and similar) belong to `payments-engineer`. Bank rules (clearing times, what a bounce costs, what the law says about a bounced cheque) and how the accountant books financing commissions are **not** decided here: say "ask your accountant / your bank, and check current rules".
 
-The SQL below was run on Postgres 16, including: the same cheque entered twice (refused), the full cycle in hand → deposited → bounced → re-deposited → cleared with the customer's balance checked at each step, an illegal transition, deleting history (refused), endorsing to a supplier, installment payments applied oldest-first, the same receipt applied twice (refused), editing a fixed installment (refused), overpaying (refused), rescheduling with a wrong total (refused) and a correct reschedule that leaves paid rows untouched. The JavaScript was run with Node 24 (`node:assert`).
+The SQL below was run on Postgres 16, including: the same cheque entered twice (refused), the full cycle in hand → deposited → bounced → re-deposited → cleared with the customer's balance checked at each step, an illegal transition, deleting history (refused), endorsing to a supplier, installment payments applied oldest-first, the same receipt applied twice (refused), editing a fixed installment (refused), overpaying (refused), rescheduling with a wrong total (refused) a correct reschedule that leaves paid rows untouched, and a plan with its cash price (120,000.00 invoiced, 100,000.00 cash → 20,000.00 markup). The JavaScript was run with Node 24 (`node:assert`).
 
 ---
 
@@ -115,6 +115,8 @@ What the business may also need (ask, don't build by default): the bank account 
 - **Reschedule or early payoff closes the old plan version and creates a new one** for the unpaid amount. Paid rows are never edited; the trigger refuses changes to amount, due date or sequence. One active plan per sale (partial unique index).
 - A discount for early payoff is a credit note (a document), not an edit of the installments.
 - The down payment is a normal receipt on the sale; the plan covers the rest.
+- **Installment price vs cash price** (100,000 cash or 120,000 over 12 months): store the **cash price on the plan** next to the installment price, so the 20,000 difference is visible. Booking all 120,000 as sales on day one overstates the month's revenue (and the VAT base); whether the difference is booked at the sale or spread over the plan is **the accountant's decision**, recorded in the `## ERP profile` (`markup_booking`).
+- **A late fee is its own approved document** (a debit to the customer: a `late_fee` type with sign +1 in `documents.doc_type` and `ledger_sign`, approval bound to the amount), charged only under a rule written in the customer's agreement, **never an edit of an installment row** (the trigger refuses a paid row, and an unpaid row that silently grows breaks the schedule's total). Ask your accountant and check the current rules on charging for late payment.
 
 ### The JavaScript (lib/erp/money-dates.js; add types for .ts)
 
@@ -187,6 +189,8 @@ create table installment_plans (
   status                 text not null default 'active' check (status in ('active','closed','completed')),
   replaces_id            bigint references installment_plans,
   total_piasters         bigint not null check (total_piasters > 0),   -- amount scheduled by this version
+  cash_price_piasters    bigint check (cash_price_piasters > 0),       -- the same sale paid in cash today (the difference is the markup)
+  markup_booking         text check (markup_booking in ('at_sale','over_plan')),   -- the accountant decides
   close_reason           text,
   created_by             uuid,
   created_at             timestamptz not null default now()

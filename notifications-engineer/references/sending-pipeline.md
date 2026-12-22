@@ -92,7 +92,8 @@ create table messages_sent (
   entity_id text not null,             -- order id
   channel text not null,               -- 'email' | 'sms' | 'whatsapp' | 'push'
   provider_message_id text,
-  status text not null default 'queued', -- queued | sending | sent | failed | suppressed
+  status text not null default 'queued', -- queued | sending | sent | delivered | read | undelivered | failed | suppressed
+  error_code text,                     -- from the provider's status webhook
   attempts int not null default 1,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -112,6 +113,44 @@ create table messages_sent (
   No row returned → already sent or another worker is on it: stop. After the provider call set `status = 'sent'` (with `provider_message_id`), or `'failed'` on error so the queue's retry can claim it again.
 - Also pass an idempotency key to the provider where supported (Resend accepts one per send; others differ: check current docs), e.g. `order-confirmation/<orderId>`.
 - Webhooks from payment providers and queues are delivered more than once by design; the unique row is what saves you.
+- **Delivery status after the send** (WhatsApp, SMS and email providers report it by signed webhook; WhatsApp in [otp-sms-whatsapp.md](otp-sms-whatsapp.md) §4). Map the provider's "failed" to `undelivered`, not `failed`: `failed` means "our send call errored" and the claim above would resend on the same channel, while `undelivered` means "accepted, then not delivered". Statuses can arrive out of order, so only move forward:
+  ```sql
+  create index on messages_sent (provider_message_id);
+  update messages_sent set status = $2, error_code = $3, updated_at = now()
+  where provider_message_id = $1
+    and array_position(array['sending','sent','delivered','read','undelivered'], status)
+      < array_position(array['sending','sent','delivered','read','undelivered'], $2)
+  returning message_type, entity_id, channel;
+  ```
+  **0 rows and no row has this id yet** means the status arrived before the sender stored `provider_message_id` (the send call returned, the row update hadn't run). Dropping it loses a `failed`, and with it the fallback. Keep it (or answer 500 so the provider retries), and apply it right after the send stores the id:
+  ```sql
+  create table message_status_inbox (
+    provider_message_id text not null,
+    status text not null,
+    error_code text,
+    received_at timestamptz not null default now()
+  );
+  alter table message_status_inbox enable row level security;  -- server-only: no policies
+  create index on message_status_inbox (provider_message_id);
+  -- webhook, after 0 rows:
+  insert into message_status_inbox (provider_message_id, status, error_code)
+  select $1, $2, $3 where not exists (select 1 from messages_sent where provider_message_id = $1);
+  -- sender, right after storing the id: apply what came early, furthest status wins
+  with ev as (
+    delete from message_status_inbox where provider_message_id = $1 returning status, error_code
+  ), best as (
+    select status, error_code from ev
+    order by array_position(array['sending','sent','delivered','read','undelivered'], status) desc limit 1
+  )
+  update messages_sent m set status = best.status, error_code = best.error_code, updated_at = now()
+  from best
+  where m.provider_message_id = $1
+    and array_position(array['sending','sent','delivered','read','undelivered'], m.status)
+      < array_position(array['sending','sent','delivered','read','undelivered'], best.status)
+  returning m.message_type, m.entity_id, m.channel, m.status;
+  ```
+  A webhook can land between the sender's two statements, so a periodic job runs the same apply step for inbox rows whose id now exists. Tested on Postgres 16: a `sending` row with its id moves to `delivered`; an `undelivered` that arrived before the id is kept, applied when the id is stored (the inbox empties); a late event for a known id doesn't go to the inbox.
+  When a transactional message becomes `undelivered`, enqueue the same message on the next channel (e.g. WhatsApp → SMS or email): it is a new row, because the unique key includes `channel`. Tested on Postgres 16: a late `delivered` after `read` changes nothing, an `undelivered` row is not re-claimed on the same channel, and the fallback row on `sms` is claimed.
 
 ## 4. Providers (pick for the job, check current pricing and coverage)
 
@@ -166,5 +205,6 @@ Suggest a spend/usage alert in every provider dashboard (user's step).
 ## 7. Observability
 
 - Log per message: type, channel, entity id, provider message id, status, latency. Never the body, the code or the full address (mask it).
-- A small "failed messages" admin view (or a query) and a resend button for Lifecycle level and up.
+- A small "failed messages" admin view (or a query over `failed` and `undelivered`) and a resend button for Lifecycle level and up.
+- Alert when `undelivered` jumps for one message type or template (a paused WhatsApp template fails every send while the API still returns 200).
 - Delivery, open and click stats stay in the provider dashboard; don't copy addresses into product analytics.

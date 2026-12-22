@@ -156,7 +156,8 @@ for (const { r, src } of sources) {
   const code = blank(src);
   for (const [key, label] of [['ignoreBuildErrors', 'typescript.ignoreBuildErrors'], ['ignoreDuringBuilds', 'eslint.ignoreDuringBuilds']]) {
     const m = new RegExp(`\\b${key}\\s*:\\s*true\\b`).exec(code);
-    if (m) add('build-checks-off', 'High', 'The build is set to pass even with type or lint errors: every later error ships to production unseen. Fix the errors (or pin compatible versions) and remove the switch; if it must stay for now, a comment with the reason and the error.', `${r}:${lineAt(code, m.index)}`, `${label}: true`);
+    const note = key === 'ignoreDuringBuilds' ? ' (Next.js 16+ removed this key and no longer lints in next build: run eslint . in CI)' : '';
+    if (m) add('build-checks-off', 'High', 'The build is set to pass even with type or lint errors: every later error ships to production unseen. Fix the errors (or pin compatible versions) and remove the switch; if it must stay for now, a comment with the reason and the error.', `${r}:${lineAt(code, m.index)}`, `${label}: true${note}`);
   }
 }
 // .npmrc: print a fixed label only, never the line (.npmrc often holds an auth token).

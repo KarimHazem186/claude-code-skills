@@ -4,7 +4,9 @@
 // personal data (email, phone, name, address, tokens) in event properties, purchase/signup tracked
 // only from the browser, mixed event-naming styles, analytics secrets in client code or public env
 // vars, Google/Meta/TikTok tags or PostHog loaded before consent where a consent setup exists,
-// analytics running in development without a guard, analytics initialised in more than one place,
+// analytics running in development without a guard (or guarded only by NODE_ENV, which preview deploys
+// also set to production), PostHog in a single-page app counting only the first pageview, analytics
+// initialised in more than one place,
 // session recording with input masking turned off, and purchase events that can't be deduplicated.
 // It never changes a file, never uses the network and needs no packages. It prints file:line and
 // variable names only, never secret values.
@@ -259,6 +261,8 @@ for (const { r, src, raw } of code) {
 }
 
 // ------------------------------------------------------------------ cross-file checks
+let SPA_DEPS = {};
+try { const p = JSON.parse(read(path.join(root, 'package.json')) || '{}'); SPA_DEPS = { ...(p.dependencies ?? {}), ...(p.devDependencies ?? {}) }; } catch {}
 // 1. business events only from the browser
 const serverNames = new Set(allEvents.filter((e) => e.name && e.server && !e.client).map((e) => normEvent(e.name)));
 for (const e of allEvents) {
@@ -322,8 +326,23 @@ if (consentRepo) {
 }
 
 // 5. dev guard
-for (const x of [...inits.posthog, ...inits.mixpanel, ...inits.fbq]) if (!ENV_GUARD.test(x.src))
-  add('no-env-guard', 'Low', 'Analytics starts in every environment: your own local clicks and test orders go into the production numbers. Skip init when the key is missing or NODE_ENV is not production, or use a separate test project key for development.', `${x.r}:${x.line}`, 'init without env guard');
+const EXPLICIT_ENV = /VERCEL_ENV|CONTEXT\b|APP_ENV|NEXT_PUBLIC_(APP_)?ENV|import\.meta\.env\.(PROD|MODE)|isProd|isProduction/;
+for (const x of [...inits.posthog, ...inits.mixpanel, ...inits.fbq]) {
+  if (!ENV_GUARD.test(x.src))
+    add('no-env-guard', 'Low', 'Analytics starts in every environment: your own local clicks and test orders go into the production numbers. Start it only when an explicit app environment says production (e.g. NEXT_PUBLIC_APP_ENV=production, set only on the production deployment), or use a separate test project key per environment.', `${x.r}:${x.line}`, 'init without env guard');
+  else if (/NODE_ENV/.test(x.src) && !EXPLICIT_ENV.test(x.src))
+    add('env-guard-node-env-only', 'Low', 'The analytics guard checks only NODE_ENV. Preview deployments (Vercel, Netlify) are built with NODE_ENV=production, so QA clicks and test orders on preview URLs land in the production project. Guard on an explicit NEXT_PUBLIC_APP_ENV set only on production (or the platform\'s production flag exposed at build time), or use a separate key per environment.', `${x.r}:${x.line}`, 'NODE_ENV-only guard');
+}
+
+// 6. PostHog in a single-page app without history-change pageviews
+{
+  const SPA = ['next', 'react', 'react-dom', 'vue', 'svelte', '@sveltejs/kit', 'react-router', 'react-router-dom', 'vite', 'nuxt', '@angular/core'];
+  const spa = SPA.some((d) => SPA_DEPS[d]);
+  const manualPageview = code.some(({ src }) => /capture\s*\(\s*['"]\$pageview['"]/.test(src));
+  if (spa && !manualPageview) for (const x of inits.posthog)
+    if (/from\s+['"]posthog-js['"]|require\(\s*['"]posthog-js['"]\)/.test(x.src) && !/\b(defaults|capture_pageview)\s*:/.test(x.text))
+      add('posthog-spa-pageviews', 'Medium', 'posthog.init in a single-page app without defaults or capture_pageview: posthog-js then counts only the first page load, not navigations inside the app (Next.js links, React Router), so pageviews and funnels that start with a pageview look several times too low. Set capture_pageview: \'history_change\' (and capture_pageleave: true), or defaults: \'<the latest date in the PostHog docs>\'. Check current docs.', `${x.r}:${x.line}`, 'posthog.init without defaults/capture_pageview');
+}
 
 // ------------------------------------------------------------------ env files
 for (const f of files.filter((f) => /(^|[\\/])\.env(\.[\w.-]+)?$/.test(f))) {

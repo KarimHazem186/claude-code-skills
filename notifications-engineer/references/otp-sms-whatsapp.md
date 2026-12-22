@@ -71,11 +71,43 @@ What happens: bots hit the "send code" endpoint with numbers in ranges the attac
 - **Opt-in is required** before business-initiated messages, and users can block/report. Low quality ratings and many blocks lower your messaging limits or get the number restricted. Sending daily marketing to a collected list is the fastest way to lose the number.
 - **Pushback pattern** ("send WhatsApp to all 20k numbers every day"): explain opt-in, template approval, per-message cost (formula × 20,000 × 30, "check current pricing"), and the ban risk; offer: an opt-in checkbox/keyword flow, transactional (utility) messages to existing customers first, marketing only to opted-in people, at a sane frequency (weekly, not daily), with an easy opt-out ("ابعت STOP").
 
+**Inbound webhook: verify it, read the replies, track what really arrived.** One route receives the customer's replies and the status of every message you sent. Anyone can POST to it, so it checks Meta's signature first:
+
+```ts
+// app/api/webhooks/whatsapp/route.ts (shape)
+import crypto from 'node:crypto';
+export async function GET(req: Request) {               // one-time subscription check from Meta
+  const u = new URL(req.url);
+  if (u.searchParams.get('hub.mode') === 'subscribe' && u.searchParams.get('hub.verify_token') === process.env.WA_VERIFY_TOKEN)
+    return new Response(u.searchParams.get('hub.challenge'));
+  return new Response('forbidden', { status: 403 });
+}
+export async function POST(req: Request) {
+  const raw = Buffer.from(await req.arrayBuffer());     // the raw body, before any JSON parsing
+  const expected = Buffer.from('sha256=' + crypto.createHmac('sha256', process.env.WA_APP_SECRET!).update(raw).digest('hex'));
+  const got = Buffer.from(req.headers.get('x-hub-signature-256') ?? '');
+  if (got.length !== expected.length || !crypto.timingSafeEqual(got, expected)) return new Response('bad signature', { status: 401 });
+  const body = JSON.parse(raw.toString('utf8'));
+  for (const entry of body.entry ?? []) for (const ch of entry.changes ?? []) {
+    for (const m of ch.value?.messages ?? []) if (isStop(m.text?.body)) await suppress('whatsapp', '+' + m.from, 'marketing', 'stop_keyword');
+    for (const s of ch.value?.statuses ?? [])   // sent | delivered | read | failed; failed → 'undelivered' (sending-pipeline.md §3)
+      await recordStatus(s.id, s.status === 'failed' ? 'undelivered' : s.status, s.errors?.[0]?.code);
+  }
+  return new Response('ok');                            // answer fast; slow work goes to a job
+}
+const isStop = (t = '') => /^(stop|unsubscribe|إلغاء|الغاء|وقف|الغي|إلغي)$/i.test(t.trim());
+```
+
+Run with Node 24: a correctly signed body passes and records the STOP and the status; a changed body, a missing header and a wrong signature get 401; the GET check echoes the challenge only with the right token.
+
+- **STOP and إلغاء stop marketing at once** for that number (`suppressions`, channel `whatsapp` or `sms`, scope `marketing`; table in [deliverability-and-templates.md](deliverability-and-templates.md) §5). SMS replies come through the SMS provider's inbound webhook, verified with that provider's signature (check its docs); some providers also handle STOP themselves, keep your own row anyway. If the policy says "reply STOP", something must read the replies.
+- **A 200 from the send API means "accepted", not "delivered".** The status webhook can still report `failed` (a template paused for low quality, a per-user marketing limit, a number not on WhatsApp). Store the provider message id at send time, update the row from the status webhook ([sending-pipeline.md](sending-pipeline.md) §3; a status that arrives before the id is stored is kept and applied afterwards, not dropped), and for transactional messages (order update, code) fall back to the next channel when it fails. Alert when a template is paused or its failure rate jumps. Error codes and their meaning: check Meta's current docs.
+
 ## 5. Choosing the OTP channel
 
 | Channel | Good for | Watch out |
 |---|---|---|
-| Email code / magic link | Cheapest, most apps | Spam folder; scanners prefetching links (use a confirm button) |
+| Email code / magic link | Cheapest, most apps | Spam folder; scanners prefetching links (use a confirm button); for a mobile app, link to an https universal/app link, since some mail apps don't open custom schemes |
 | WhatsApp authentication template | Egypt (very common app), cheaper than SMS in many countries | Needs WhatsApp on the phone; templates and pricing rules: check current |
 | SMS | Users without email/WhatsApp, phone ownership proof | Cost per message, pumping fraud, sender ID registration |
 | Authenticator app / passkeys | Higher security (2FA) | `security-engineer` decides auth design |

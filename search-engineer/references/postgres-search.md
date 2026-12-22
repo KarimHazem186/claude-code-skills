@@ -1,6 +1,6 @@
 # Search in the database: Postgres, Supabase, MySQL, MongoDB
 
-Read this before building or fixing search that runs in the app's own database (Basic and Relevant levels), when choosing a text-search config for Arabic, and in Fix mode for "search doesn't find احمد/أحمد", "search is slow" or "results in the wrong order". Checked December 2026 against the PostgreSQL 16/17 docs and Supabase docs; the SQL below was run on PostgreSQL 16. Option names in client libraries change: **check current docs** before relying on one.
+Read this before building or fixing search that runs in the app's own database (Basic and Relevant levels), when choosing a text-search config for Arabic, and in Fix mode for "search doesn't find احمد/أحمد", "a small typo finds nothing", "search is slow" or "results in the wrong order"; also for "nearest to me" search (§4, PostGIS). Checked December 2026 against the PostgreSQL 16/17 docs and Supabase docs; the SQL below was run on PostgreSQL 16. Option names in client libraries change: **check current docs** before relying on one.
 
 ---
 
@@ -27,6 +27,7 @@ $$;
 - It must be `IMMUTABLE` to be used in a generated column or an index. `translate`, `lower`, `regexp_replace` qualify. **`unaccent()` is not `IMMUTABLE`**, and its default rules only cover Latin accents: `unaccent('أحمد مُحَمَّد')` returns the text unchanged. Don't rely on it for Arabic.
 - Changing the function later doesn't recompute stored generated columns: rewrite them (`update t set name = name;` in batches, or drop and re-add the column) and say so in the migration.
 - Optional extras, only if the data needs them: ؤ → و and ئ → ي (helps typing without hamza, but merges some different words), stripping a leading «ال» (see below).
+- **Persian-keyboard letters** (optional, when data comes from pasted supplier sheets or some keyboards): ی (U+06CC) and ک (U+06A9) look the same as ي and ك but never match them, so «کابل» isn't found by «كابل». Add them at the same position in both strings: `'أإآٱىةیک٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹'` → `'اااايهيك01234567890123456789'` (28 characters each; tested: «کابل یاسمین» becomes «كابل ياسمين»), and in the JS mirror `.replace(/\u06CC/g, '\u064A').replace(/\u06A9/g, '\u0643')`. Copy, don't retype.
 
 Test it before anything else:
 
@@ -124,7 +125,7 @@ create index products_store_pub_idx on products (store_id, is_published, created
 
 ## 4. One search function (RPC) with ranking, filters and safety
 
-The query is an argument, normalized and LIKE-escaped inside; tenant and visibility filters are in the `where`; `SECURITY INVOKER` (the Postgres default) keeps RLS on; the limit is capped; sort has a stable tie-break. Tested on PostgreSQL 16.
+The query is an argument, normalized and LIKE-escaped inside; tenant and visibility filters are in the `where`; `SECURITY INVOKER` (the Postgres default) keeps RLS on; the limit is capped; sort has a stable tie-break; small typos match through the trigram index. Tested on PostgreSQL 16 with 50,000 products: «سامسونح» and «موبايل سامسونح» found «سامسونج» products, another store's and unpublished rows never appeared, and each call took a few ms using the indexes (the same body as a `language sql` function took 0.5–2.7 s, a full scan, with or without `plan_cache_mode`).
 
 ```sql
 create or replace function public.search_products(
@@ -138,27 +139,29 @@ create or replace function public.search_products(
   p_offset int default 0
 )
 returns table (id bigint, title text, price_piasters int, category_id int, rank real)   -- the project's price column (store-engineer: price_piasters)
-language sql stable security invoker
+language plpgsql stable security invoker
 set search_path = public, extensions, pg_temp   -- pg_temp last (security-engineer)
+set plan_cache_mode = force_custom_plan         -- plan with the real query text every call, so the indexes are used
 as $$
-  with q as (
-    select n,
-           replace(replace(replace(n, '\', '\\'), '%', '\%'), '_', '\_') as esc,
-           case when n = '' then null else plainto_tsquery('simple', n) end as tsq
-    from (select public.normalize_search(left(coalesce(p_query, ''), 100)) as n) s
-  )
+declare
+  v_n   text    := public.normalize_search(left(coalesce(p_query, ''), 100));
+  v_esc text    := replace(replace(replace(v_n, '\', '\\'), '%', '\%'), '_', '\_');
+  v_tsq tsquery := case when v_n = '' then null else plainto_tsquery('simple', v_n) end;
+begin
+  return query
   select p.id, p.title, p.price_piasters, p.category_id,
-    (case when q.n = '' then 0
-          when p.title_norm = q.n then 3
-          when p.title_norm like q.esc || '%' then 2
+    (case when v_n = '' then 0
+          when p.title_norm = v_n then 3
+          when p.title_norm like v_esc || '%' then 2
           else 0 end
-     + coalesce(ts_rank_cd(p.fts, q.tsq), 0)
-     + case when q.n = '' then 0 else similarity(p.title_norm, q.n) end)::real as rank
-  from products p, q
+     + coalesce(ts_rank_cd(p.fts, v_tsq), 0)
+     + case when v_n = '' then 0 else similarity(p.title_norm, v_n) end)::real
+  from products p
   where p.store_id = p_store_id
     and p.is_published
     and p.deleted_at is null
-    and (q.n = '' or p.fts @@ q.tsq or p.search_text ilike '%' || q.esc || '%')
+    and (v_n = '' or p.fts @@ v_tsq or p.search_text ilike '%' || v_esc || '%'
+         or (length(v_n) >= 3 and v_n <% p.search_text))   -- small typos (سامسونح → سامسونج), uses the trigram index
     and (p_category_id is null or p.category_id = p_category_id)
     and (p_min_price is null or p.price_piasters >= p_min_price)
     and (p_max_price is null or p.price_piasters <= p_max_price)
@@ -166,20 +169,22 @@ as $$
     case when p_sort = 'price_asc'  then p.price_piasters end asc,
     case when p_sort = 'price_desc' then p.price_piasters end desc,
     case when p_sort = 'newest'     then p.created_at  end desc,
-    rank desc,
+    5 desc,                                           -- rank (by position: the name "rank" is also an output variable)
     p.id desc
   limit least(greatest(coalesce(p_limit, 20), 1), 50)
-  offset greatest(coalesce(p_offset, 0), 0)
+  offset greatest(coalesce(p_offset, 0), 0);
+end
 $$;
 ```
 
 - Ranking: exact title (3) > title starts with (2) > full-text rank (title weighted A over description B) + trigram similarity (small typos); `p.id` keeps the order stable between pages.
+- **Typos:** `v_n <% p.search_text` matches when a word in the row is close enough to the query (`word_similarity` above `pg_trgm.word_similarity_threshold`, default 0.6), so «سامسونح» finds «سامسونج»; without that branch `similarity()` only changes the order and a typo finds nothing. To change the threshold, put `perform set_config('pg_trgm.word_similarity_threshold', '0.5', true);` first in the function body (this transaction only) and test on real queries (lower brings in noise). Not a `set pg_trgm.… = …` clause on the function: on Supabase it fails with "permission denied to set parameter" unless pg_trgm was already loaded in that session. Queries under 3 letters skip it.
 - `ts_rank_cd` and `similarity` are computed only for rows that already matched, so the indexes still do the filtering.
 - The `'\'` literals assume `standard_conforming_strings = on` (the default).
 - Remove `deleted_at` if the table has no soft delete; add any other visibility rule the app uses (`status = 'active'`, `stock > 0` if hidden when out of stock).
 - `security definer` would skip RLS: only if truly needed, and then the function must filter by `auth.uid()`/tenant itself.
 - **Check the plan as the app's role.** With a select policy that has a real condition, `ilike`/`%`/`@@` are not leakproof, so the planner can't use the trigram or full-text index for `anon`/`authenticated` and scans the whole table (PostgreSQL 16, tested; `using (true)` is not affected). Run `set role anon; explain select ...; reset role;`. If it shows `Seq Scan` on a big table, switch the function to `security definer set search_path = public, extensions` (on Supabase `similarity()` lives in `extensions`; or `''` with every name schema-qualified), keep every visibility/tenant filter in its `where`, return only public columns, `revoke execute ... from public` and grant to `anon, authenticated`, and flag it for a security review.
-- A `language sql` function can be inlined and planned without the real query text; if `EXPLAIN ANALYZE` of the call is much slower than the bare query, use `language plpgsql` (normalizes the query once) or add `set plan_cache_mode = force_custom_plan`.
+- **Keep it `language plpgsql` with `force_custom_plan`.** A `language sql` function with a `set` clause is never inlined, and on PostgreSQL 16 its query is planned without the real search text, so the empty-query branch can't be folded away and the planner scans the whole table; `plan_cache_mode` alone didn't change that. Compare `EXPLAIN ANALYZE` of the call with the bare query on realistic data.
 - Large offsets get slow: past a few pages use keyset pagination (pass the last `(rank, id)` or `(price_piasters, id)`), or "load more" with a cap.
 
 Calling it:
@@ -197,6 +202,48 @@ const { data, error } = await supabase.rpc('search_products', {
   p_offset: page * 20,
 });
 ```
+
+### Near me: distance filter and sort in the same search (PostGIS)
+
+For "nearest pharmacy" or "branches within 5 km". Never compute haversine in SQL over every row per keystroke, or fetch everything and sort by distance in JS. Tested on the Supabase Postgres image (PostgreSQL 17, PostGIS 3.3) with 100,000 points: the GiST index served both the radius filter and the nearest-first order, and a call took under 1 ms.
+
+```sql
+create extension if not exists postgis with schema extensions;   -- Supabase: Database → Extensions, or this line
+
+alter table pharmacies
+  add column name_norm text generated always as (public.normalize_search(name)) stored,
+  add column location extensions.geography(Point, 4326);          -- plain Postgres: geography(Point, 4326)
+create index pharmacies_location_gist on pharmacies using gist (location);
+create index pharmacies_name_trgm on pharmacies using gin (name_norm extensions.gin_trgm_ops);
+-- set it as ST_SetSRID(ST_MakePoint(lng, lat), 4326)::geography: LONGITUDE FIRST
+
+create or replace function public.search_nearby(
+  p_query text, p_lng float8, p_lat float8, p_radius_m int default 5000, p_limit int default 20)
+returns table (id bigint, name text, distance_m int)
+language plpgsql stable security invoker
+set search_path = public, extensions, pg_temp
+set plan_cache_mode = force_custom_plan
+as $$
+declare
+  v_n    text := public.normalize_search(left(coalesce(p_query, ''), 100));
+  v_esc  text := replace(replace(replace(v_n, '\', '\\'), '%', '\%'), '_', '\_');
+  v_here geography := ST_SetSRID(ST_MakePoint(p_lng, p_lat), 4326)::geography;   -- longitude first, then latitude
+begin
+  return query
+  select p.id, p.name, round(ST_Distance(p.location, v_here))::int
+  from pharmacies p
+  where p.is_published
+    and ST_DWithin(p.location, v_here, least(greatest(p_radius_m, 100), 50000))   -- meters, capped
+    and (v_n = '' or p.name_norm ilike '%' || v_esc || '%')
+  order by p.location <-> v_here, p.id                                           -- nearest first, uses the GiST index
+  limit least(greatest(coalesce(p_limit, 20), 1), 50);
+end
+$$;
+```
+
+- **Longitude before latitude** in `ST_MakePoint`. Swapped (Cairo's 30.04, 31.24 instead of 31.24, 30.04) puts the point in another place and the test above returned 0 rows. Test with one known address.
+- `geography` measures in meters; `ST_DWithin` + `<->` + `LIMIT` in one query is what uses the index. Add the tenant and visibility filters as in the main RPC.
+- The user's location is personal data: round it in the browser (3 decimals is about 100 m) before sending, don't log it with the query, and don't store it unless the feature needs it. What the law requires is `privacy-legal`'s.
 
 ---
 

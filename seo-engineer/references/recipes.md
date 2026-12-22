@@ -24,21 +24,64 @@ export const baseOpenGraph = (locale: string, brand: string) =>
 
 Everything that allows or blocks crawling reads `IS_PROD`. Never hardcode `Disallow: /` or `index: false` "until launch".
 
+**One URL builder for every public link.** The sitemap protocol wants percent-encoded URLs, and Next.js metadata encodes `canonical`/`languages` through `new URL()`, while `sitemap.ts` writes the string as given. Build them all with one helper so an Arabic slug is spelled the same everywhere:
+
+```ts
+// lib/site.ts (continued). Slugs are stored decoded (قميص-قطن, never %D9%82…) and without ? or #
+export const pathFor = (locale: string, path = '') => `/${locale}${encodeURI(path)}`;   // '/ar/products/%D9%82…'
+export const urlFor = (locale: string, path = '') => SITE_URL + pathFor(locale, path);
+```
+
+Use `urlFor` in the sitemap and in JSON-LD, `pathFor` in `alternates` and links. Then check one Arabic URL with URL Inspection in Search Console.
+
+**One host.** `VERCEL_ENV` is `production` on the project's `*.vercel.app` alias too (Netlify and Railway default domains are the same story), so the whole site can be indexed twice. In production, send the platform's default domain and the `www.`/bare twin to the real host, and leave every other host alone (a Docker or VPS app behind nginx sees an internal `Host` like `app:3000`; redirecting that loops forever and fails health checks):
+
+```ts
+// middleware.ts (on Next.js 16+ the file is proxy.ts and the function is named proxy); merge into the existing one (next-intl etc.)
+import { NextResponse, type NextRequest } from 'next/server';
+import { IS_PROD, SITE_URL } from '@/lib/site';
+
+// Only when the real URL is set: without NEXT_PUBLIC_SITE_URL, SITE_URL is the example.com placeholder
+const CANONICAL_HOST = process.env.NEXT_PUBLIC_SITE_URL ? new URL(SITE_URL).host : '';
+const TWIN = CANONICAL_HOST.startsWith('www.') ? CANONICAL_HOST.slice(4) : `www.${CANONICAL_HOST}`;
+const PLATFORM = /\.(vercel\.app|netlify\.app|up\.railway\.app|onrender\.com|pages\.dev)$/; // add your host's default domain
+const LOCAL_OR_IP = /^(localhost|\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:.]+\])$/i;
+
+export function middleware(req: NextRequest) {
+  // behind a proxy or CDN the public host is in x-forwarded-host (first value if there are several)
+  const host = (req.headers.get('x-forwarded-host') ?? req.headers.get('host') ?? '').split(',')[0].trim().toLowerCase();
+  const name = host.replace(/:\d+$/, '');
+  if (IS_PROD && CANONICAL_HOST && host !== CANONICAL_HOST && !LOCAL_OR_IP.test(name)
+      && (PLATFORM.test(name) || host === TWIN)) {
+    return NextResponse.redirect(new URL(req.nextUrl.pathname + req.nextUrl.search, SITE_URL), 308);
+  }
+  return NextResponse.next();
+}
+```
+
+If a redirect isn't possible (health checks that call the default host, a host that can't run middleware), at least send `X-Robots-Tag: noindex` when the host isn't `CANONICAL_HOST`; some hosts can also redirect the default domain in their domain settings (check current docs). Check: `curl -sI https://<project>.vercel.app/ar` shows a 308 to the real domain, and the server's health check URL still answers 200. Tested with node: `urlFor('ar', '/products/قميص-قطن')` equals what `new URL()` produces for the same path; the host check redirects `myshop.vercel.app` (also when it arrives in `x-forwarded-host`) and `www.` (keeping path and query), and leaves the real host, `app:3000`, `localhost:3000`, `127.0.0.1`, `10.0.0.5:3000` and `[::1]` alone; with `NEXT_PUBLIC_SITE_URL` unset it redirects nothing.
+
 ## 2. robots
 
 ```ts
 // app/robots.ts
 import type { MetadataRoute } from 'next';
-import { IS_PROD, SITE_URL } from '@/lib/site';
+import { IS_PROD, SITE_URL, LOCALES } from '@/lib/site';
+
+// robots rules are prefix matches: '/cart' does NOT block '/ar/cart', so list every locale
+const PRIVATE = ['/admin', '/dashboard', '/cart', '/checkout', '/search'];
+const DISALLOW = ['/api/', ...PRIVATE, ...LOCALES.flatMap((l) => PRIVATE.map((p) => `/${l}${p}`))];
 
 export default function robots(): MetadataRoute.Robots {
   if (!IS_PROD) return { rules: { userAgent: '*', disallow: '/' } }; // previews and staging
   return {
-    rules: { userAgent: '*', allow: '/', disallow: ['/api/', '/admin', '/dashboard', '/cart', '/search'] },
+    rules: { userAgent: '*', allow: '/', disallow: DISALLOW },
     sitemap: `${SITE_URL}/sitemap.xml`,
   };
 }
 ```
+
+A prefix also matches longer paths (`/ar/search` blocks `/ar/search-tips`); if that matters, end the rule with `$` or rename the page. Check one localized private URL: `curl -s https://example.com/robots.txt | grep "/ar/cart"`, and URL Inspection on `/ar/search?q=x` says "Blocked by robots.txt".
 
 Delete any `public/robots.txt` when you add `app/robots.ts` (two sources confuse everyone). Blocking in robots.txt stops crawling, not indexing: to remove a page from results use `noindex` and leave it crawlable.
 
@@ -51,12 +94,37 @@ robots: IS_PROD ? { index: true, follow: true } : { index: false, follow: false 
 
 or a header in `next.config` / middleware: `X-Robots-Tag: noindex` when not production. Some platforms add this to preview URLs already; check the response headers rather than assuming.
 
+### AI crawlers: ask the owner, then write it down
+
+Two separate choices: **appear in AI answers** (ChatGPT search, Perplexity, Claude, Google AI Overviews) and **allow training** on the site's text. Blocking training must not block search.
+
+| User agent / token | What it's for |
+|---|---|
+| `Googlebot` | Google Search, including AI Overviews and AI Mode. Never block it to opt out of AI |
+| `Google-Extended` | a robots token (not a separate crawler): use of the content for Gemini training and grounding; no effect on Search |
+| `GPTBot` | OpenAI training |
+| `OAI-SearchBot` / `ChatGPT-User` | ChatGPT search results / pages a user asks ChatGPT to open |
+| `ClaudeBot` / `Claude-SearchBot` / `Claude-User` | Anthropic training / search / user-requested fetches |
+| `PerplexityBot` / `Perplexity-User` | Perplexity's search index / user-requested fetches |
+| `CCBot` | Common Crawl, a dataset many models train on |
+
+Names and roles change: check each vendor's current crawler docs before relying on this table. "Appear in AI answers, no training":
+
+```ts
+rules: [
+  { userAgent: '*', allow: '/', disallow: DISALLOW },
+  { userAgent: ['GPTBot', 'ClaudeBot', 'Google-Extended', 'CCBot'], disallow: '/' },
+],
+```
+
+A crawler follows only the most specific group that names it, so a bot with its own group ignores the `*` rules (fine here, since it's fully blocked). **Also check the CDN/WAF:** Cloudflare can block AI crawlers by default on newer zones, and bot-fight modes can block search crawlers too, whatever robots.txt says (check the current dashboard settings). Record the choice in the SEO profile (`AI crawlers: search yes, training no`).
+
 ## 3. Sitemap (dynamic, per locale)
 
 ```ts
 // app/sitemap.ts
 import type { MetadataRoute } from 'next';
-import { SITE_URL, LOCALES, DEFAULT_LOCALE } from '@/lib/site';
+import { LOCALES, DEFAULT_LOCALE, urlFor } from '@/lib/site';
 import { getPublishedProducts } from '@/lib/products';
 
 export const revalidate = 3600; // rebuild hourly
@@ -68,8 +136,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // url + alternates only for the locales that really exist; x-default = default locale if present, else the first one
   const entry = (path: string, locales: readonly string[] = LOCALES, lastModified?: Date) => {
     const xDefault = locales.includes(DEFAULT_LOCALE) ? DEFAULT_LOCALE : locales[0];
-    const languages = { ...Object.fromEntries(locales.map((x) => [x, `${SITE_URL}/${x}${path}`])), 'x-default': `${SITE_URL}/${xDefault}${path}` };
-    return locales.map((l) => ({ url: `${SITE_URL}/${l}${path}`, lastModified, alternates: { languages } }));
+    const languages = { ...Object.fromEntries(locales.map((x) => [x, urlFor(x, path)])), 'x-default': urlFor(xDefault, path) };
+    return locales.map((l) => ({ url: urlFor(l, path), lastModified, alternates: { languages } })); // urlFor percent-encodes Arabic slugs (§1)
   };
 
   return [
@@ -124,7 +192,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { cache } from 'react';
 import { getProductBySlug } from '@/lib/products';
-import { baseOpenGraph } from '@/lib/site';
+import { baseOpenGraph, pathFor } from '@/lib/site';
 
 const load = cache(getProductBySlug); // one DB call shared by metadata and the page
 
@@ -138,8 +206,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title: p.name,                                   // template adds " | Brand"
     description: p.summary.slice(0, 155),
     alternates: {
-      canonical: `/${locale}${path}`,                // self canonical, per locale
-      languages: { ...p.availableLocales.reduce((a, l) => ({ ...a, [l]: `/${l}${path}` }), {}), 'x-default': `/${p.availableLocales.includes('ar') ? 'ar' : p.availableLocales[0]}${path}` },
+      canonical: pathFor(locale, path),              // self canonical, per locale, same encoding as the sitemap
+      languages: { ...p.availableLocales.reduce((a, l) => ({ ...a, [l]: pathFor(l, path) }), {}), 'x-default': pathFor(p.availableLocales.includes('ar') ? 'ar' : p.availableLocales[0], path) },
     },
     // a child openGraph/twitter object replaces the parent's whole object: repeat the shared fields
     openGraph: { ...baseOpenGraph(locale, t.seo.brand), title: p.name, description: p.summary, images: [{ url: p.imageUrl, width: 1200, height: 630 }] },
@@ -149,13 +217,15 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function ProductPage({ params }: Props) {
   const { locale, slug } = await params;
   const p = await load(slug, locale);
-  if (!p) notFound();                                 // real 404, not "not found" text with 200
+  if (!p) notFound();                                 // real 404, not "not found" text with 200 (only before streaming starts, see below)
   return (/* <h1>{p.name}</h1> … <ProductJsonLd product={p} /> … <AddToCart id={p.id} /> (client island) */);
 }
 
 export async function generateStaticParams() { /* optional: prebuild popular slugs */ return []; }
 export const revalidate = 300; // ISR
 ```
+
+**Streaming breaks status codes.** Once a response starts streaming (a `loading.tsx` for this route or any segment above it, such as `app/[locale]/loading.tsx`, or the call inside a `<Suspense>`), the 200 is already sent: `notFound()` then gives 200 with an injected `noindex` meta tag, and `redirect()` becomes a client-side redirect instead of a 308. So on routes where the status matters (products, articles, old URLs): no `loading.tsx` for that route or any segment above it, do the lookup and `notFound()` before any `<Suspense>`, put `<Suspense>` only around the slow parts (reviews, related items), and do old → new redirects in `next.config` or middleware (§6), never in the page. Check with curl that a fake slug returns 404 (§9); the behaviour has changed between Next.js versions, so check the current docs for streaming and status codes.
 
 If slugs differ per language (`/ar/products/قميص-قطن` vs `/en/products/cotton-shirt`), store each locale's slug and build `languages` from that, not from the same slug.
 
@@ -178,7 +248,7 @@ export default function Page({ params }) {
 }
 ```
 
-After: remove `'use client'`, fetch with the server client in the page (as in section 4), keep interactive parts (`AddToCart`, image gallery) as small client components that receive data as props. Loading UI moves to `loading.tsx` (skeletons are `speed-engineer`'s).
+After: remove `'use client'`, fetch with the server client in the page (as in section 4), keep interactive parts (`AddToCart`, image gallery) as small client components that receive data as props. Loading UI moves to `loading.tsx` (skeletons are `speed-engineer`'s), except on routes that must return a real 404 or redirect: there use `<Suspense>` around the slow parts only (§4, streaming).
 
 ## 6. Redirects
 
@@ -194,7 +264,7 @@ async redirects() {
 }
 ```
 
-`permanent: false` (307) is for temporary moves only. **`next.config` redirects run before middleware and routes:** when you add a lookup handler for an old path, delete any `next.config` redirect with the same `source`, or it shadows your handler. Old URLs that need a database lookup (`/product?id=123` → `/products/cotton-shirt`) can't be written as a static rule; use a route handler or middleware:
+`permanent: false` (307) is for temporary moves only. Redirects belong here or in middleware/route handlers, not in a page that streams (§4). **`next.config` redirects run before middleware and routes:** when you add a lookup handler for an old path, delete any `next.config` redirect with the same `source`, or it shadows your handler. Old URLs that need a database lookup (`/product?id=123` → `/products/cotton-shirt`) can't be written as a static rule; use a route handler or middleware:
 
 ```ts
 // app/product/route.ts  (old URL: /product?id=123)
@@ -248,5 +318,7 @@ curl -s https://example.com/robots.txt
 curl -s https://example.com/sitemap.xml | head -40
 curl -s https://example.com/ar/products/x | grep -o -i -E "<title>[^<]*|rel=\"canonical\"[^>]*|hreflang=\"[^\"]*\"[^>]*|<h1[^>]*>[^<]*"
 curl -sI "https://example.com/product?id=123"    # expect one 301/308 to the new URL
-curl -s -o /dev/null -w "%{http_code}\n" https://example.com/products/does-not-exist   # expect 404
+curl -s -o /dev/null -w "%{http_code}\n" https://example.com/ar/products/does-not-exist   # expect 404, not 200
+curl -sI https://myshop.vercel.app/ar | grep -i -E "^HTTP|location"   # the platform's default host: 308 to the real domain
+curl -s https://example.com/robots.txt | grep -E "/ar/(cart|search)"  # localized private paths are blocked
 ```

@@ -120,7 +120,7 @@ Short rules here; recipes, comparisons and commands are in the references. **Rea
 - Know the platform's limits before choosing it (function timeout, body size, no websockets, sleeping free tiers, egress cost) and say which ones affect this app.
 - Put the decision in an ADR (with `system-designer`'s template if installed) when it's hard to reverse.
 
-**Verify:** the chosen host can run every part of the app: web, API, workers, cron, websockets, file storage, database.
+**Verify:** the chosen host can run every part of the app: web, API, workers, cron, websockets, file storage, database. Serverless functions run in the database's region (set it explicitly: Vercel's default region is in the US, check the current docs), confirmed by timing a trivial query from a deployed function.
 
 ### 2. Packaging: build once, run anywhere
 
@@ -167,12 +167,13 @@ Short rules here; recipes, comparisons and commands are in the references. **Rea
 - HTTPS everywhere with automatic renewal (the platform does it; on a VPS use **Caddy** (automatic) or Nginx + Certbot with a renewal timer). HTTP → HTTPS redirect, one canonical host (`www` or apex), HSTS once HTTPS is stable.
 - On a VPS: a reverse proxy (Caddy/Nginx) in front of the app, the app listening only on localhost or the Docker network, gzip/brotli, upload size limit that matches the app's, real client IP forwarded (and trusted only from the proxy). **When the app is down or in planned maintenance, the proxy serves a static bilingual (Arabic/English) 503 page with `Retry-After`**, not a raw 502 ([references/recipes.md](references/recipes.md) section 5b).
 - Cloudflare (or another CDN/DNS) optional: DNS, caching static assets, DDoS protection. Make sure SSL mode is "Full (strict)" and the origin isn't reachable around it if you rely on it for protection.
+- **The CDN caches only hashed static assets and truly public pages.** A "Cache Everything" rule on HTML or `/api/*` serves one customer's account page (name, phone, address) to the next visitors. Cache rules bypass the cache for `/api/*`, logged-in paths, any request carrying the session cookie and any response with `Set-Cookie`; the app sends `Cache-Control: private, no-store` on per-user responses.
 - Sending email from the domain: SPF, DKIM and DMARC records, using a sending provider (Resend, Postmark, SES, SendGrid), not the app server.
 - Lower DNS TTL a day before a migration; keep the old server running until traffic has moved.
 - **The domain can't lapse or be taken:** registered in the business's own account, auto-renew on with a card that won't expire first, registrar lock and 2FA on, the expiry date in the runbook with a 30-day reminder (owner's checklist in [references/owner-accounts.md](references/owner-accounts.md) section 1).
 - **No dangling DNS:** when a project, bucket or server is deleted, delete its DNS record in the same step; review all records twice a year and remove any pointing at a service the business no longer owns (else anyone can claim the target and serve pages on your subdomain: subdomain takeover; [references/recipes.md](references/recipes.md) section 9).
 
-**Verify:** `https://` loads with a valid certificate on every hostname, `http://` and the non-canonical host redirect, certificate renewal is automatic, email passes SPF/DKIM/DMARC (mail-tester or the provider's check).
+**Verify:** `https://` loads with a valid certificate on every hostname, `http://` and the non-canonical host redirect, `curl -sI` on an account page and an API route shows `cf-cache-status: BYPASS` or `DYNAMIC` (never `HIT`), even with a session cookie, certificate renewal is automatic, email passes SPF/DKIM/DMARC (mail-tester or the provider's check).
 
 ### 5. The server itself (VPS only)
 

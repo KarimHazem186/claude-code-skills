@@ -83,6 +83,23 @@ export async function createOrder(formData: FormData) {
 
 If the call must stay inside the `try` (a helper deep inside that calls `notFound()`), call `unstable_rethrow(err)` from `next/navigation` as the first line of the `catch`. Recent Next.js docs list it (marked unstable); check that your installed version exports it. Don't import `isRedirectError` from Next.js internal paths: they move between versions. `quality-check.mjs` flags the swallowed case as `redirect-in-try`.
 
+### Async effects that race (React)
+
+A `useEffect` that fetches on every filter or search change, with no cancellation, lets an older response arrive last and overwrite the newer one: the list shows results for the wrong filter.
+
+```tsx
+useEffect(() => {
+  const ctrl = new AbortController();
+  fetch(`/api/products?q=${encodeURIComponent(q)}`, { signal: ctrl.signal })
+    .then((r) => r.json())
+    .then(setItems)
+    .catch((err) => { if (err.name !== 'AbortError') setError(err); });
+  return () => ctrl.abort();   // the previous request is cancelled when q changes
+}, [q]);
+```
+
+Better still, use the data library the project already has (React Query, SWR) or a Server Component, which handle this. Values computed from props or state are derived during render, not copied into state by an effect. An `eslint-disable react-hooks/exhaustive-deps` needs a comment saying why.
+
 The text users see is `ux-designer`'s; what must not be logged (tokens, passwords, personal data) is `security-engineer`'s.
 
 ## 7. When the user asks for a full rewrite

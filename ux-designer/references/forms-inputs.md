@@ -84,6 +84,66 @@ export async function updateProfile(_prev: State, formData: FormData): Promise<S
 
 ---
 
+## 1b. Leaving a form with unsaved changes
+
+**What goes wrong:** a user fills a 15-field product form, taps a sidebar link by mistake and loses everything. `beforeunload` alone covers only reload, tab close and links to other sites. Next.js App Router has no global navigation guard, so a `<Link>` click leaves silently unless you add one (newer versions may let a single `<Link>` cancel its own navigation; check current Next.js docs). The guard below also covers links the form doesn't own.
+
+Two layers, both only while the form is dirty:
+
+```tsx
+// lib/use-unsaved-guard.ts
+'use client';
+import { useEffect } from 'react';
+
+// askLeave opens the design-system dialog and calls go() if the user picks "Leave".
+export function useUnsavedGuard(dirty: boolean, askLeave: (go: () => void) => void, push: (href: string) => void) {
+  useEffect(() => {
+    if (!dirty) return;
+    const onUnload = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; }; // reload, close, other sites
+    const onClick = (e: MouseEvent) => {                                                      // in-app links
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
+      if (!a || a.target === '_blank' || a.hasAttribute('download')) return;
+      const url = new URL(a.href, location.href);
+      if (url.origin !== location.origin) return;                 // beforeunload handles it
+      if (url.pathname === location.pathname && url.search === location.search) return; // same page / #hash
+      e.preventDefault(); e.stopPropagation();                    // capture phase: runs before Next's <Link>
+      askLeave(() => push(url.pathname + url.search + url.hash));
+    };
+    window.addEventListener('beforeunload', onUnload);
+    document.addEventListener('click', onClick, true);
+    return () => { window.removeEventListener('beforeunload', onUnload); document.removeEventListener('click', onClick, true); };
+  }, [dirty, askLeave, push]);
+}
+// usage: useUnsavedGuard(form.formState.isDirty && !submitting, openLeaveDialog, router.push)
+```
+
+- Turn the guard off once the save succeeds (before redirecting), or the user is asked about their own submit.
+- Buttons that call `router.push()` themselves (Cancel, a wizard's Back) check `dirty` and ask first; the click guard only sees `<a>` links.
+- The browser's Back button can't be blocked reliably. For long forms (more than a few fields, or minutes of typing) also **autosave a draft**:
+
+```ts
+// lib/form-draft.ts  — key per user and form; never store passwords, card fields or files
+const keyOf = (userId: string, form: string) => `draft:${userId}:${form}`;
+export const saveDraft = (userId: string, form: string, values: Record<string, unknown>) =>
+  localStorage.setItem(keyOf(userId, form), JSON.stringify({ at: Date.now(), values }));   // call debounced, ~1 s
+export function loadDraft(userId: string, form: string, maxAgeMs = 7 * 24 * 3600e3) {
+  try {
+    const d = JSON.parse(localStorage.getItem(keyOf(userId, form)) ?? 'null');
+    return d && Date.now() - d.at < maxAgeMs ? d : null;          // old drafts are ignored
+  } catch { return null; }
+}
+export const clearDraft = (userId: string, form: string) => localStorage.removeItem(keyOf(userId, form));
+export const clearAllDrafts = () =>                                // call on logout (shared computers)
+  Object.keys(localStorage).filter((k) => k.startsWith('draft:')).forEach((k) => localStorage.removeItem(k));
+```
+
+  On return show "You have an unsaved draft from {time}. Restore / Discard", never restore silently over data loaded from the server. Clear the draft on a successful submit and on logout. Editing an existing record: key the draft by record id too (`product-form:42`).
+
+Tested with node (types stripped, browser objects mocked): an internal link is stopped and opened after "Leave"; links to other sites, same-page `#hash`, `target="_blank"` and Ctrl/⌘-clicks pass through; `beforeunload` is set and removed with the guard; drafts older than 7 days or with broken JSON are ignored; `clearAllDrafts` keeps other keys.
+
+---
+
 ## 2. Normalize before validating
 
 People type the same value many ways. Normalize, then validate, on both sides (the schema's `transform` does it once for both).
@@ -267,7 +327,7 @@ where created_at >= ($1::date::timestamp at time zone 'Africa/Cairo')
 - On submit with errors, focus the first invalid field (react-hook-form: `shouldFocusError`, default true). For long forms add a short summary at the top linking to each field.
 - Validate on blur and on submit; once a field has shown an error, re-validate it on change so the error disappears as soon as it's fixed.
 - Hints ("Egyptian mobile, 11 digits") go under the field **before** the user makes a mistake.
-- Never clear the form on error. Never disable the submit button just because the form is invalid (users can't tell why); let them submit and show what's wrong.
+- Never clear the form on error. Never disable the submit button just because the form is invalid (`disabled={!isValid}`, `disabled={!formState.isValid}`, a common AI pattern): users can't tell why it's grey, screen readers skip it, and no field error ever shows. Keep it enabled, validate on submit and move focus to the first error. Disable it only while the request is pending or during a 429 countdown (ux-lint flags this as `submit-disabled-until-valid`).
 
 ---
 
@@ -339,6 +399,16 @@ export async function toUiError(res: Response | null): Promise<UiError> {
 - **403:** a real page: "You don't have access to this. Ask the owner/admin." Never a blank screen or a redirect loop.
 - **Offline / network error:** "You're offline. We'll keep your changes." + retry; don't wipe the form.
 - **5xx / unknown:** a short apology + retry + a reference ID if the backend logs one; details go to the server logs, not the screen.
+- **409 / "changed since you opened it"** (two staff edit the same product; the version check itself is `admin-dashboard`'s and `system-designer`'s): never overwrite silently. Keep the user's edits in the form and show "This was changed by {name} at {time}. Review changes / Keep mine"; "Review" shows their value next to the saved one per changed field, "Keep mine" re-submits with the new version. If the server has no version check, say so rather than faking one in the UI.
+
+**Optimistic updates** (a checkbox or toggle flips before the server answers, React 19 `useOptimistic`, TanStack Query `onMutate`):
+
+**What goes wrong:** "mark as done" flips at once, the server rejects it (RLS, 403, 409), and the box stays checked, so the user thinks it saved.
+
+- Use them only for cheap, reversible actions (toggle, like, reorder, rename). Never for payments, deletes, stock or anything that sends a message.
+- Every optimistic change **rolls back on any error** and says what failed with Retry ("Couldn't mark 'Order 1042' as done. Retry"), using the same error mapping as above.
+- No success toast until the server confirms. `useOptimistic` returns to the real state by itself when the action ends, so the real state must come from the server's answer (not from the optimistic value).
+- Test it by blocking the request in DevTools (offline, or a 403): the UI must end up showing the server's state.
 
 ---
 
@@ -349,7 +419,8 @@ export async function toUiError(res: Response | null): Promise<UiError> {
 - [ ] Digits, spaces and direction characters normalized on both sides
 - [ ] Phone field: "Egypt only" said in the hint, or a country picker (default EG) with E.164 storage
 - [ ] Errors next to fields, translated, `aria-invalid` + `aria-describedby`, focus to first error
-- [ ] Input kept after any error (client or server); unsaved-changes warning on long forms
-- [ ] Submit shows progress and blocks double submit
+- [ ] Input kept after any error (client or server); unsaved-changes guard for reload and in-app links, draft autosave on long forms (§1b)
+- [ ] Submit shows progress and blocks double submit; not disabled just because the form is invalid
+- [ ] 409 keeps the user's edits and offers Review / Keep mine; optimistic changes roll back on error
 - [ ] 429 / 401 / 403 / 413 / offline each produce a clear, translated message
 - [ ] Auth messages don't reveal which accounts exist

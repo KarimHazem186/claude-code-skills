@@ -76,6 +76,14 @@ returning id;   -- 0 rows → already delivered (return 200, no-op) or not allow
 - `expo-secure-store` uses iOS Keychain / Android Keystore-backed storage. Use it for refresh/access tokens and small secrets the user owns.
 - Historically iOS rejected SecureStore values above about 2 KB; sessions (e.g. a Supabase session JSON) can be bigger. Options: store only the refresh token in SecureStore, or store the session encrypted in AsyncStorage with the encryption key in SecureStore (Supabase has shown this pattern; **check the current Supabase React Native guide**).
 - Plain `AsyncStorage.setItem('token', …)` is readable on rooted/jailbroken devices and in backups: not for tokens.
+- **Supabase session refresh while backgrounded:** in React Native the client can't tell when the app is in the background, so sessions expire or refresh at the wrong time. Add the documented listener once (e.g. in `lib/supabase.ts`):
+
+  ```ts
+  import { AppState } from 'react-native';
+  AppState.addEventListener('change', (state) => {
+    if (state === 'active') supabase.auth.startAutoRefresh(); else supabase.auth.stopAutoRefresh();
+  });
+  ```
 - Clear tokens, cached user data and the push token on logout. Never `console.log` tokens (logs end up in crash reports and device logs).
 - Biometric unlock (`expo-local-authentication`) protects opening the app; it doesn't replace server auth.
 
@@ -97,6 +105,7 @@ returning id;   -- 0 rows → already delivered (return 200, no-op) or not allow
 ## 6. Keyboard and safe areas
 
 - Wrap the app in `SafeAreaProvider`; use `SafeAreaView` (from `react-native-safe-area-context`) or `useSafeAreaInsets` per screen; test on a notched iPhone, an Android with gesture navigation and one with buttons.
+- **Edge-to-edge on Android:** apps targeting Android 15+ draw behind the status and navigation bars, newer Android versions remove the opt-out, and recent Expo SDKs turn edge-to-edge on by default. After an SDK or target-API bump, check every fixed bottom element (tab bar, "Checkout" button, FAB, bottom sheet) with 3-button navigation and with gesture navigation; pad it with `useSafeAreaInsets().bottom`.
 - Forms: `KeyboardAvoidingView` (`behavior="padding"` on iOS; check Android `softwareKeyboardLayoutMode`) or `react-native-keyboard-controller`; the submit button and the focused input must stay visible; `keyboardShouldPersistTaps="handled"` on scroll views with buttons.
 - Correct `keyboardType`, `autoComplete`, `textContentType` (OTP autofill), `returnKeyType` per field. Form rules and messages are `ux-designer`'s.
 - **OTP autofill from SMS:** iOS offers the code above the keyboard with `textContentType="oneTimeCode"`, no extra code. On Android, try `autoComplete="sms-otp"` first (it depends on the phone's autofill service). For reliable Android autofill use Google's **SMS User Consent API** (shows a one-tap "allow" prompt, no app hash, and works with the same SMS that ends in `@example.com #123456` for the website) or the **SMS Retriever API** (no prompt, but the SMS must carry an 11-character hash of your app; with Play App Signing the release hash comes from Google's signing key, so debug and release hashes differ; check the current format). Both need native code: in Expo that means a config plugin or a community library in a development build (check the current library and that it supports your SDK). Never request `READ_SMS`/`RECEIVE_SMS` for this: Google Play allows SMS permissions only for default SMS apps and a few exceptions (check the current policy). Both APIs need Google Play services, so on Huawei phones the user types the code; that must still work.
@@ -107,6 +116,16 @@ returning id;   -- 0 rows → already delivered (return 200, no-op) or not allow
 - Expo config can declare RTL support (`extra.supportsRTL` / `expo-localization` plugin options; check current docs for your SDK).
 - Use `start`/`end` (`marginStart`, `paddingEnd`, `textAlign: 'auto'`) instead of left/right; flip directional icons (back arrows) with `I18nManager.isRTL`; numbers, phone numbers and code stay LTR inside Arabic text.
 - Test both directions on both platforms: iOS and Android differ in some RTL behaviours (text input alignment, `row-reverse` interplay).
+
+## 7b. Accessibility and large text
+
+**What goes wrong:** an older user with the phone's largest font gets cut-off Arabic buttons and can't reach "Confirm"; icon-only buttons are read as just "button" by TalkBack.
+
+- Icon-only buttons get a translated `accessibilityLabel` and `accessibilityRole="button"` (and `accessibilityState={{ disabled }}` when disabled); images that carry meaning get a label, decorative ones `accessible={false}`.
+- **Large text:** test at the largest system font size on Android and iOS. Layouts grow instead of clipping (no fixed heights on text rows, `flexWrap`, scrollable screens). Cap scaling only on fixed-size UI (a tab bar label, a badge) with `maxFontSizeMultiplier` (e.g. 1.3); never `allowFontScaling={false}` app-wide.
+- Touch targets at least ~44–48 pt (`hitSlop` for small icons).
+- Do one **TalkBack** (Android) and **VoiceOver** (iOS) pass of the main flow: every control is announced with a name, the order makes sense, and errors are announced (`AccessibilityInfo.announceForAccessibility`).
+- Wording and contrast rules are `ux-designer`'s; you apply them in RN.
 
 ## 8. "Works on Android, not iOS" (and the reverse)
 

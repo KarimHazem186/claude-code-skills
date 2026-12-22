@@ -19,6 +19,11 @@ Ask the user for the time the bug happened (and their time zone: servers log in 
 | **Browser** | Console errors; Network tab → the failing request → status, response body, request payload; "Disable cache" checked |
 | **Error tracking** | Sentry (or similar): the issue, first seen, release/commit, breadcrumbs, user count |
 
+### When production hides the error text
+
+- **"Application error: a client-side exception has occurred"** (Next.js) or a minified stack like `a.b is not a function at 812-3f….js:1`: the real error is in the browser. Get the console from the device that fails (Android: USB remote debugging via `chrome://inspect`; iPhone: Safari Web Inspector on a Mac; otherwise a screen recording of DevTools), or from error tracking with **source maps uploaded for that exact release** so stacks point to file and line. Upload maps to the tracker and keep them off the public site (`productionBrowserSourceMaps` stays off, or delete `.map` files after upload; check the tool's current docs).
+- **A Server Component error page shows only a `digest`** (a short hash): production hides the message from visitors on purpose. Search the server logs for that digest (`grep -n "<digest>" app.log`, the platform's log search); the same log entry has the real error and stack.
+
 Useful filters: `grep -n "Error\|TypeError\|undefined\| 500 " app.log | tail -50`; count by status in nginx: `awk '{print $9}' access.log | sort | uniq -c`.
 
 Env changes on a VPS: values in a `.env` file that Next.js reads at startup need the process restarted; values kept in the PM2 process list need `pm2 restart <app> --update-env` (a plain restart or reload can keep the old env; check `pm2 --help` for your version). On Vercel and similar platforms, a changed env var needs a redeploy.
@@ -77,6 +82,8 @@ ROLLBACK;
 3. **Config and env:** diffs in `.env.example`, `next.config.*`, `Dockerfile`, compose, nginx, CI files; env vars added/renamed in code (`git diff <good> <bad> | grep process.env`).
 4. **Dependencies:** `package.json` and lockfile diff (a minor bump of Next.js or an ORM can change behavior).
 5. **Data and settings:** a product imported, a setting changed in the admin, a migration run: ask the user, check `updated_at` on the rows involved.
+6. **Outside the app:** when no deploy or data change matches the start time ("payments fail since this morning, we deployed nothing"), check these before bisecting git: the provider's status page; its dashboard for balance (SMS credit), quota or `429` rate limits (AI APIs), an expired key, token or OAuth refresh token, an API version notice or retirement, a webhook secret rotated on their side; certificate and domain expiry; DNS changes. Error codes in the log (`401`, `402`, `429`, `invalid_grant`, `certificate has expired`) usually name the provider. `devops-engineer` keeps the project's "things that expire" list.
+   - "Can't reach database server" (or `ENETUNREACH`) only from CI or an IPv4-only host, while the app itself connects: Supabase's direct database host is IPv6-only unless the project has the IPv4 add-on, so that job needs the session pooler string instead (`devops-engineer` owns which connection string goes where).
 
 ### git bisect (local only, needs a reliable reproduction)
 

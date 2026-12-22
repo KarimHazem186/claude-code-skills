@@ -103,6 +103,7 @@ Short rules here. Refactoring recipes are in [references/refactoring.md](referen
 - Group by feature when the app has more than a handful of screens (`features/orders/{components,server,lib}`), not one giant `components/` and `utils/`.
 - Next.js: server-only code in files marked `import 'server-only'`; `"use client"` only on the leaf components that need state or events, not whole pages.
 - **Size signals, not laws:** a file over ~400 lines or a function over ~60 lines, a component with 8+ `useState`, or props drilled 3+ levels deep usually hides 2–3 jobs. Split by job, not by line count.
+- **No import cycles, no barrel `index.ts` in app code** (import from the file): cycles break only in the production build, and a barrel imported by a client component can pull server code into the bundle ([references/cleanup.md](references/cleanup.md) section 5).
 - Respect the architecture `system-designer` chose; this skill keeps code organized inside it.
 - **Multi-tenant without RLS, at any level:** a lint rule lets only `src/platform/**` import the unscoped DB client, and a CI script fails on `$queryRawUnsafe` anywhere or raw SQL outside one reviewed folder ([references/conventions.md](references/conventions.md) section 3).
 
@@ -128,7 +129,7 @@ Short rules here. Refactoring recipes are in [references/refactoring.md](referen
 - `strict: true` at Standard and up. On an existing project, turn it on **staged** (per folder, or fix errors in batches), never with a pile of `// @ts-ignore`.
 - **Validate at the boundaries** (request bodies, form data, external APIs, `JSON.parse`, env) with zod/valibot and infer the type from the schema; inside the app, trust the types.
 - No `any` in new code (`unknown` + narrowing); no `as` to silence an error; no `!` on values that can really be null. Each remaining one has a comment saying why.
-- One shared type for each API contract, imported by both server and client; generated DB types (Prisma, Supabase) instead of hand-written copies.
+- One shared type for each API contract, imported by both server and client; generated DB types (Prisma, Supabase) instead of hand-written copies, **regenerated in the same change as each migration** (`supabase gen types`, `prisma generate`); at Standard, CI regenerates them and fails on a diff, or `tsc` passes against the old columns.
 
 **Verify:** `tsc --noEmit` passes; the count of `any`/`as any`/`@ts-ignore` went down, not up.
 
@@ -139,6 +140,7 @@ Short rules here. Refactoring recipes are in [references/refactoring.md](referen
 **Do:**
 - **No empty `catch`, no `catch` that only `console.log`s and continues as if it worked.** Either handle it (retry, fallback, show an error state) or let it propagate to a boundary that does.
 - Every promise is awaited or explicitly handled; no floating promises (`@typescript-eslint/no-floating-promises` at Standard).
+- **Fetching in a React effect cancels the old request** (`AbortController` or an ignore flag), or better uses the project's data library or a Server Component; otherwise an older response overwrites the newer one. Derive values during render, not in an effect ([references/refactoring.md](references/refactoring.md) section 6).
 - **Next.js `redirect()`/`notFound()` go after the try/catch**, never inside it: they work by throwing, so the catch swallows them and a saved form shows an error ([references/refactoring.md](references/refactoring.md) section 6).
 - Known failures are typed (`NotFoundError`, a `{ ok: false, error }` result); unknown ones go to one logger/error tracker with context.
 - Separate what's logged (details for developers) from what users see. The user-facing wording belongs to `ux-designer`; keeping secrets and personal data out of logs belongs to `security-engineer`.

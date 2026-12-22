@@ -1,6 +1,6 @@
 # Time zones, DST, working hours, holidays, Ramadan and the slot algorithm
 
-Read this before writing or reviewing anything that turns a date and a time into an instant, builds the list of free slots, checks working hours, minimum notice or the booking horizon, handles holidays or Ramadan hours, or migrates booking times away from `timestamp without time zone` or a fixed offset. Library APIs change: check current docs (`date-fns-tz`, Luxon, Temporal; checked 2026-12).
+Read this before writing or reviewing anything that turns a date and a time into an instant, builds the list of free slots, checks working hours, minimum notice or the booking horizon, handles holidays or Ramadan hours, builds a recurring series, or migrates booking times away from `timestamp without time zone` or a fixed offset. Library APIs change: check current docs (`date-fns-tz`, Luxon, Temporal; checked 2026-12).
 
 ---
 
@@ -75,7 +75,7 @@ export async function getAvailability(db, { resourceIds, serviceId, from, to }) 
       }
     }
   }
-  return slots;   // "any available" = group by startsAt; the booking picks a free resource and the constraint decides
+  return slots;   // "any available" = group by startsAt; the booking tries each free resource in turn (book_slot, no-double-booking-and-states.md §3) and the constraint decides
 }
 ```
 
@@ -175,3 +175,77 @@ end $$;
 Minimum nights, a cleaning fee, a deposit and per-person extras are owner settings added on top in the same function; holds and deposits follow the usual hold flow (no-double-booking-and-states.md). A resource rented by the night is booked through `stays` only: its EXCLUDE doesn't see the hourly `bookings` table, so one resource never takes both kinds.
 
 Tested on Postgres 16 and node (2026-12): 2025-04-24 → 04-26 and 2025-10-30 → 11-01 → 2 nights each (the ms version gives 1 and 3); a season of 1,500.00 with Thursday and Friday nights at 2,000.00: Wed 2026-06-24 → Sat 06-27 → 5,500.00 with 3 `stay_nights` summing to it; Mon 06-29 → Thu 07-02 across a season change (2,500.00 from 07-01) → 1,500 + 1,500 + 2,500; Thu 2026-04-23 → Sun 04-26 across the April DST change, session time zone Cairo → 3 nights, 5,500.00; the June stay priced the same with the session time zone set to Los Angeles; a night with no rate → refused; an overlapping rate row → refused; an overlapping stay → `23P01`; a stay arriving on another's check-out day → accepted; check-out = check-in → refused.
+
+## 8. Recurring bookings (every Tuesday at 20:00 for 3 months)
+
+A weekly pitch slot, weekly tutoring or therapy. AI builds the series as `starts_at + n * 7 * 86_400_000` ms, so every occurrence after the late-April or late-October clock change is an hour off; or it inserts the occurrences one by one, so a clash in week 5 leaves half a series and the customer is never told. Store the **rule as wall-clock time**, build each occurrence from **its own Cairo date + that time**, show the result before anything is booked, then book all chosen dates in one transaction.
+
+```sql
+create table booking_series (
+  id           bigint generated always as identity primary key,
+  resource_id  bigint not null references resources,
+  service_id   bigint not null references services,
+  customer_id  uuid not null,
+  weekday      smallint not null check (weekday between 0 and 6),   -- 0 = Sunday, as in §1
+  local_time   time not null,                                       -- 20:00 Cairo wall clock, never an instant
+  first_date   date not null,
+  last_date    date not null check (last_date >= first_date),
+  created_at   timestamptz not null default now()
+);
+alter table bookings add column series_id bigint references booking_series;
+-- each occurrence = its own Cairo date + the wall-clock time, converted per date (so 20:00 stays 20:00 across DST)
+create or replace function series_preview(p_series bigint)
+returns table (local_date date, starts_at timestamptz, state text) language sql stable set search_path = public as $$
+  with o as (
+    select d::date as local_date, (d::date + s.local_time) at time zone 'Africa/Cairo' as starts_at,
+           s.resource_id, v.duration_min, v.buffer_before_min, v.buffer_after_min
+      from booking_series s join services v on v.id = s.service_id,
+           generate_series(s.first_date::timestamp, s.last_date::timestamp, interval '1 day') d
+     where s.id = p_series and extract(dow from d) = s.weekday)
+  select o.local_date, o.starts_at,
+         case when not slot_is_open(o.resource_id, o.starts_at, o.starts_at + make_interval(mins => o.duration_min)) then 'closed'
+              when exists (select 1 from bookings b
+                            where b.resource_id = o.resource_id and b.status in ('held','confirmed')
+                              and not (b.status = 'held' and b.expires_at < now())
+                              and b.blocked && tstzrange(o.starts_at - make_interval(mins => o.buffer_before_min),
+                                                         o.starts_at + make_interval(mins => o.duration_min + o.buffer_after_min), '[)'))
+              then 'taken' else 'free' end
+    from o order by o.local_date
+$$;
+
+-- books every date except the ones the customer chose to skip, all in one transaction
+create or replace function book_series(p_series bigint, p_skip date[] default '{}')
+returns int language plpgsql set search_path = public as $$
+declare s booking_series; v services; o record; n int := 0;
+begin
+  select * into s from booking_series where id = p_series;
+  select * into v from services where id = s.service_id and active;
+  if not found then raise exception 'unknown service' using errcode = '22023'; end if;
+  for o in select * from series_preview(p_series) loop
+    continue when o.local_date = any(p_skip);
+    if o.state <> 'free' then                              -- changed since the preview: nothing is booked, preview again
+      raise exception 'date % is %', o.local_date, o.state using errcode = '23P01';
+    end if;
+    update bookings set status = 'expired'                -- stale holds stop blocking, as in book_slot
+     where resource_id = s.resource_id and status = 'held' and expires_at < now()
+       and blocked && tstzrange(o.starts_at - make_interval(mins => v.buffer_before_min),
+                                o.starts_at + make_interval(mins => v.duration_min + v.buffer_after_min), '[)');
+    insert into bookings (resource_id, service_id, customer_id, starts_at, ends_at, blocked, status, series_id,
+                          service_name, duration_min, price_piasters)
+    values (s.resource_id, s.service_id, s.customer_id, o.starts_at, o.starts_at + make_interval(mins => v.duration_min),
+            tstzrange(o.starts_at - make_interval(mins => v.buffer_before_min),
+                      o.starts_at + make_interval(mins => v.duration_min + v.buffer_after_min), '[)'),
+            'confirmed', p_series, v.name, v.duration_min, v.price_piasters);
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+revoke execute on function book_series(bigint, date[]) from public, anon, authenticated;   -- called by the server after checks
+```
+
+- **Show the preview first:** every date with `free`, `taken` or `closed` (a holiday or closure inside the series is listed, never silently booked or skipped). The customer or staff pick per clashing date: skip it, or book another time for that date as a normal booking. Then `book_series(id, skipped_dates)` books the rest; if a date was taken since the preview, nothing is booked and the preview is shown again.
+- Reminders, deposits and the cap: each occurrence is a normal booking (reminders per occurrence; a deposit, if any, is the owner's choice per series). The per-customer cap (no-double-booking-and-states.md §6) is for one-off bookings; a series is created by staff or for a customer the owner allows.
+- **Cancel "this one"** = the normal conditional cancel of that booking. **"This and following"** = `update bookings set status = 'cancelled', … where series_id = $1 and starts_at >= $2 and status in ('held','confirmed')`, then `last_date` = the day before, in one transaction. "Move all following to 21:00" = cancel the following ones and create a new series from that date.
+- `slot_is_open` is the hours check from no-double-booking-and-states.md §3.
+
+Tested on Postgres 16 (2026-12): Thursday 20:00 Cairo gives `18:00Z` on 2026-04-23 and `17:00Z` on 2026-04-30 (and `17:00Z` on 2026-10-29, `18:00Z` on 2026-11-05); a 2027 series with a holiday and a taken date previewed both, `book_series` without skips booked nothing, with both skipped booked 4 dates all at 20:00 Cairo; "this and following" cancelled the last 2; a series over another customer's expired hold expired it and booked all 3 dates.

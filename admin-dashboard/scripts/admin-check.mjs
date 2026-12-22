@@ -2,7 +2,7 @@
 // admin-check.mjs: part of the admin-dashboard skill.
 // READ-ONLY. Scans a JS/TS project (Next.js, Express/Nest, Prisma, Mongoose, Supabase) for back-office
 // mistakes AI-written code often has: admin API routes / server actions / pages with no server-side
-// session + role check, admin pages protected only by a client-side check, role or isAdmin taken from
+// session + role check ("dashboard"/"manage" routes only as a Low question), admin pages protected only by a client-side check, role or isAdmin taken from
 // the request, request bodies spread into user updates (role escalation), admin endpoints returning
 // password hashes / tokens / OTPs, hard deletes of orders / invoices / payments, admin mutations with no
 // audit-log write, audit logs that can be edited or deleted, unpaginated admin lists, admin pages
@@ -79,7 +79,12 @@ function chainFrom(src, idx) {
 }
 
 // ------------------------------------------------------------------ classify files
-const ADMIN_PATH = /(^|\/)(\(admin\)|admin|admins|dashboard|staff|backoffice|back-office|back_office|manage|management|cms)(\/|\.|-|_|$)/i;
+const ADMIN_PATH = /(^|\/)(\(admin\)|admin|admins|staff|backoffice|back-office|back_office|management|cms)(\/|\.|-|_|$)/i;
+// "dashboard" and "manage" are also customer areas in most SaaS templates (app/dashboard, account/manage-subscription):
+// treated as admin only when the file shows staff intent (a role comparison, a refund, a write to products/prices/stock/
+// settings/roles); otherwise a route with no session check at all is High (no auth), and one with a session check but no
+// role check is Low "check: customer or staff area?" when the project has staff roles.
+const MAYBE_ADMIN_PATH = /(^|\/)(dashboard|manage)(\/|\.|-|_|$)/i;
 const LOGIN_PATH = /(^|\/)(login|signin|sign-in|logout|signout|auth|forgot|reset|verify|2fa|mfa)(\/|\.|$)/i;
 const isClient = (src) => /^\s*(['"])use client\1/m.test(src.slice(0, 400));
 const isServerActionFile = (src) => /^\s*(['"])use server\1/m.test(src.slice(0, 400));
@@ -96,6 +101,10 @@ const hasGuard = (src) => GUARD_CALL.test(src) || (SESSION_GET.test(src) && ROLE
 const DATA_ACCESS = /\b(prisma|db|tx|knex|sql|pool|supabase|client)\s*\.\s*\w+|\bfrom\s*\(\s*['"`]\w+['"`]\s*\)|\b[A-Z]\w*\.(find|findOne|findById|aggregate|countDocuments)\s*\(|\bfetch\s*\(/;
 
 const adminFiles = code.filter((c) => ADMIN_PATH.test(c.r) && !LOGIN_PATH.test(c.r));
+const hasRoleModel = /\b(role|isAdmin|is_admin)\b/.test(prismaSrc)
+  || sqlFiles.some(({ src }) => /\b(role|is_admin)\b|create\s+table\s+(if\s+not\s+exists\s+)?[\w."]*staff\b/i.test(src))
+  || code.some((c) => /\b(ROLES|requireRole|requirePermission|requireAdmin|requireStaff)\b/.test(c.src));
+const maybeAdminFiles = hasRoleModel ? code.filter((c) => !ADMIN_PATH.test(c.r) && MAYBE_ADMIN_PATH.test(c.r) && !LOGIN_PATH.test(c.r)) : [];
 // Express/Nest: admin routers protected where they're mounted, e.g. app.use('/admin', requireAdmin, adminRouter)
 const mountGuarded = code.some((c) => /\.use\s*\(\s*['"`]\/(api\/)?(admin|staff|dashboard|backoffice)[^'"`]*['"`]\s*,\s*(?!require\s*\()[\w.]*(require|auth|guard|protect|ensure|verify|check|authorize|isAdmin|isStaff)\w*(\s*\([^)]*\))?\s*,/i.test(c.src));
 // layouts with a server-side guard, by directory (pages under them get partial credit)
@@ -117,6 +126,17 @@ const USER_MODEL = '(user|users|staff|staffMember|profile|profiles|member|member
 const AUDIT_WRITE = /\b(audit\w*|activityLog|activity_log|logAction|logAdminAction|logChange|recordChange|recordAudit|withAudit|changeLog|change_log|adminLog|admin_log)\b/i;
 const MUTATION = /\b(prisma|db|tx|trx)\s*\.\s*(product|products|order|orders|user|users|staff|setting|settings|stock|inventory|price|prices|menuItem|menuItems|menu_item|item|items|coupon|coupons|category|categories|role|roles)\s*\.\s*(update|updateMany|upsert|delete|deleteMany)\s*\(|\b(Product|Order|User|Staff|Setting|Settings|Stock|Inventory|MenuItem|Item|Coupon|Category)\s*\.\s*(findByIdAndUpdate|findOneAndUpdate|updateOne|updateMany|findByIdAndDelete|findOneAndDelete|deleteOne|deleteMany)\s*\(|\.from\s*\(\s*['"`](products|orders|users|profiles|staff|settings|stock|inventory|menu_items|items|coupons|categories|user_roles)['"`]\s*\)[^;]{0,200}?\.(update|delete|upsert)\s*\(/;
 
+// dashboard/manage files that show staff intent are admin files (an admin panel built at app/dashboard is common)
+const STAFF_REFUND = /['"`]refunded['"`]|\brefunds\s*\.\s*create\s*\(|\b(issue|create|process|do|make)?refund\w*\s*\(/i;
+const staffMutation = (src) => [...src.matchAll(new RegExp(MUTATION.source, 'g'))].some((m) => !/\b(orders?|users?|profiles)\b/i.test(m[0]));
+for (const c of code) {
+  if (adminFiles.includes(c) || ADMIN_PATH.test(c.r) || !MAYBE_ADMIN_PATH.test(c.r) || LOGIN_PATH.test(c.r)) continue;
+  if (ROLE_COMPARE.test(c.src) || STAFF_REFUND.test(c.src) || staffMutation(c.src)) adminFiles.push(c);
+}
+const sessionLayoutDirs = code.filter((c) => isLayout(c.r) && !isClient(c.src) && (SESSION_GET.test(c.src) || hasGuard(c.src))).map((c) => path.posix.dirname(c.r));
+const underSessionLayout = (r) => sessionLayoutDirs.some((d) => r.startsWith(d + '/'));
+const middlewareCoversDashboard = code.some((c) => /(^|\/)(src\/)?(proxy|middleware)\.[jt]s$/.test(c.r) && /\/(dashboard|manage)\b/.test(c.src));
+
 // ------------------------------------------------------------------ per-file checks
 for (const c of code) {
   const { r, src } = c;
@@ -136,6 +156,16 @@ for (const c of code) {
       const m = src.match(DATA_ACCESS);
       add('admin-route-no-server-check', 'High', 'An admin page loads data on the server with no session + role check in the page (or a guarded layout above it). Call the guard before loading data; redirect non-staff to the staff login or return notFound().', `${r}:${lineOf(src, m.index)}`, 'admin page loads data with no role check');
     }
+  }
+
+  // ---------------------------------------------------------------- 1b. dashboard/manage route: no auth at all (High), or no role check (customer or staff area?)
+  const maybeEntry = !admin && !client && !ADMIN_PATH.test(r) && MAYBE_ADMIN_PATH.test(r) && !LOGIN_PATH.test(r) && !guarded
+    && (isRouteHandler(r) || isServerActionFile(src) || hasInlineServerAction(src) || isExpressRoutes(src) || (isPage(r) && !underGuardedLayout(r) && DATA_ACCESS.test(src)));
+  if (maybeEntry && !SESSION_GET.test(src) && !(isPage(r) && underSessionLayout(r)) && !(isExpressRoutes(src) && mountGuarded) && !middlewareCoversDashboard) {
+    const m = src.match(/export\s+(async\s+)?function\s+(GET|POST|PUT|PATCH|DELETE)|export\s+(async\s+)?function\s+\w+|\b(router|app)\s*\.\s*(get|post|put|patch|delete)\s*\(|export\s+default/);
+    add('dashboard-route-no-auth', 'High', 'A "dashboard" or "manage" route has no session check at all: anyone can call it, whether it is the customer\'s area or the staff\'s. Check the session at the top (401 when signed out); if staff use it, call the guard (requirePermission) too; a customer area then needs owner-only queries.', `${r}:${m ? lineOf(src, m.index) : 1}`, 'no session check');
+  } else if (maybeEntry && maybeAdminFiles.includes(c)) {
+    add('dashboard-area-check', 'Low', 'A "dashboard" or "manage" route has no role check. Fine if it is the customer\'s own area (a session check and owner-only queries are enough there). If staff use it, it is an admin route: call the guard (requirePermission) at the top.', `${r}:1`, 'check: customer or staff area?');
   }
 
   // ---------------------------------------------------------------- 2. client-only admin guard

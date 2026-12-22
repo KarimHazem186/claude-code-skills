@@ -11,11 +11,11 @@ AI usually builds mobile apps like websites in a box: the Supabase service key s
 | **1. Approach and setup** | Expo + Expo Router + TypeScript by default, a PWA when no store is needed, separate native apps only with a named reason, development builds instead of Expo Go, bundle id / package chosen once |
 | **2. Config, environments, secrets** | Nothing in the app is secret, `EXPO_PUBLIC_*` only for public values (Supabase anon key, API URL), `eas.json` profiles, HTTPS in production, no cleartext traffic, keystores and service-account files out of git |
 | **3. Builds, signing, OTA updates** | EAS Build with managed credentials and a keystore backup, auto-incremented build numbers, EAS Update for JavaScript only, `runtimeVersion` so updates never reach builds with different native code, channels and rollback, a minimum supported version with an "Update the app" screen |
-| **4. Store release and review** | Google Play closed test (12 testers, 14 days) for new personal accounts, Apple account deletion (5.1.1(v)), demo accounts, Sign in with Apple rules, privacy labels and Data safety, in-app purchase vs a normal gateway |
-| **5. Permissions and device APIs** | Asking in context, specific purpose strings, handling "denied", removing unused permissions |
-| **6. Push and deep links** | FCM V1 and APNs credentials, Android channels, `projectId`, saving tokens per user/device, push tickets and receipts, universal links / App Links |
-| **7. Offline and data on the device** | Cached lists, timeouts and retries, offline write queue, optimistic UI with rollback, retry-safe updates, tokens in SecureStore |
-| **8. Crashes, performance, native UI** | Error boundary and crash reporting, startup time and app size, keyboard and safe areas, RTL in React Native (needs a restart), "works on Android not iOS" checklist |
+| **4. Store release and review** | Google Play closed test (12 testers, 14 days) for new personal accounts, Apple account deletion (5.1.1(v)), demo accounts, Sign in with Apple rules and token revocation on deletion, Play photo/video permission policy, 16 KB page size, privacy labels and Data safety, in-app purchase vs a normal gateway |
+| **5. Permissions and device APIs** | Asking in context, specific purpose strings, handling "denied", removing unused permissions, the system photo picker instead of `READ_MEDIA_*` |
+| **6. Push and deep links** | FCM V1 and APNs credentials, Android channels, `projectId`, saving tokens per user/device, push tickets and receipts, universal links / App Links, social login and magic/reset links with PKCE and allow-listed redirect URIs per build profile |
+| **7. Offline and data on the device** | Cached lists, timeouts and retries, offline write queue, optimistic UI with rollback, retry-safe updates, tokens in SecureStore, Supabase auto-refresh tied to `AppState` |
+| **8. Crashes, performance, native UI** | Error boundary and crash reporting, startup time and app size, keyboard, safe areas and Android edge-to-edge, accessibility and large text, RTL in React Native (needs a restart), "works on Android not iOS" checklist |
 
 ## Mobile levels
 
@@ -92,9 +92,9 @@ The difference here is small: the model already knows Expo well. The blind grade
 mobile-engineer/
 ├── SKILL.md                     rules, questions, Mobile levels, modes, self-check
 ├── references/
-│   ├── expo-eas.md              setup, app config and eas.json, signing, EAS Update and runtimeVersion, minimum app version, push, push fallbacks for Huawei and battery savers, deep links, Flutter notes, background location for drivers
-│   ├── store-release.md         accounts and fees, Google Play testing and policies, Apple review rejections, privacy forms, payments (checked Dec 2026)
-│   └── reliability.md           offline and retries, optimistic UI, secure storage, crashes, startup and size, keyboard, OTP autofill, RTL, device test cases
+│   ├── expo-eas.md              setup, app config and eas.json, signing, EAS Update and runtimeVersion, minimum app version, push, push fallbacks for Huawei and battery savers, deep links, social login and magic/reset links, Flutter notes, background location for drivers
+│   ├── store-release.md         accounts and fees, Google Play testing and policies (photo picker, 16 KB pages), Apple review rejections (Sign in with Apple token revocation), privacy forms, payments (checked Dec 2026)
+│   └── reliability.md           offline and retries, optimistic UI, secure storage and session refresh, crashes, startup and size, keyboard and edge-to-edge, accessibility and large text, OTP autofill, RTL, device test cases
 └── scripts/
     └── mobile-check.mjs         read-only mobile checker
 ```

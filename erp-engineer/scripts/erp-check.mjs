@@ -3,8 +3,9 @@
 // READ-ONLY. Scans a JS/TS back office (Next.js, Express/Nest, Prisma, Supabase, raw SQL, Mongoose) for the
 // bookkeeping mistakes AI-written code often has: balances / remaining / stock written from a value read earlier
 // (lost updates) instead of an atomic increment or documents; money split with toFixed or stored as floats;
-// due dates moved with setMonth(+n); receipts, payments, cheques, invoices, expenses or stock movements deleted;
-// posted documents edited in place; cheques recorded as cleared/paid on entry; profit from the product's current
+// due dates moved with setMonth(+n) in schedule code; receipts, payments, cheques, invoices, expenses or stock movements deleted;
+// posted documents edited in place (Prisma/Mongoose and supabase-js); SQL functions that read a balance into a
+// variable and write it back; cheques recorded as cleared/paid on entry; profit from the product's current
 // cost; stock added when a purchase order is created; and no lock date / closed period anywhere.
 // It never changes a file, never uses the network and needs no packages. It prints file:line and short code
 // hints only, never secret or personal values.
@@ -103,6 +104,18 @@ for (const c of code) {
     if (/\.save\s*\(|\.update|\.set\s*\(|\$set|update\w*\s*\(/.test(after) || /\.save\s*\(/.test(src))
       add('read-then-write-balance', 'High', `${m[1]} is changed in memory (x.${m[1]} ${m[2]} …) and saved back. Two requests at once lose one change. Use an atomic $inc / { increment } / SQL ${m[1]} = ${m[1]} + $1 inside the posting transaction.`, `${r}:${lineOf(src, m.index)}`, lineAt(src, m.index).trim());
   }
+  // the same through a variable: const nb = c.balance - amount; … update({ data: { balance: nb } })
+  for (const m of src.matchAll(new RegExp(`\\b${BAL}\\s*:\\s*([A-Za-z_$][\\w$]*)\\s*[,}\\n]`, 'g'))) {
+    const before = src.slice(0, m.index).split('\n').slice(-10).join('\n');
+    const esc = m[2].replace(/\$/g, '\\$');
+    const assign = new RegExp(`\\b${esc}\\s*=\\s*[^;\\n]*\\b[A-Za-z_$][\\w$]*!?\\??\\.${BAL}\\s*[-+]`).exec(before);
+    if (!assign) continue;
+    const near = src.slice(Math.max(0, m.index - 300), m.index);
+    const lastWrite = lastIdx(near, /data\s*:\s*\{|\$set\s*:|\.(update|create|upsert|insert|save)\w*\s*\(/g);
+    const lastResp = lastIdx(near, /\.(json|send|render)\s*\(|\breturn\s*\{|\bres\.\w+\s*\(/g);
+    if (lastWrite === -1 || lastResp > lastWrite) continue;
+    add('read-then-write-balance', 'High', `${m[1]} is written from a variable computed from a value read earlier (${m[2]} = x.${m[1]} ± …). Two requests at the same moment both read the old value and one change is lost. Post a document and update the cache with an atomic increment in the same transaction (Prisma { increment }, SQL ${m[1]} = ${m[1]} + $1, Mongo $inc), or derive it from the ledger.`, `${r}:${lineOf(src, m.index)}`, m[0].replace(/[,}\n]$/, ''));
+  }
   for (const m of src.matchAll(/\b(remaining|remainingAmount|remaining_amount|outstanding|amountDue|amount_due)\s*:\s*[A-Za-z_$][\w$.?]*\s*-\s*[A-Za-z_$][\w$.?]*/g)) {
     const before = src.slice(Math.max(0, m.index - 300), m.index);
     if (/\b(data\s*:|\$set|\.update|\.create|\.insert|\.upsert)/.test(before))
@@ -126,7 +139,9 @@ for (const c of code) {
   // 3. setMonth(+n) for due dates
   for (const m of src.matchAll(/\.set(UTC)?Month\s*\(/g)) {
     const a = callArgs(src, m.index + m[0].length - 1);
-    if (/\+/.test(a))
+    const win = src.slice(Math.max(0, m.index - 800), m.index + 800);
+    const scheduleish = SCHEDULE_WORD.test(r) || /due/i.test(r) || (!client && (SCHEDULE_WORD.test(win) || /\bdue/i.test(win)));
+    if (/\+/.test(a) && scheduleish)
       add('setmonth-due-dates', 'Medium', 'Due dates are moved with setMonth(getMonth() + n). On the 29th–31st this overflows (Jan 31 + 1 month = Mar 3), and chaining it drifts every later date. Compute start + i months with the day clamped to the month\'s last day, from the start date each time, and store a date column (YYYY-MM-DD) in Cairo days.', `${r}:${lineOf(src, m.index)}`, lineAt(src, m.index).trim());
   }
 
@@ -143,6 +158,13 @@ for (const c of code) {
     const a = callArgs(src, m.index + m[0].length - 1);
     if (/\b(amount|amountPiasters|amount_piasters|total|date|documentDate|document_date)\b\s*:/.test(a) && !/\bstatus\s*:/.test(a) && !/\b(cancel|void|revers)/i.test(a))
       add('edits-posted-documents', 'Medium', 'A money document\'s amount or date is updated in place with no "only while draft" condition. Posted documents must be immutable (a DB trigger) and corrected by a new document; otherwise last month\'s numbers change after the accountant closed them. Allow edits with where { status: "draft" } only.', `${r}:${lineOf(src, m.index)}`, m[0].replace(/\($/, ''));
+  }
+  for (const m of src.matchAll(new RegExp(`\\.from\\s*\\(\\s*['"\`]${DOC_TABLE}['"\`]\\s*\\)\\s*\\.\\s*update\\s*\\(`, 'g'))) {
+    const a = callArgs(src, m.index + m[0].length - 1);
+    const chain = src.slice(m.index + m[0].length - 1 + a.length, m.index + m[0].length - 1 + a.length + 300);
+    const guarded = /\.(eq|in)\s*\(\s*['"]status['"]/.test(chain.split(/;|\n\s*\n/)[0]);
+    if (/\b(amount|amountPiasters|amount_piasters|total|date|documentDate|document_date)\b\s*[:,}]/.test(a) && !/\bstatus\s*:/.test(a) && !/\b(cancel|void|revers)/i.test(a) && !guarded)
+      add('edits-posted-documents', 'Medium', 'A money document\'s amount or date is updated in place with no "only while draft" condition. Posted documents must be immutable (a DB trigger) and corrected by a new document; otherwise last month\'s numbers change after the accountant closed them. Allow edits with .eq("status", "draft") only.', `${r}:${lineOf(src, m.index)}`, `.from('${m[1]}').update`);
   }
 
   // 6. cheques recorded as cleared / paid on entry
@@ -184,6 +206,17 @@ for (const p of prismaFiles) {
 for (const s of sqlFiles) {
   for (const m of s.src.matchAll(/^\s*"?(\w+)"?\s+(double\s+precision|float8?|real|float4)\b/gim))
     if (MONEY_NAME.test(m[1])) add('float-money', 'Medium', 'A money column is a floating-point type. Use bigint piasters (or numeric).', `${s.r}:${lineOf(s.src, m.index + m[0].search(/\S/))}`, `${m[1]} ${m[2]}`);
+}
+for (const s of sqlFiles) {
+  for (const m of s.src.matchAll(new RegExp(`\\bset\\s+${BAL}\\s*=\\s*([A-Za-z_]\\w*)\\s*[-+]`, 'gi'))) {
+    const v = m[2];
+    if (v.toLowerCase() === m[1].toLowerCase()) continue;                              // balance = balance + x is atomic
+    const rest = s.src.slice(m.index + m[0].length, m.index + m[0].length + 120).split(/[,;]|\bwhere\b/i)[0];
+    if (new RegExp(`\\b${m[1]}\\b`, 'i').test(rest)) continue;                          // balance = v + balance is atomic too
+    // the variable must hold a value read from that column (select … balance … into v, or v := (select … balance …))
+    if (!new RegExp(`\\bselect\\s+[^;]*\\b${m[1]}\\b[^;]*\\binto\\s+(?:\\w+\\s*,\\s*)*${v}\\b|\\b${v}\\s*:=\\s*\\(?\\s*select\\b[^;]*\\b${m[1]}\\b`, 'i').test(s.src)) continue;
+    add('read-then-write-balance', 'High', `A SQL function reads ${m[1]} into a variable and writes back ${v} ± … . Two calls at once both read the old value and one change is lost. Write ${m[1]} = ${m[1]} + $1 in one statement (or derive it from the ledger).`, `${s.r}:${lineOf(s.src, m.index)}`, m[0]);
+  }
 }
 for (const c of code) {
   if (!/Schema\s*\(/.test(c.src)) continue;

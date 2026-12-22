@@ -73,6 +73,20 @@ A Prisma client extension can't know the actor or the reason, so prefer an expli
 
 **Supabase:** the JS client can't open a multi-statement transaction. Do the change and the audit insert in one Postgres function called with `rpc()` (checks the caller's role inside, `security definer` with `set search_path = public, pg_temp`, or `''` with schema-qualified names; never `public` alone, a caller's temp table could shadow `staff`), or a trigger on the table that writes the audit row. A trigger sees `auth.uid()` only for user-JWT requests: with the service-role key it's null, so pass the actor explicitly.
 
+**Two staff editing the same record (lost updates).** Manager A changes a product's price while manager B, with the form opened earlier, changes its stock and saves the whole stale form: the price quietly goes back and the audit row's "before" is wrong. Every edit form carries the row's `version` (an integer bumped on every update, or `updated_at`), and the update is conditional:
+
+```sql
+alter table products add column version integer not null default 1;
+
+update products
+   set price_cents = $3, stock = $4, version = version + 1, updated_at = now()
+ where id = $1 and version = $2          -- $2 = the version the form was loaded with
+returning version;
+-- 0 rows → 409 "changed by someone else since you opened it, reload" (show who from the latest audit row)
+```
+
+Tested on Postgres 16: two saves with the same loaded version → the first returns the new version, the second returns 0 rows and the row keeps the first save's values. Prisma: `updateMany({ where: { id, version }, data: { …, version: { increment: 1 } } })` and check `count`. Send only changed fields as well, so a form never writes fields the person didn't touch. Status changes use the same idea with a state check (`where status = 'pending'`), as in the cancel example above.
+
 **`diff(before, after)`:** compare only the selected fields; drop unchanged ones; mask personal fields; skip secret ones by name (`password`, `token`, `secret`, `otp`).
 
 ## 3. Append-only

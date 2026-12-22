@@ -39,6 +39,14 @@ Part of the system-designer skill. Covers the roadmap.sh System Design topics. R
 
 Default: the platform's cron + a Postgres-backed job table/queue. Dedicated queue service at M+.
 
+**A homemade job table needs four things**, or two workers run the same job, a crashed worker leaves a job "processing" forever, and a job that always fails retries forever. Reuse the one `outbox` table and its claim query in `notifications-engineer` sending-pipeline.md §2 instead of defining a second table:
+- **Claim** with `for update skip locked` and a lease (`locked_until = now() + interval '5 minutes'`), so a job whose worker died becomes claimable again.
+- **Bounded retries:** `attempts < max` with exponential backoff in `next_try_at`.
+- **A dead state:** jobs that reach the max stay undone, show on an admin "failed" list with a retry button, and raise an alert.
+- **Idempotent handlers:** a lease can expire while the first worker is still running, so the same job can run twice; the effect must happen once (unique keys, `on conflict do nothing`, a status check in the update).
+
+**Serverless: nothing runs reliably after the response.** A promise not awaited before the handler returns (`sendWelcomeEmail()` without `await`) is frozen or killed on Vercel, Netlify or Lambda, so it works on a VPS and silently fails for some users in production. `after()` (Next.js) or `waitUntil` is for best-effort work only (a log, a cache warm-up), with a record when it fails. Anything that must happen is a job or outbox row written in the same transaction as the change.
+
 ## 3. DNS, CDN, load balancing, scaling
 
 | Topic | When |
@@ -61,7 +69,7 @@ Default: the platform's cron + a Postgres-backed job table/queue. Dedicated queu
 
 | Option | Good when | Costs / watch out |
 |---|---|---|
-| **Inside the web app** (Next.js server actions, route handlers; Nuxt/SvelteKit/Remix equivalents) | One web client, one small team, S/M tier, deploy on Vercel/Netlify or one container | Serverless limits (request time, no long-lived connections, cold starts); server actions are public endpoints; harder to share with a mobile app unless you also expose route handlers |
+| **Inside the web app** (Next.js server actions, route handlers; Nuxt/SvelteKit/Remix equivalents) | One web client, one small team, S/M tier, deploy on Vercel/Netlify or one container | Serverless limits (request time, no long-lived connections, cold starts, nothing reliable after the response: §2); server actions are public endpoints; harder to share with a mobile app unless you also expose route handlers |
 | **Separate Node API: Express / Fastify / Hono** | A mobile app or partners need the same API; websockets or long jobs; you want the API to deploy and scale on its own | Two deploys, CORS, auth across domains (cookies need the same parent domain, or use tokens), sharing types (monorepo + zod/OpenAPI, or tRPC). Express is simplest and most known; Fastify is faster with schema validation built in; Hono is light and runs on edge/Bun/Node |
 | **NestJS** | Bigger backend, several developers, you want enforced structure (modules, dependency injection, guards, pipes), OpenAPI generation, queues and websockets out of the box | More boilerplate and concepts; overkill for a small CRUD app |
 | **Another language** (Go, Python FastAPI/Django, .NET, Laravel, Spring) | The team already knows it, CPU-heavy work, ML/data in Python, enterprise constraints | Two languages to maintain; types not shared with the frontend (generate a client from OpenAPI) |
@@ -117,6 +125,28 @@ on conflict (shop_id, sku) where deleted_at is null do nothing;
 
 Tested on Postgres 16 (archive then re-add works, a second live copy is refused, the upsert without the predicate is refused, the `security_invoker` view still applies the table's RLS, the SELECT-policy filter blocks archiving) and MySQL 8.4 (the generated-column key).
 
+### Lost updates: two people edit the same record (S+)
+
+Two staff open the same product. One changes the price, the other fixes the description and saves two minutes later: the second save writes back the old price, and nobody notices. Records that more than one person edits carry a version:
+
+```sql
+alter table products add column version int not null default 1;
+-- the form sends back the version it loaded
+update products set name = $3, price = $4, version = version + 1
+where id = $1 and version = $2;
+-- 0 rows updated: someone else saved first -> 409 "changed by someone else, reload"
+```
+
+The API returns 409 and the form shows the newer values; it never retries the save silently. (Comparing `updated_at` works the same way if it is set by the database on every update. HTTP APIs can carry the version in `ETag` / `If-Match`.) Counters and stock never use read-modify-write (`qty = loaded.qty - 1` in the app): use `set qty = qty - 1 where id = $1 and qty >= 1` in one statement, and treat 0 rows as "not enough". Prisma: `updateMany({ where: { id, version }, data: { ..., version: { increment: 1 } } })` and check `count`.
+
+### IDs: what the key is, what the user sees (S+, hard to change later)
+
+- **Primary key:** `bigint generated always as identity`, or a time-ordered UUID (v7) when ids are made outside the database or merged across systems. Random UUIDv4 keys on very large tables scatter inserts across the index.
+- **In URLs and APIs:** not a guessable sequence. `/orders/1043` tells a competitor the order volume and invites trying 1042; use a UUID or a separate random public id. Access is still checked on every request (`security-engineer`); an unguessable id is not permission.
+- **Human-readable numbers** (order #, invoice #, receipt #): a separate counter per tenant (and per branch or year when needed), not the primary key. Gapless only where the law needs it (tax invoices: `erp-engineer`); otherwise gaps from cancelled transactions are fine.
+
+Tested on Postgres 16 (a stale version updates 0 rows, the fresh one updates 1 and bumps it; the guarded decrement stops at 0).
+
 ## 6. Caching
 
 | Topic | When |
@@ -167,6 +197,7 @@ The receiving side recomputes the HMAC over the raw body and compares with `cryp
 | gRPC | Internal high-throughput service-to-service calls (L) |
 | GraphQL | Many clients needing very different shapes of the same data. Adds caching and authorization complexity |
 | TCP vs UDP | UDP only for realtime media/games where loss is acceptable; use WebSockets/SSE for app realtime |
+| Live updates (order status, dashboards, chat) | Polling every few seconds at S; SSE for one-way server-to-browser updates; on serverless hosts a managed realtime service (Supabase Realtime, Pusher, Ably) since functions can't hold connections; your own WebSockets (Socket.IO) only on a long-running host, with sticky sessions or a shared adapter once there are several instances |
 
 ## 9. Performance anti-patterns (check for these in reviews)
 

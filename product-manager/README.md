@@ -11,10 +11,10 @@ AI usually starts coding a vague idea immediately, builds every feature at once,
 | **1. Problem and users** | Who has the pain, how they solve it today (WhatsApp, calls, Excel), why now, jobs-to-be-done, one primary user first |
 | **2. MVP scope** | One core flow end to end, a cut list, manual-first ("concierge") and fake-door options; local realities like cash on delivery, WhatsApp, Arabic-first, mobile-first |
 | **3. User stories** | "As a …, I want …, so that …" with Given/When/Then acceptance criteria, edge cases, empty and error states, non-goals |
-| **4. Prioritization** | MoSCoW for a launch (Must ≈ 7 or fewer), light RICE for a growth backlog, impact vs effort, fitting a deadline |
+| **4. Prioritization** | MoSCoW for a launch (Must ≈ 7 or fewer), light RICE for a growth backlog, impact vs effort, fitting a deadline, external approvals started in week 1, change requests and sign-off for client projects |
 | **5. Success metrics** | One north-star + 2–3 input metrics (activation, retention), targets, named analytics events, no personal data in events |
-| **6. Roadmap** | Now / Next / Later, small releases, what each release should teach |
-| **7. Validation** | Talking to 5 users the right way, landing page and waitlist, a manual version, go/stop signals agreed before the test |
+| **6. Roadmap** | Now / Next / Later, small releases, what each release should teach, how the first 20–50 users arrive |
+| **7. Validation** | Riskiest assumption first, talking to 5 users the right way, landing page and waitlist, a manual version, go/stop signals agreed before the test, pricing and unit economics (does each order earn more than it costs) |
 | **8. Writing it down** | A one-page PRD, a decisions log, the Product profile in `CLAUDE.md`, handoffs to the other skills |
 
 ## Product stage (not a tier)

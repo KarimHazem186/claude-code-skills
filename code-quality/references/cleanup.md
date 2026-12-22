@@ -65,7 +65,12 @@ Wait for the user's OK. Then delete in small batches (files → exports → pack
 
 Migrating callers from one library to another is a Refactor, not a Cleanup: plan it in steps and do it after the dead code is gone.
 
-## 5. Commented-out code, TODOs and console.log
+## 5. Import cycles and barrel files
+
+- **Cycles:** a module that imports itself through others (`a → b → a`) can give `Cannot access 'X' before initialization` only in the production build. Find them with `npx madge --circular --extensions ts,tsx src` or the `import/no-cycle` lint rule (ask before adding either); break each cycle by moving the shared piece into its own file.
+- **Barrels:** an `index.ts` that re-exports a whole folder hides cycles, and one imported from a client component can drag server-only code (DB client, secrets) into the browser bundle. In app code, import from the file; keep a barrel only for a package's public entry.
+
+## 6. Commented-out code, TODOs and console.log
 
 - Commented-out code: delete it (git history keeps it). If it looks like a half-finished feature, list it and ask.
 - Feature flags past their removal date: dead code. Remove the flag and the losing branch (confirm with the owner which side won).

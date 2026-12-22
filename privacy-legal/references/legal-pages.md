@@ -1,6 +1,6 @@
 # Data inventory, privacy policy, terms, cookie banner and store pages
 
-Read this before writing or reviewing a privacy policy, terms of use, cookie policy or banner, returns/refund, shipping or "about the seller" page, and before filling the data facts another skill needs (store forms, a B2B questionnaire). The legal facts behind these pages are in `laws-and-duties.md`; read it before naming any law.
+Read this before writing or reviewing a privacy policy, terms of use (subscriptions and digital products included), cookie policy or banner (widgets and embeds included), returns/refund, shipping or "about the seller" page, and before filling the data facts another skill needs (store forms, a B2B questionnaire). The legal facts behind these pages are in `laws-and-duties.md`; read it before naming any law.
 
 ---
 
@@ -12,7 +12,8 @@ Build it from what the code really does, then write every page from it. A page w
 - **Schema and models:** `supabase/migrations/*.sql`, `prisma/schema.prisma`, Drizzle schema, Mongoose models. Every column that identifies or describes a person: name, email, phone, address, city, birth date, gender, national ID, IP, device ID, location, avatar/photo, payment references, notes about the customer.
 - **Forms:** signup, checkout, profile, contact/support, newsletter, reviews; hidden fields; what's optional.
 - **Third parties:** `package.json` dependencies and `.env.example` variable **names** (never values): `SUPABASE`, `VERCEL`, `RESEND`, `SENDGRID`, `TWILIO`, `WHATSAPP`, `PAYMOB`, `FAWRY`, `KASHIER`, `STRIPE`, `POSTHOG`, `GA`/`GTAG`, `META_PIXEL`/`FB_PIXEL`, `TIKTOK`, `HOTJAR`, `CLARITY`, `SENTRY`, `OPENAI`, `ANTHROPIC`, `CLOUDINARY`, `UPLOADTHING`, `ALGOLIA`, Google Drive/S3 backups, CRM.
-- **Scripts in the layout:** `app/layout.tsx`, `pages/_app.tsx`, `_document.tsx`, `index.html` for pixels and tags.
+- **Scripts in the layout:** `app/layout.tsx`, `pages/_app.tsx`, `_document.tsx`, `index.html` for pixels and tags. **Widgets and embeds:** live-chat widgets, the Facebook chat plugin, YouTube and Google Maps iframes, fonts loaded from Google's servers. Each one sets cookies or sends the visitor's IP to its provider before any choice, so each is a recipient in the inventory.
+- **Server-side ad events:** Meta Conversions API, TikTok Events API, Google enhanced conversions or server-side GTM called from order webhooks or jobs: which identifiers they send (hashed email/phone, IP, click id).
 - **What each third party receives:** look at the call (`posthog.identify(id, { email })`, `resend.contacts.create`, `openai.chat.completions.create` with the order address in the prompt).
 - **Logs and backups:** logger calls, error tracking, backup scripts and where they upload.
 
@@ -24,6 +25,7 @@ Build it from what the code really does, then write every page from it. A page w
 | Email | `auth.users`; Resend contacts | Login, order emails, newsletter (if opted in) | Contract / consent | Resend (US, check region) | Account life | Delete user + Resend contact |
 | Order history, invoices | `orders`, `order_items` | Accounting and tax | Legal obligation | Paymob (payment status) | Period set by law/accountant | Orders anonymized on account deletion; issued invoices kept unchanged until the period ends |
 | Usage events | PostHog | Improve the product | Consent (opt-in banner; EU and Egypt) | PostHog (EU or US cloud, check project) | Per PostHog setting | Delete person in PostHog |
+| Hashed email/phone, IP, click id of buyers | Sent from the server (Meta Conversions API, TikTok Events API) | Measure ads | Consent (marketing/ads) | Meta, TikTok (outside Egypt) | Per the platform | Stop sending; the platform's own deletion tools |
 
 Rules:
 - **Country column is required.** Find the region in the provider's dashboard or docs ("check the project's region"); if you can't see it, write "unknown: check in the dashboard" rather than guessing. Data hosted outside Egypt triggers the PDPL cross-border question.
@@ -53,6 +55,11 @@ Mention **the Egyptian Personal Data Protection Law No. 151 of 2020** by name wh
 
 Short and specific to the product: who can use it (age), the account (accuracy, keeping the password safe), what's not allowed, orders/prices/payment (for stores: prices include VAT `[confirm]`, delivery fees shown before payment), cancellation and returns (link the returns page), user content (licence to display it, removal), service availability (no promise of 100% uptime), limitation of liability **without** clauses that contradict consumer law (you can't waive the legal right to return or a refund), suspension for abuse, governing law and courts (`[Egyptian law, courts of …]`, ask), contact, version and date.
 
+**Subscriptions and digital products (SaaS, courses, downloads):**
+- The terms state the price, the billing period, that the plan **renews automatically**, and **how to cancel** (in the app, as easy as subscribing; no "email us to cancel"). What happens at cancellation (access until the end of the paid period, refunds if any) is stated plainly.
+- Remind the customer before a renewal or the end of a free trial that turns into a paid plan (the timing and any legal duty per country: verify the current text). An auto-renewal the customer never saw becomes a chargeback or a complaint.
+- **Don't copy the 14-day physical-goods return text.** Write the digital-content withdrawal rule per country, marked "verify the current text". In the EU, the right to withdraw is lost only if the customer gave express consent and acknowledged losing it before the download or stream started; without that the right stays. The cancel and renewal flow itself belongs to `payments-engineer`.
+
 ## 4. Cookie policy and banner rules
 
 **Inventory cookies first:** strictly necessary (session, cart, CSRF, consent choice), analytics (GA4, PostHog, Clarity), marketing (Meta Pixel, TikTok, Google Ads), functional (language).
@@ -61,6 +68,8 @@ Short and specific to the product: who can use it (age), the account (accuracy, 
 - **Nothing non-essential runs before the choice.** Scripts are added only after opt-in (or a vendor consent mode that sends no identifiers before consent; check current docs). `analytics-engineer` wires this into the tools; you set the rule.
 - **Two equal buttons on the first layer: "Accept all" / "Reject all"** (Arabic: «موافق على الكل» / «رفض الكل»), same size and weight, plus "Settings" with categories **unticked**. No pre-ticked boxes, no "by continuing to browse you accept".
 - **Reopenable:** a "Cookie settings / إعدادات الكوكيز" link in the footer; withdrawing is as easy as accepting.
+- **Widgets and embeds count too.** A chat widget, YouTube or Google Maps iframe loads only after consent for its category, or as a click-to-load placeholder ("اضغط لتشغيل الفيديو": YouTube's privacy-enhanced `youtube-nocookie.com`, a static map image with a link). Self-host fonts instead of loading them from Google's servers.
+- **Server-side ad events follow the same choice** (rights-retention-consent.md §4): "Reject all" in the browser means no identifiers to the ad platform from the order webhook either.
 - **Store the choice** (categories, timestamp, banner version), and ask again when the categories change.
 - **Egypt:** the 2026 guidance describes prior explicit consent for cookies and SDKs too; use the same banner for Egyptian users ("verify the current text"). Elsewhere outside the EU, at least a clear choice.
 - Looks (placement, colours, mobile) belong to `ux-designer`; an annoying full-screen wall is a UX problem, not a legal requirement.
@@ -82,6 +91,7 @@ Show these before the customer pays (the remote-contracting rules of Consumer Pr
   - The refund **flow** (Paymob/Fawry refund calls, order states) belongs to `payments-engineer`; this page is the text.
 - **Shipping page ("الشحن والتوصيل"):** areas served, delivery times per area, fees, what happens if nobody is home, late delivery (the customer may withdraw at no cost).
 - **Complaints:** how to complain and the response time the store commits to; the Consumer Protection Agency exists as the escalation path.
+- **Digital products or subscriptions** don't use the physical returns page as is: see the subscriptions and digital products rules in §3.
 - Arabic is the default for Egyptian customers; English as a second language if the store uses it.
 
 ## 6. Versioning and announcing changes
@@ -89,4 +99,5 @@ Show these before the customer pays (the remote-contracting rules of Consumer Pr
 - Every legal page carries **version + "last updated" date** (`آخر تحديث: YYYY-MM-DD`). Keep old versions (git history is fine; a `/legal/privacy/v1` archive if users accepted terms).
 - Store which terms/privacy version a user accepted at signup (`terms_version`, `accepted_at`).
 - Material changes (new purpose, new processor type, marketing, transfers) are **announced** (email or in-app notice) before they apply; new consent where the change needs it.
+- **B2B apps:** a public sub-processor list with a date, and business customers notified before a new provider receives their customers' data (rights-retention-consent.md §10).
 - Link the pages from the footer, signup, checkout and the app's settings; mobile stores need the privacy policy URL.

@@ -329,7 +329,7 @@ Load the same env file the command itself reads (`--env-file` needs Node 20.6+).
 
 | Database | Backups you get (check the plan) | What's still on the user |
 |---|---|---|
-| Supabase | Daily backups on paid plans; PITR as an add-on | Free plan: little or no backup access and the project pauses when idle (check the current plan); use the pooler for serverless; branching for previews |
+| Supabase | Daily backups on paid plans; PITR as an add-on | Free plan: little or no backup access and the project pauses when idle (check the current plan); transaction pooler for serverless, session pooler for migrations and CI (below); branching for previews |
 | Neon | Point-in-time restore window by plan; branches | Use the pooled connection string for serverless; a branch per PR preview |
 | PlanetScale | Automatic backups; branches + deploy requests for schema changes | Follow their schema-change flow instead of running migrations straight on main |
 | Turso (libSQL) | Check the current plan | Embedded replicas need their own sync settings |
@@ -337,6 +337,11 @@ Load the same env file the command itself reads (`--env-file` needs Node 20.6+).
 | MongoDB Atlas | Cloud backups on dedicated tiers | Free/shared tiers: check what's included |
 
 Serverless functions (Vercel, Netlify, Lambda) open many short connections: use the provider's **pooler** URL for the app and the **direct** URL for migrations.
+
+**Supabase's direct host (`db.<ref>.supabase.co`) is IPv6-only** unless the paid IPv4 add-on is on. GitHub-hosted runners and many IPv4-only VPSs can't reach it, so `prisma migrate deploy` in CI fails with `ENETUNREACH` or "can't reach database server". Use:
+- **App on serverless:** the transaction pooler (pooler host, port 6543), with prepared statements off (Prisma `pgbouncer=true`, postgres.js `prepare: false`; `speed-engineer` stacks.md).
+- **Migrations, CI and long-running servers:** the session pooler (pooler host, port 5432), or the direct host only where IPv6 works or the IPv4 add-on is on.
+- Copy the exact strings from the project's Connect dialog; host names and options change, so check them there rather than from memory.
 
 ---
 

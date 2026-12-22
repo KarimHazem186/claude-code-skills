@@ -3,8 +3,9 @@
 // READ-ONLY. Scans a JS/TS HR or payroll app (Next.js, Express/Nest, Prisma, Supabase, raw SQL, Mongoose) for the
 // payroll mistakes AI-written code often has: salaries as floats; tax or insurance tables hard-coded with no
 // effective date; bonuses taxed by annualizing the month (x 12); proration with salary / 30 * days; Math.round in pay
-// code; payslips or payroll runs updated or deleted with no status guard; list APIs that return salary fields; and
-// bank account changes saved with no approval step; code that clears a time-attendance device's log; and a device
+// code; payslips or payroll runs updated or deleted with no status guard in the where or before the call (Prisma,
+// Mongoose, Supabase, Drizzle, Knex, SQL); list APIs that return salary fields (Prisma, Supabase select('*') or salary
+// columns) with no permission call; bank account changes saved with no approval step (including a variable or spread data); code that clears a time-attendance device's log; and a device
 // push receiver (/iclock/cdata) that stores punches without checking the serial against registered devices.
 // It never changes a file, never uses the network and needs no packages. It prints file:line and short code hints
 // only, never secret or personal values.
@@ -79,6 +80,9 @@ const PAY_FILE = /(payroll|payslip|salary|salaries|wage|paycheck|\u0645\u0631\u0
 const SLIP_MODEL = '(payslip|paySlip|payslipLine|payslipItem|salarySlip|payroll|payrollRun|payrollItem|payrollLine|payrollEntry|payrollRecord|salaryPayment)s?';
 const BANK_FIELD = /[{,]\s*(iban|IBAN|bankAccount|bank_account|bankAccountNumber|bank_account_number|accountNumber|account_number|walletNumber|wallet_number)\b\s*[:,}]/;
 
+const ROLE_CHECK = /\b(requireRole|requirePermission|requirePayroll\w*|hasPermission|hasRole|checkPermission|ensureRole|assertRole|authorize|can|isPayroll\w*)\s*\(|\brole\s*(===|!==|==|!=)|\broles?\s*\.\s*includes\s*\(|\bpermissions?\s*\.\s*(includes|has)\s*\(/;
+const LIST_WHY = 'A list API returns employees with salary or bank fields (selected, included, select(\'*\'), or the whole row because nothing is selected) and no permission call (requireRole(, can(, authorize(…) was found before it. Every signed-in user can read everyone\'s salary. Select only public fields in list APIs; serve pay data from a separate route checked for a payroll role; mask it in logs and exports.';
+
 // ------------------------------------------------------------------ per-file checks
 for (const c of code) {
   const { r, src } = c;
@@ -116,7 +120,7 @@ for (const c of code) {
   }
 
   // 4. salary / 30 * days proration
-  for (const m of src.matchAll(/\/\s*30(?:\.0+)?\s*\)?\s*\*|\/\s*30(?:\.0+)?\s*\)?\s*;?\s*\n?[^\n]{0,40}\*\s*\w*days/gi)) {
+  for (const m of src.matchAll(/\/\s*30(?:\.0+)?\s*\)?\s*\*|\/\s*30(?:\.0+)?\s*\)?\s*;?\s*\n?[^\n]{0,40}\*\s*\w*days|\*\s*\(?\s*[\w.]*days\w*\s*\)?\s*\/\s*30(?:\.0+)?\b(?!\s*\d)/gi)) {
     const win = src.slice(Math.max(0, m.index - 200), m.index + 200);
     if (PAY_NAME.test(win) || /days|absen|prorat/i.test(win))
       add('divide-by-30-proration', 'Medium', 'Pay is prorated as salary / 30 x days. A February hire on the 2nd is underpaid, a leaver on the last day of February loses two days, a full 31-day month pays more than the wage, and more than 30 unpaid days makes pay negative. Pick one documented method with the accountant, pay a full month as exactly the wage, cap at the wage and floor at 0, and test those dates.', `${r}:${lineOf(src, m.index)}`, lineAt(src, m.index).trim());
@@ -127,25 +131,33 @@ for (const c of code) {
     for (const m of src.matchAll(/\bMath\.round\s*\(/g)) {
       const line = lineAt(src, m.index);
       if (/(percent|progress|width|height|opacity|px|ms\b|seconds|minutes)/i.test(line)) continue;
-      add('math-round-in-pay', 'Low', 'Math.round in pay code rounds -2.5 to -2 (half up toward +infinity), so negative adjustments round the wrong way, and it runs on floats. Use one helper on integer piasters that rounds half away from zero, at named rounding points.', `${r}:${lineOf(src, m.index)}`, line.trim());
+      add('math-round-in-pay', 'Medium', 'Math.round in pay code rounds -2.5 to -2 (half up toward +infinity), so negative adjustments round the wrong way, and it runs on floats. Use one helper on integer piasters that rounds half away from zero, at named rounding points.', `${r}:${lineOf(src, m.index)}`, line.trim());
     }
   }
 
   // 6. payslip / payroll rows updated or deleted with no status guard
-  const WRITE = new RegExp(`\\b${SLIP_MODEL}\\s*\\.\\s*(update|updateMany|upsert|delete|deleteMany|findByIdAndUpdate|findOneAndUpdate|updateOne|deleteOne|findByIdAndDelete|destroy)\\s*\\(|\\.from\\s*\\(\\s*['"\`](payslips?|payroll\\w*|salary_payments)['"\`]\\s*\\)\\s*\\.\\s*(update|delete|upsert)\\s*\\(|\\b(update|delete\\s+from)\\s+"?(payslips?|payroll_\\w+|payroll|payslip_lines|salary_payments)"?\\b`, 'gi');
+  const WRITE = new RegExp(`\\b${SLIP_MODEL}\\s*\\.\\s*(update|updateMany|upsert|delete|deleteMany|findByIdAndUpdate|findOneAndUpdate|updateOne|deleteOne|findByIdAndDelete|destroy)\\s*\\(|\\.from\\s*\\(\\s*['"\`](payslips?|payroll\\w*|salary_payments)['"\`]\\s*\\)\\s*\\.\\s*(update|delete|upsert)\\s*\\(|\\b(update|delete\\s+from)\\s+"?(payslips?|payroll_\\w+|payroll|payslip_lines|salary_payments)"?\\b|\\.\\s*(update|delete)\\s*\\(\\s*(payslips?|payslipLines|payrollRuns?|payroll\\w*)\\s*\\)|\\b(knex|db|trx|tx)\\s*\\(\\s*['"\`](payslips?|payroll\\w*|payslip_lines|salary_payments)['"\`]\\s*\\)[\\s\\S]{0,200}?\\.\\s*(update|del|delete)\\s*\\(`, 'gi');
   for (const m of src.matchAll(WRITE)) {
     const isSql = /^(update|delete)/i.test(m[0]);
-    const a = isSql ? src.slice(m.index, m.index + 400).split(/;|`\s*[,)]/)[0] : callArgs(src, m.index + m[0].length - 1);
+    // the status guard must be in the where (or before the call), never in the data being written
+    const chainForm = /\.from\s*\(|^\.\s*(update|delete)\s*\(\s*\w+\s*\)$|^\w+\s*\(\s*['"`]/.test(m[0]);   // Supabase, Drizzle update(t), Knex knex('t'): the guard is in the chain
+    const mongoose = /(findByIdAndUpdate|findOneAndUpdate|updateOne|deleteOne|findByIdAndDelete)\s*\($/.test(m[0]);
+    let a;
+    if (isSql) a = src.slice(m.index, m.index + 400).split(/;|`\s*[,)]/)[0].split(/\bwhere\b/i)[1] ?? '';
+    else if (chainForm) a = src.slice(m.index, m.index + 600).split(/;|\n\s*\n/)[0]
+      .replace(/\.\s*(update|upsert|set)\s*\(\s*\{[^{}]*\}\s*\)/g, '').replace(/\.\s*(update|upsert|set)\s*\(\s*[\w$.]+\s*\)(?=\s*\.\s*(eq|in|where|match|filter))/g, '');
+    else if (mongoose) { const o = m.index + m[0].length; const k = src.slice(o, o + 50).search(/\S/); a = src[o + k] === '{' ? callArgs(src, o + k) : ''; }   // the filter only
+    else a = callArgs(src, m.index + m[0].length - 1).replace(/(?<![\w$])(data|create|update)\s*:\s*\{[^{}]*\}/g, '');
     const before = src.slice(Math.max(0, m.index - 700), m.index);
     const guarded = /\bstatus\b/.test(a) && /(draft|calculated|open|pending)/i.test(a)
       || /\bstatus\b[^\n]{0,40}(!==|===|!=|==|\bin\b|includes)[^\n]{0,60}(draft|calculated|open|pending|paid|locked|approved)/i.test(before)
       || /(assert|ensure|require)\w*(Draft|Open|Editable|Unlocked)\w*\s*\(/.test(before);
-    const noopUpsert = /upsert/i.test(m[0]) && /\bupdate\s*:\s*\{\s*\}/.test(a);
+    const noopUpsert = /upsert/i.test(m[0]) && !isSql && /\bupdate\s*:\s*\{\s*\}/.test(callArgs(src, m.index + m[0].length - 1));
     if (!guarded && !noopUpsert)
       add('payslip-write-without-status-guard', 'High', 'A payslip or payroll row is updated or deleted with no check that the run is still draft or calculated. After approval or payment, payslips must not change (the bank already paid what they said); corrections go into an adjustment run in the open period. Add the status condition to the write and a DB trigger that refuses it.', `${r}:${lineOf(src, m.index)}`, m[0].replace(/\($/, ''));
   }
 
-  // 7. list APIs returning salary fields
+  // 7. list APIs returning salary fields (a permission CALL counts; a word such as 'payroll' in an import doesn't)
   const isRoute = /(^|\/)(app|pages)\/api\/|(^|\/)(routes?|controllers?|api)\//.test(r) || /\bexport\s+(async\s+)?function\s+GET\b|router\.get\s*\(|app\.get\s*\(/.test(src);
   if (isRoute) {
     for (const m of src.matchAll(/\b(employee|employees|staff|user|users|worker|workers)\s*\.\s*(findMany|find)\s*\(/gi)) {
@@ -154,19 +166,30 @@ for (const c of code) {
       const salaryInSelect = sel && /\b(salary|salaries|basic\w*|gross\w*|net\w*|allowance\w*|iban|bankAccount\w*|bank_account\w*|nationalId|national_id)\s*:\s*true/i.test(sel[0]);
       const includeSalary = /include\s*:\s*\{[^}]*\b(salary\w*|payslips?|bank\w*)\s*:/i.test(a);
       const noSelect = !sel && !/omit\s*:/.test(a) && modelHasSalary(m[1]);
-      const roleCheck = /(role|permission|can\(|authorize|hasPermission|requireRole|requirePermission|isPayroll|payroll)/i.test(src.slice(Math.max(0, m.index - 1500), m.index));
+      const roleCheck = ROLE_CHECK.test(src.slice(Math.max(0, m.index - 1500), m.index));
       if ((salaryInSelect || includeSalary || noSelect) && !roleCheck)
-        add('list-api-returns-salary', 'Critical', 'A list API returns employees with salary or bank fields (selected, included, or the whole row because nothing is selected) and no payroll permission check was found. Every signed-in user can read everyone\'s salary. Select only public fields in list APIs; serve pay data from a separate route checked for a payroll role; mask it in logs and exports.', `${r}:${lineOf(src, m.index)}`, m[0].replace(/\($/, '') + (noSelect ? ' (no select)' : ''));
+        add('list-api-returns-salary', 'Critical', LIST_WHY, `${r}:${lineOf(src, m.index)}`, m[0].replace(/\($/, '') + (noSelect ? ' (no select)' : ''));
+    }
+    for (const m of src.matchAll(/\.from\s*\(\s*['"`](employees|employee|staff|workers)['"`]\s*\)\s*\.\s*select\s*\(\s*(?:['"`]([^'"`]*)['"`])?\s*[,)]/g)) {
+      const cols = m[2] ?? '*';
+      if (!/(^|[\s,])\*($|[\s,])/.test(cols) && !/\b(salary|salaries|basic\w*|gross\w*|net_\w*|allowance\w*|iban|bank_?account\w*|national_?id)\b/i.test(cols)) continue;
+      if (ROLE_CHECK.test(src.slice(Math.max(0, m.index - 1500), m.index))) continue;
+      const chain = src.slice(m.index + m[0].length, m.index + m[0].length + 300).split(/;|\n\s*\n/)[0];
+      if (/\.\s*(single|maybeSingle)\s*\(|\.\s*eq\s*\(\s*['"`](id|user_id|auth_user_id)['"`]/.test(chain)) continue;   // one row (often the user's own), not a list
+      add('list-api-returns-salary', 'Critical', LIST_WHY, `${r}:${lineOf(src, m.index)}`, `.from('${m[1]}').select('${cols.slice(0, 40)}')`);
     }
   }
 
   // 8. bank account changed with no approval step
   for (const m of src.matchAll(/\.\s*(update|updateMany|upsert|findByIdAndUpdate|findOneAndUpdate|updateOne)\s*\(/g)) {
     const a = callArgs(src, m.index + m[0].length - 1);
-    if (!BANK_FIELD.test(a)) continue;
+    const target = src.slice(Math.max(0, m.index - 80), m.index);
+    const opaque = /(employee|employees|staff|worker|bankDetail|bank_detail|bankAccount|bank_account)s?\s*['"`]?\s*\)?\s*$/i.test(target)
+      && (/\bdata\s*:\s*(?!\{)[A-Za-z_$][\w$.]*\s*[,}]|\bdata\s*:\s*\{\s*\.\.\./.test(a) || /^\(\s*(\{\s*\.\.\.|[A-Za-z_$][\w$.]*\s*\))/.test(a) && /\.from\s*\(\s*['"`](employees|staff|bank_details|bank_accounts)['"`]\s*\)\s*$/i.test(target));
+    if (!BANK_FIELD.test(a) && !opaque) continue;
     const win = src.slice(Math.max(0, m.index - 1200), m.index + a.length + 300);
     if (/approv|pending|maker|checker|change_?request|changeRequest|bank_?detail_?request|bankDetailRequest|second_?person|reviewed/i.test(win)) continue;
-    add('bank-details-without-approval', 'High', 'An employee\'s bank account or wallet is changed directly. One HR user (or a hijacked account) can redirect a salary the day before payroll. Save the change as a request approved by a second person, apply it from the next run after the cut-off, notify the employee, and make sure whoever changed it can\'t approve or release that run.', `${r}:${lineOf(src, m.index)}`, lineAt(src, m.index).trim());
+    add('bank-details-without-approval', 'High', 'An employee\'s bank account or wallet is changed directly (or the whole request body is written to the employee, so it can be). One HR user (or a hijacked account) can redirect a salary the day before payroll. Save the change as a request approved by a second person, apply it from the next run after the cut-off, notify the employee, and make sure whoever changed it can\'t approve or release that run.', `${r}:${lineOf(src, m.index)}`, lineAt(src, m.index).trim());
   }
 
   // 9. device push receiver (/iclock/cdata) that stores punches with no registered-serial check
@@ -213,7 +236,7 @@ for (const s of sqlFiles) {
 }
 for (const c of code) {
   if (!/Schema\s*\(/.test(c.src)) continue;
-  for (const m of c.src.matchAll(/\b(\w+)\s*:\s*\{?\s*type\s*:\s*Number\b/g))
+  for (const m of c.src.matchAll(/\b(\w+)\s*:\s*(?:\{?\s*type\s*:\s*)?Number\b(?!\s*\()/g))
     if (/(salary|wage|gross|net|basic|allowance|bonus|deduction)/i.test(m[1]))
       add('float-salary', 'Medium', 'A Mongoose pay field is a Number (double). Store integer piasters (or Decimal128).', `${c.r}:${lineOf(c.src, m.index)}`, `${m[1]}: Number`);
 }

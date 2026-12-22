@@ -60,7 +60,7 @@ model Payment {
   idempotencyKey    String   @unique // one payment attempt per key (e.g. orderId + attempt)
   amountPiasters    BigInt
   currency          String
-  status            String   // initiated | succeeded | failed | refunded | partially_refunded
+  status            String   // initiated | authorized (held, not captured) | voided (the hold released, nothing taken) | succeeded | failed | refunded | partially_refunded
   refundedPiasters  BigInt   @default(0)
   method            String?  // card | wallet | cod | transfer (required for cod/transfer: the unique key below needs it)
   transferReference String?  // manual transfer: bank/InstaPay reference typed by the admin (normalized)
@@ -197,7 +197,11 @@ export async function startCheckout(raw: unknown) {
       data: {
         userId: user.id, totalPiasters, currency: 'EGP', method: free ? 'none' : method,
         status: free ? 'awaiting_payment' : method === 'cod' ? 'pending' : method === 'transfer' ? 'awaiting_transfer_review' : 'awaiting_payment',
-        expiresAt: new Date(Date.now() + 60 * 60_000), // at least the provider's payment-session lifetime (Paymob: about an hour, check docs)
+        // per method: card/wallet at least the provider's payment-session lifetime (Paymob: about an hour, check docs);
+        // transfer: the N hours the owner chose to wait for the money; COD and a 0 total: none (the COD confirmation step decides)
+        expiresAt: free || method === 'cod' ? null
+          : method === 'transfer' ? new Date(Date.now() + config.transferReviewHours * 3_600_000)
+          : new Date(Date.now() + 60 * 60_000),
         items: { create: lines },
         // 0: no gateway call (gateways refuse a 0 amount); a 'none' row of 0 keeps the idempotency key, so a double click
         // can't create a second free order. Coupon / credit spends happen in this same transaction.
@@ -308,15 +312,23 @@ export async function POST(req: Request) {
   // Problems with a verified callback are recorded and alerted, but still answered 2xx:
   // a 500 makes Paymob retry the same bad event again and again.
   const outcome = await db.$transaction(async (tx) => {
+    // Refund/void callbacks first: the dedupe below would drop one that reuses the charge's id,
+    // and the amount check would alert on one with a new id and a smaller amount.
+    if (obj.is_refunded === true || obj.is_voided === true) return applyReversal(tx, obj, txId);
     const dup = await tx.payment.findUnique({ where: { providerTxId: txId } });
-    if (dup) return 'duplicate';                                     // repeat delivery: no-op
+    if (dup && !(dup.status === 'authorized' && obj.is_capture === true && obj.success === true)) return 'duplicate'; // repeat delivery: no-op
     const order = await tx.order.findUnique({ where: { id: orderId } });
     if (!order) return 'unknown_order';
     // amount_cents is a JSON number, totalPiasters a bigint: compare as bigint (a plain !== is always true)
     if (!Number.isSafeInteger(obj.amount_cents) || BigInt(obj.amount_cents) !== order.totalPiasters || obj.currency !== order.currency) return 'amount_mismatch';
-    const payment = await tx.payment.findFirst({ where: { orderId, status: 'initiated' } });
+    const payment = await tx.payment.findFirst({ where: { orderId, status: { in: ['initiated', 'authorized'] } } });
     if (!payment) return 'no_open_payment';
-    if (obj.success === true && obj.pending === false && !obj.is_refunded && !obj.is_voided) {
+    if (obj.success === true && obj.pending === false && obj.is_auth === true && obj.is_capture !== true) {
+      // Authorize-only integration: the money is held, not taken. Never `paid` (nothing to ship yet): the admin
+      // captures (or voids) before the hold lapses, and the capture's callback marks paid; the expiry job (§8) skips
+      // orders with an `authorized` payment. Most accounts capture at once (a sale): then this branch never runs. Flags: check docs.
+      await tx.payment.update({ where: { id: payment.id }, data: { providerTxId: txId, status: 'authorized' } });
+    } else if (obj.success === true && obj.pending === false) {
       await tx.payment.update({ where: { id: payment.id }, data: { providerTxId: txId, status: 'succeeded' } });
       // false = the order already left `awaiting_payment` (expired/failed/cancelled while the customer was still paying):
       // money was taken, so never swallow it. Alert; then, for `expired`, re-take the stock and move expired → paid
@@ -336,7 +348,51 @@ export async function POST(req: Request) {
 }
 ```
 
-Refund/void callbacks for the same transaction also arrive here (with `is_refunded`/`is_voided`): handle them by updating the Refund row and the order state, keyed by the provider's ids.
+**Refund and void callbacks** come to the same URL. They are matched to the admin's `Refund` row (§7), which is marked `succeeded` once; the payment's refunded amount is raised atomically. Which fields mark a refund or void, carry its amount and point at the original charge is not settled here (assumed below: `is_refunded`/`is_voided`, `refunded_amount_cents`, `parent_transaction`): **check Paymob's current callback docs** and log one real sandbox refund callback before relying on it. In particular, check whether `refunded_amount_cents` is this refund or the running total in the current Paymob docs; the code below accepts either reading and alerts (`ambiguous_refund_amount`) when both would match a waiting refund. A void of an `authorized` payment (never captured) isn't a refund: it marks the payment `voided`, with no `Refund` row.
+
+```ts
+// same file: called inside the callback's transaction, before the dedupe and amount checks
+async function applyReversal(tx: Prisma.TransactionClient, obj: any, txId: string) {
+  const parentTxId = String(obj.parent_transaction ?? txId);        // the original charge (field name: check docs)
+  const payment = await tx.payment.findUnique({ where: { providerTxId: parentTxId } });
+  if (!payment) return 'unknown_payment';
+  if (obj.success !== true) return 'refund_failed';                  // the Refund stays `requested`: alert, the admin retries
+  if (obj.is_voided === true && (payment.status === 'authorized' || payment.status === 'voided')) {
+    // a void of a hold that was never captured: no money was taken, so no Refund row and nothing refunded.
+    // The order stays `awaiting_payment` with no open payment; the expiry job (§8) then expires it and releases the stock.
+    const { count } = await tx.payment.updateMany({ where: { id: payment.id, status: 'authorized' }, data: { status: 'voided' } });
+    return count === 1 ? 'processed' : 'duplicate';
+  }
+  if (txId !== parentTxId && await tx.refund.findFirst({ where: { providerRefundId: txId } })) return 'duplicate'; // keyed on the refund's own id
+  // Check whether refunded_amount_cents is this refund or the running total in the current Paymob docs (and in a
+  // logged sandbox callback of a SECOND partial refund). Until then this is safe for either: the field itself, or the
+  // field minus what is already recorded on the payment; only a `requested` refund of one of those amounts matches.
+  const raw = obj.is_voided === true ? Number(payment.amountPiasters) : obj.refunded_amount_cents ?? obj.amount_cents;
+  if (!Number.isSafeInteger(raw) || raw <= 0) return 'bad_refund_amount';
+  const reported = BigInt(raw);
+  const sinceLast = reported - payment.refundedPiasters;            // this refund, if the field is the running total
+  const amounts = obj.is_voided !== true && sinceLast > 0n && sinceLast !== reported ? [reported, sinceLast] : [reported];
+  // the oldest `requested` refund of that amount (the admin's click); conditional, so a repeat delivery changes nothing
+  const rs = await tx.refund.findMany({ where: { paymentId: payment.id, status: 'requested', amountPiasters: { in: amounts } }, orderBy: { createdAt: 'asc' } });
+  if (new Set(rs.map((x) => x.amountPiasters)).size > 1) return 'ambiguous_refund_amount'; // both readings match: settle the field first
+  const r = rs[0];
+  const seen = await tx.refund.findFirst({ where: { paymentId: payment.id, status: 'succeeded', amountPiasters: { in: amounts } } });
+  if (!r) return seen ? 'duplicate' : 'no_matching_refund';          // none: a refund made in the dashboard, record it by hand
+  // the callback reuses the charge's id (no refund id to key on) and the same amount already succeeded: a repeat of
+  // that one or a new refund can't be told apart, so never guess
+  if (seen && txId === parentTxId) return 'ambiguous_refund_amount';
+  const { count } = await tx.refund.updateMany({ where: { id: r.id, status: 'requested' }, data: { status: 'succeeded', providerRefundId: txId === parentTxId ? null : txId } });
+  if (count !== 1) return 'duplicate';
+  const p = await tx.payment.update({ where: { id: payment.id }, data: { refundedPiasters: { increment: r.amountPiasters } } }); // row lock: parallel refunds add up
+  await tx.payment.update({ where: { id: p.id }, data: { status: p.refundedPiasters >= p.amountPiasters ? 'refunded' : 'partially_refunded' } });
+  // the order moves only per the order map (all refunded, or the store's returned → refunded)
+  return 'processed';
+}
+```
+
+If the refund API's own response already confirms the refund (§7), mark it there the same way (the same conditional update), and the later callback becomes a `duplicate`.
+
+Tested with node (2026-12) against an in-memory stand-in for the Prisma calls, running the handler's transaction body and `applyReversal` as written here: a charge → `paid`, repeated → `duplicate`; a 200.00 refund callback on the charge's id → Refund `succeeded`, payment `partially_refunded` 200.00, repeated → `duplicate` with no second increment; a 300.00 refund with a new id and `parent_transaction` → `refunded` 500.00; an unmatched refund → `no_matching_refund` (alert); an authorize-only callback → payment `authorized`, order still `awaiting_payment`, repeated → `duplicate`; its capture on the same id → `paid`. `applyReversal` again (2026-12), with `refunded_amount_cents` sent both ways (this refund, and the running total): 200.00 then 300.00 → `refunded` 500.00 either way, each repeat → `duplicate`; waiting refunds that match both readings → `ambiguous_refund_amount`; a repeat of a 200.00 refund on the charge's own id while a second 200.00 refund waits → `ambiguous_refund_amount`, the waiting one untouched; a void of an `authorized` payment → `voided`, nothing refunded, no Refund row, repeated → `duplicate`.
 
 ## 5. Webhook, kind B: header signature over the raw body (Stripe, Paddle, Lemon Squeezy)
 
@@ -443,9 +499,11 @@ export async function refundOrder(input: { orderId: string; amountPiasters: numb
 }
 ```
 
+Releasing an `authorized` payment (held, never captured) is a void, not `refundOrder` (which only takes `succeeded`/`partially_refunded` payments): the admin's "void" calls the provider's void endpoint, and its callback sets the payment `voided` (§4). No `Refund` row, nothing counted as refunded, because no money was taken.
+
 ## 8. Expiry job (unpaid orders without a webhook)
 
-Every 5–15 minutes (cron, Vercel Cron, a worker): for orders `awaiting_payment` past their `expiresAt` (`expires_at` in store-engineer's orders) (never shorter than the provider's payment-session lifetime), **query the provider server-side** by your reference; apply `paid`/`failed` via the same code path as the webhook; if the provider has no successful transaction, `expired` + release stock. Log every change. Details in subscriptions-and-reconciliation.md.
+Every 5–15 minutes (cron, Vercel Cron, a worker): for orders `awaiting_payment` past their `expiresAt` (`expires_at` in store-engineer's orders) (never shorter than the provider's payment-session lifetime), **query the provider server-side** by your reference; apply `paid`/`failed` via the same code path as the webhook; if the provider has no successful transaction, `expired` + release stock. Orders with an `authorized` payment are left for the admin to capture or void. **Manual transfers** (`awaiting_transfer_review` past their `expiresAt`, the owner's N hours) move to `expired` and release stock with no provider query; a transfer the admin finds later goes `expired → paid` like any late payment, if the stock can be re-taken. Log every change. Details in subscriptions-and-reconciliation.md.
 
 ## 9. Money cases `qa-engineer` must test
 
@@ -465,5 +523,7 @@ Every 5–15 minutes (cron, Vercel Cron, a worker): for orders `awaiting_payment
 13. Subscriptions (if any): failed renewal → `past_due` → access removed after grace; cancel at period end keeps access until `current_period_end`. Self-run schedule: Jan 31 → Feb 28 → Mar 31; Feb 29 in a leap year; a late payment in grace doesn't move the period; an upgrade on the last day charges one day (subscriptions-and-reconciliation.md §1b).
 14. Zero total: a 100% coupon order becomes `paid` with no gateway call (one `provider: 'none'` row of 0); a double click gives one order; `isFree: true` in the body on a non-zero order changes nothing.
 15. Fee passed to the customer (if any): the charged amount minus the provider's fee is never below the net.
+16. Refund callback: the admin's refund becomes `succeeded` once, the payment `partially_refunded`/`refunded`; the same callback twice adds nothing; no "callback error" alert for a normal refund.
+17. Not captured yet: an authorize-only callback (Paymob) or Stripe `checkout.session.completed` with `payment_status: 'unpaid'` leaves the order unpaid until the capture or `async_payment_succeeded`.
 
 Run them in sandbox with the provider's published test cards; never on live keys.

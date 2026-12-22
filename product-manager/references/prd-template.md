@@ -43,6 +43,10 @@ See section below or docs/specs/<feature>.md. Each story has acceptance criteria
 ## Validation plan
 <What we'll test, with whom, by when> · Go if: <signal> · Stop/change if: <signal>
 
+## First users
+Channel: <which group, page, partner or salesperson brings the first 20–50 users> · Who does it: <name> · Target: <count> by <date>
+Two-sided: <which side is seeded by hand first, and how>
+
 ## Now / Next / Later
 - Now: <MVP core flow>
 - Next: <2–4 items, each with what we want to learn>
@@ -146,6 +150,7 @@ Also log: scope that was cut and why, a user's choice to keep something big afte
 - [ ] No vague requirements without numbers (fast, easy, simple, user-friendly, etc., سهل, سريع)
 - [ ] One north-star metric with a target, plus how it's measured
 - [ ] Must list ≈ 7 or fewer
+- [ ] How the first 20–50 users arrive, who does it, and by when
 - [ ] Assumptions labelled; open questions in one place, no TBD scattered in requirements
 - [ ] Short enough that someone will read it
 

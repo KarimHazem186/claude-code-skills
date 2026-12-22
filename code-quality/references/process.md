@@ -55,7 +55,7 @@ When a build fails on type or lint errors, AI often "fixes" it by turning the ch
 | Switch | Fix the cause instead |
 |---|---|
 | `typescript: { ignoreBuildErrors: true }` in `next.config` | Run `tsc --noEmit` and fix the errors; if there are hundreds, folder by folder ([refactoring.md](refactoring.md) section 5) |
-| `eslint: { ignoreDuringBuilds: true }` in `next.config` (older Next.js versions; newer ones run lint separately: check your version's docs) | Run the lint script, fix or turn off one rule in the config with a reason |
+| `eslint: { ignoreDuringBuilds: true }` in `next.config` (Next.js 15 and earlier; Next.js 16 removed the key and `next build` no longer lints at all, so `eslint .` must run in CI) | Run the lint script, fix or turn off one rule in the config with a reason |
 | `"strict": false`, `noImplicitAny: false`, files removed from `tsconfig` `include` | Turn strict on in stages ([refactoring.md](refactoring.md) section 5) |
 | `// @ts-nocheck` at the top of a file | Type the file, or keep `@ts-expect-error` on the one line with a comment |
 | `npm install --legacy-peer-deps` / `--force`, or `legacy-peer-deps=true` in `.npmrc` | Read the ERESOLVE message: it names the package and the peer version it wants. Pin a version of that package that supports what you have (its changelog or `npm view <pkg> peerDependencies`), or upgrade the other side |

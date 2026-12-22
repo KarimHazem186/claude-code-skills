@@ -129,6 +129,9 @@ Short rules here; code patterns are in [references/patterns.md](references/patte
 - **Permissions (the rules are security-engineer's; you prove them):** for every read/update/delete of owned data, a test where **user B tries user A's record by id** and gets 403/404 and the data is unchanged. Not logged in → 401. Supabase: test with the anon/user key, not the service-role key, or RLS is bypassed and the test lies.
 - **Multi-tenant (B2B):** two tenants with look-alike data; every list, export, report, search, KPI and worker run as tenant A shows or changes nothing of tenant B, plus a schema test that every model and unique key carries the tenant ([references/patterns.md](references/patterns.md), "Two tenants").
 - Each write path: happy path, invalid input (rejected by the server, not only the form), double submit (no duplicate), the failure path.
+- **Races between different users** for each limited resource (stock, seats, slots, single-use coupons, balances): N parallel requests from different users on separate connections, exactly the allowed number succeed. These run on a reset DB, not inside a rollback transaction, which can't reproduce a race.
+- **Background jobs, cron and queue consumers:** call the handler directly against the test DB with frozen time; run it twice and assert one effect (one message, one status change); make it fail halfway, retry, and assert no duplicates and the right final state ([references/patterns.md](references/patterns.md), "Races" and "Background jobs").
+- **Next.js server actions:** `cookies()`, `headers()` and `revalidatePath` throw outside a request. Test a thin action's inner function with a real user, or mock only `next/headers` and `next/cache`; never mock the auth check under test.
 
 **Verify:** remove the ownership check (or the RLS policy) locally → the permission test fails; restore it.
 

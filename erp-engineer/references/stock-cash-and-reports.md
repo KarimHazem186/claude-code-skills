@@ -2,7 +2,7 @@
 
 Read this before writing or reviewing purchase orders, goods receipts, supplier invoices, stock per branch, transfers, average cost, profit reports, a cash box (الخزنة), shift closing (تقفيل الوردية), expenses (مصروفات), approvals for discounts, price overrides, refunds or write-offs, opening balances when moving from Excel or paper, or a report or export the accountant will use. It builds on `documents-and-balances.md`. Selling stock at checkout (the atomic decrement, reservations, coupons, invoices, VAT, ETA e-receipts) belongs to `store-engineer`; roles, the audit log and export safety to `admin-dashboard`; slow reports and indexes to `speed-engineer`.
 
-All SQL below was run on Postgres 16, including: average cost with an exact .5 (rounded up), a PO creating no stock, partial receipts and receiving more than ordered (refused), a sale snapshotting the average cost, overselling (refused), a transfer of 10 with 9 received (shortage without a reason refused), one open shift per box, an expense above the cashier's limit (refused), self-approval (refused), an approval voided by an edit, edits and deletes of posted purchase, transfer and expense documents (refused), a box going negative (refused), closing with a variance without a reason (refused), editing a closed shift (refused), and opening balances imported twice (second run skipped). Re-run (2026-12) with `store-engineer`'s `order_payments`/`pay_order` in the same database: `stock_out`, `stock_out_fefo` and `cash_move` called from a `security definer` function with `search_path = ''` work and store the order's uuid in `ref_uuid`; the existing positional callers still resolve; a movement with both `ref_id` and `ref_uuid`, or a stock movement with neither → refused; a copy of `stock_out` without `set search_path` → "relation stock does not exist"; an install made from the previous version upgraded by only creating the new functions → "stock_out(...) is not unique", upgraded with the migration in §1 → the old positional calls and the new named call both work. Prisma and Mongo notes were **not** run.
+All SQL below was run on Postgres 16, including: average cost with an exact .5 (rounded up), a PO creating no stock, partial receipts and receiving more than ordered (refused), a sale snapshotting the average cost, overselling (refused), a transfer of 10 with 9 received (shortage without a reason refused), one open shift per box, an expense above the cashier's limit (refused), self-approval (refused), an approval voided by an edit, edits and deletes of posted purchase, transfer and expense documents (refused), a box going negative (refused), closing with a variance without a reason (refused), editing a closed shift (refused), and opening balances imported twice (second run skipped); input VAT, price variances and supplier returns are tested in §2. Re-run (2026-12) with `store-engineer`'s `order_payments`/`pay_order` in the same database: `stock_out`, `stock_out_fefo` and `cash_move` called from a `security definer` function with `search_path = ''` work and store the order's uuid in `ref_uuid`; the existing positional callers still resolve; a movement with both `ref_id` and `ref_uuid`, or a stock movement with neither → refused; a copy of `stock_out` without `set search_path` → "relation stock does not exist"; an install made from the previous version upgraded by only creating the new functions → "stock_out(...) is not unique", upgraded with the migration in §1 → the old positional calls and the new named call both work. Prisma and Mongo notes were **not** run.
 
 ---
 
@@ -120,9 +120,10 @@ select sum(l.qty * (l.unit_price_piasters - l.unit_cost_piasters)) as gross_prof
 **Rules**
 - **A purchase order has no stock or balance effect.** It is a promise.
 - Stock and average cost change **only when a goods receipt is posted**; partial receipts are normal; `received_qty <= ordered_qty` is enforced in the same update.
-- The **supplier invoice** is a document on the supplier's ledger (`documents-and-balances.md`). Before posting it, compare each line with what was **received** and the **PO price**; differences (invoiced more than received, price above the PO) go to an approval, not silently into the balance. Example check: `select * from po_lines where invoiced_qty > received_qty`.
-- Landed costs (transport, customs) are added to the receipt's unit cost when known at receipt, or posted later as a cost adjustment that updates the average for the units still on hand (explain the choice to the accountant). For serialized units, and a bill shared across several cars or arriving after one was sold, see `serialized-units.md` §3.
-- Supplier returns are their own document: a stock decrease at the current average and a debit to the supplier.
+- The **supplier invoice** is a document on the supplier's ledger (`documents-and-balances.md`). Before posting it, compare each line with what was **received** and the **PO price**; differences (invoiced more than received, price above the PO) go to an approval, not silently into the balance; an approved price difference is posted with `post_price_variance` below. Example check: `select * from po_lines where invoiced_qty > received_qty`.
+- Landed costs (transport, customs) are added to the receipt's unit cost when known at receipt, or posted later as a cost adjustment split like `post_price_variance` below: the units still on hand move the average, the units already sold go to cost of sales (explain the choice to the accountant). For serialized units, and a bill shared across several cars or arriving after one was sold, see `serialized-units.md` §3.
+- Supplier returns are their own document: a stock decrease at the current average and a debit to the supplier for what they credit; the gap between the two is a variance line (`post_supplier_return` below), never left out.
+- **Input VAT:** supplier invoices store net, VAT and gross apart (below); stock cost is net or gross as the accountant decides.
 
 ```sql
 create table purchase_orders (
@@ -170,6 +171,114 @@ begin
   end loop;
 end $$;
 ```
+
+**Input VAT on purchases.** A VAT-registered business reclaims the VAT on its purchases, so it is not part of the goods' cost. Folding it into the receipt cost makes every unit's cost too high (and profit too low), and leaves the accountant no list to claim from. Store net, VAT and gross apart on the supplier invoice, with the supplier's tax number and their invoice or e-invoice reference; use the VAT on the supplier's invoice, never a rate typed into code. Whether stock cost is net or gross is **the accountant's decision** (`settings.purchase_vat_reclaimable`, also written in the `## ERP profile`): net when registered and the VAT can be reclaimed, gross otherwise. PO prices and `gr_lines.unit_cost_piasters` follow the same choice. An invoice with several VAT rates keeps the split per line (lines summing to the header).
+
+```sql
+-- supplier invoices: net, VAT and gross kept apart, with the supplier's tax number and their invoice / e-invoice reference
+alter table documents
+  add column net_piasters bigint check (net_piasters >= 0),
+  add column vat_piasters bigint check (vat_piasters >= 0),
+  add column supplier_tax_no text,
+  add column supplier_invoice_ref text;                      -- their invoice number or e-invoice id
+alter table documents add constraint documents_input_vat check (
+  doc_type <> 'supplier_invoice' or status = 'draft'
+  or (net_piasters is null and vat_piasters is null)                -- no VAT recorded: the gross is the cost
+  or (net_piasters is not null and vat_piasters is not null and net_piasters + vat_piasters = amount_piasters
+      and (vat_piasters = 0 or (supplier_tax_no is not null and supplier_invoice_ref is not null))));
+-- the accountant decides; recorded in the ERP profile too
+alter table settings add column purchase_vat_reclaimable boolean not null default false;
+
+-- monthly input-VAT list for the accountant (posted supplier invoices with VAT)
+create view input_vat_list as
+select date_trunc('month', d.document_date)::date as month, d.document_date, d.number, d.supplier_invoice_ref,
+       d.supplier_tax_no, p.name as supplier, d.net_piasters, d.vat_piasters, d.amount_piasters as gross_piasters
+  from documents d join parties p on p.id = d.party_id
+ where d.doc_type = 'supplier_invoice' and d.status = 'posted' and d.vat_piasters > 0;
+```
+
+**Price differences and supplier returns.** Goods received at the PO price of 10.00, then invoiced at 10.50 with 60 of the 100 already sold: the supplier's balance says 1,050.00 while stock and cost of sales were built from 1,000.00, and the 50.00 sits nowhere. A supplier return at an average of 9.80 credited at 10.50 leaves a 70.00 gap. After the difference is approved (`approval_requests`, `action = 'price_variance'`, §5), post it like a late landed cost: the share for units still on hand moves the average, the share for units already sold is cost of sales dated in the open period, and the sale snapshots stay as they are. A return goes out at the current average through `stock_out`; the supplier credits what they charged, and the gap is its own variance line. The supplier side is a debit note on the supplier's ledger for the returned credit (+ on the supplier, like `supplier_payment`; add the type to `documents.doc_type` and `ledger_sign`).
+
+```sql
+-- sign-safe integer division, half away from zero (the same rule as roundDivHalfUp in §2b)
+create function div_half_up(n bigint, d bigint) returns bigint language sql immutable as $$
+  select case when n < 0 then -((2 * (-n) + d) / (2 * d)) else (2 * n + d) / (2 * d) end   -- bigint only (sign() would go through float)
+$$;
+
+-- a cost change after the goods came in: the part for units still on hand moves the average, the part for units
+-- already sold is cost of sales dated in the open period (the sale snapshots stay as they are)
+create table cost_adjustments (
+  id                     bigint generated always as identity primary key,
+  kind                   text not null check (kind in ('purchase_price_variance','supplier_return_variance')),
+  gr_line_id             bigint not null references gr_lines,
+  item_id                bigint not null references items,
+  branch_id              bigint not null references branches,
+  qty                    bigint,                         -- supplier returns: units sent back
+  total_piasters         bigint not null,                -- + = cost went up
+  on_hand_piasters       bigint not null,                -- absorbed into the average
+  cost_of_sales_piasters bigint not null,                -- + = more cost of sales, - = less
+  adjustment_date        date not null,
+  approval_id            bigint unique references approval_requests,   -- one approval, one posting
+  created_by             uuid,
+  created_at             timestamptz not null default now(),
+  check (on_hand_piasters + cost_of_sales_piasters = total_piasters)
+);
+create trigger cost_adjustments_guard before insert or update or delete on cost_adjustments
+  for each row execute function append_only_dated('adjustment_date');
+
+-- the supplier invoice is 10.50 a unit, the goods were received at 10.00: after the approval, p_total = 100 × 0.50
+create function post_price_variance(p_gr_line bigint, p_total bigint, p_approval bigint, p_date date, p_user uuid)
+returns bigint language plpgsql set search_path = public, pg_temp as $$
+declare l record; q bigint; a bigint; new_avg bigint; target bigint; absorbed bigint := 0; id_ bigint;
+begin
+  select gl.qty, pl.item_id, g.branch_id into l
+    from gr_lines gl join po_lines pl on pl.id = gl.po_line_id join goods_receipts g on g.id = gl.gr_id
+   where gl.id = p_gr_line and g.status = 'posted';
+  if not found then raise exception 'not a line of a posted goods receipt' using errcode = 'P0001'; end if;
+  if not exists (select 1 from approval_requests where id = p_approval and action = 'price_variance' and target_type = 'gr_line'
+                    and target_id = p_gr_line and amount_piasters = p_total and status = 'approved') then
+    raise exception 'needs an approval for this exact difference' using errcode = 'P0001';
+  end if;
+  select qty, avg_cost_piasters into q, a from stock where item_id = l.item_id and branch_id = l.branch_id for update;
+  target := div_half_up(p_total * least(greatest(coalesce(q, 0), 0), l.qty), l.qty);   -- share of the units that can still be on hand
+  if q > 0 and target <> 0 then
+    new_avg := div_half_up(q * a + target, q);
+    if new_avg < 0 then raise exception 'the average would go below zero' using errcode = 'P0001'; end if;
+    absorbed := q * (new_avg - a);                       -- what the average really took after rounding; the rest goes to cost of sales
+    update stock set avg_cost_piasters = new_avg where item_id = l.item_id and branch_id = l.branch_id;
+  end if;
+  insert into cost_adjustments (kind, gr_line_id, item_id, branch_id, total_piasters, on_hand_piasters, cost_of_sales_piasters,
+                                adjustment_date, approval_id, created_by)
+  values ('purchase_price_variance', p_gr_line, l.item_id, l.branch_id, p_total, absorbed, p_total - absorbed, p_date, p_approval, p_user)
+  returning id into id_;
+  return id_;
+end $$;
+
+-- a supplier return: stock goes out at the current average (stock_out), the supplier credits the price they charged;
+-- the gap is its own variance line. Returns the amount of the supplier's credit, for the debit-note document.
+create function post_supplier_return(p_gr_line bigint, p_qty bigint, p_unit_credit bigint, p_date date, p_user uuid)
+returns bigint language plpgsql set search_path = public, pg_temp as $$
+declare l record; out_cost bigint; credit bigint; gap bigint;
+begin
+  select gl.qty, gl.unit_cost_piasters, pl.item_id, g.branch_id into l
+    from gr_lines gl join po_lines pl on pl.id = gl.po_line_id join goods_receipts g on g.id = gl.gr_id
+   where gl.id = p_gr_line and g.status = 'posted' for update of gl;   -- two returns of one line wait here
+  if not found then raise exception 'not a line of a posted goods receipt' using errcode = 'P0001'; end if;
+  if p_qty <= 0 or p_qty + coalesce((select sum(qty) from cost_adjustments where gr_line_id = p_gr_line
+                                       and kind = 'supplier_return_variance'), 0) > l.qty then
+    raise exception 'returning more than this receipt line brought in' using errcode = 'P0001';
+  end if;
+  out_cost := stock_out(l.item_id, l.branch_id, p_qty, 'supplier_return', p_date, 'supplier_return', p_gr_line, p_user);
+  credit := p_qty * coalesce(p_unit_credit, l.unit_cost_piasters);   -- default: the receipt-line cost
+  gap := p_qty * out_cost - credit;                                  -- - = the supplier credits more than the stock was worth
+  insert into cost_adjustments (kind, gr_line_id, item_id, branch_id, qty, total_piasters, on_hand_piasters, cost_of_sales_piasters,
+                                adjustment_date, created_by)
+  values ('supplier_return_variance', p_gr_line, l.item_id, l.branch_id, p_qty, gap, 0, gap, p_date, p_user);
+  return credit;
+end $$;
+```
+
+Tested: a supplier invoice of 1,140.00 (1,000.00 net + 140.00 VAT) without the supplier's tax number → refused, with it → posted and listed in `input_vat_list`; net + VAT ≠ gross → refused; a gross-only invoice (no VAT recorded) → posted. 100 received at 10.00, 60 sold, an approved difference of 50.00 → 20.00 into the average (40 left at 10.50) and 30.00 to cost of sales; the same approval posted twice → refused; no approval → refused; 7 received, 4 sold, +1.00 → 0.42 absorbed (average 10.14) and 0.58 to cost of sales; −3.50 → −1.50 and −2.00 (average 9.64); 100 returned at an average of 9.80 credited at 10.50 → credit 10,500.00 and a −70.00 variance line; returning one more than the line brought in → refused; a return in a locked period → refused.
 
 ## 2b. Supplier invoices in a foreign currency (USD, EUR)
 
@@ -431,7 +540,7 @@ A driver's cash handover (`store-engineer`'s own-delivery flow) is a `driver_han
 create table approval_limits (role text not null, action text not null, max_piasters bigint not null, primary key (role, action));
 create table approval_requests (
   id bigint generated always as identity primary key,
-  action text not null,                          -- 'expense', 'discount', 'price_override', 'refund', 'write_off', 'cheque_cancel'
+  action text not null,                          -- 'expense', 'discount', 'price_override', 'refund', 'write_off', 'cheque_cancel', 'credit_limit', 'price_variance'
   target_type text not null, target_id bigint not null, target_version int not null,
   amount_piasters bigint not null,
   requested_by uuid not null,
@@ -663,7 +772,7 @@ Tested with two cashiers over a week: cashier A with 5 closed shifts, 4 short by
 
 ## 10. Exports for the accountant
 
-- The accountant usually wants clean documents, not a general ledger: one sheet per month with sales invoices, credit notes, receipts, supplier invoices, supplier payments, expenses and cheques, each with date (`YYYY-MM-DD`, Cairo), number, branch, party, amount, method, status.
+- The accountant usually wants clean documents, not a general ledger: one sheet per month with sales invoices, credit notes, receipts, supplier invoices, supplier payments, expenses and cheques, each with date (`YYYY-MM-DD`, Cairo), number, branch, party, amount, method, status. **Plus the input-VAT list** (`input_vat_list`, §2: supplier, tax number, their invoice reference, net, VAT, gross) when the business is VAT-registered.
 - **Number cells must stay numbers** (credit notes and debit balances are negative and must still sum; no Arabic-Indic digits, thousands separators or currency text inside amount cells). That rule, the formula-injection prefix and who may export are owned by `admin-dashboard` (its exports section): follow it, don't restate it differently.
 - Amounts: piasters ÷ 100 once, a dot as the decimal separator, the currency in the column header. A totals row that equals the report total.
 - If the accountant uses specific software, ask for its import template and map to it; don't guess its format.

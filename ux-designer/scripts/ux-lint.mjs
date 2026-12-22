@@ -133,10 +133,20 @@ for (const f of markupFiles) {
       add('number-type-for-codes', 'Medium', 'type="number" on a phone/code field drops leading zeros and shows spinners. Use type="tel" or inputMode="numeric".', f, lineOf(src, t.index), `<${t.name}${t.attrs}>`);
   }
 
-  // 4. click handlers on non-interactive elements
+  // 4. click handlers on non-interactive elements (role alone doesn't add keyboard support)
   for (const t of tags(src, 'div|span|li|p|img|td|tr|section|article')) {
-    if (/\bonClick\s*=|@click\s*=|on:click\s*=/.test(t.attrs) && !hasAttr(t.attrs, 'role'))
+    if (!/\bonClick\s*=|@click\s*=|on:click\s*=/.test(t.attrs)) continue;
+    const keyboard = hasAttr(t.attrs, '(?:tabIndex|:?tabindex|v-bind:tabindex)') && /\b(onKeyDown|onKeyUp)\s*=|@keydown|@keyup|on:keydown|on:keyup/.test(t.attrs);
+    if (!hasAttr(t.attrs, 'role'))
       add('click-on-non-button', 'High', 'Clickable element that is not a button or link: no keyboard access, no role. Use <button> (action) or <a href> (navigation).', f, lineOf(src, t.index), `<${t.name}${t.attrs}>`);
+    else if (!keyboard && /^(button|link|checkbox|switch|radio|tab|menuitem|menuitemcheckbox|menuitemradio|treeitem)$/.test(attrVal(t.attrs, 'role') ?? '')) // widget roles only: containers (dialog, menu, listbox...) often just stopPropagation; options are keyed by their listbox
+      add('role-without-keyboard', 'High', 'role without keyboard support: role="button" alone adds no Tab stop and no Enter/Space. Use a real <button>, or add tabIndex={0} and an onKeyDown for Enter and Space.', f, lineOf(src, t.index), `<${t.name}${t.attrs}>`);
+  }
+
+  // 4b. submit disabled until the form is valid
+  for (const t of tags(src, 'button|Button')) {
+    if (/\bdisabled\s*=\s*\{[^}]*!\s*(?:[\w.]*\.)?(?:formState\.)?isValid\b/.test(t.attrs))
+      add('submit-disabled-until-valid', 'Medium', 'Submit disabled until the form is valid: users can\'t tell why it is grey, screen readers skip it and no field error shows. Keep it enabled, show errors on submit; disable only while pending or during a 429 countdown.', f, lineOf(src, t.index), `<${t.name}${t.attrs}>`);
   }
 
   // 5. per-line checks

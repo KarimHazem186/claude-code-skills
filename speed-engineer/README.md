@@ -8,7 +8,7 @@ An app feels fast when one developer tests it with 10 rows. It gets slow when hu
 
 The 5 things AI usually forgets:
 
-1. **Database:** indexes on foreign keys and filtered/sorted columns, no N+1 queries
+1. **Database:** indexes on foreign keys, filtered/sorted and RLS columns, no N+1 queries or row-by-row writes, slow queries fixed before timeouts are raised
 2. **Pagination:** every list has a limit; cursor (keyset) pagination for big feeds
 3. **Images:** asks you to choose **Best quality** (keep the original + WebP 85–90) or **Balanced** (one WebP at 75–80, less storage), then serves the right size and lazy-loads
 4. **Caching:** cache data that rarely changes, with a clear invalidation plan; never cache private or money data publicly

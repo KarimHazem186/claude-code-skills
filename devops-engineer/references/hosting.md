@@ -69,7 +69,7 @@ Avoid moving from a managed platform to Kubernetes "to be ready for scale". The 
 | Redis | Upstash, Redis Cloud, ElastiCache, Railway | Redis container (not exposed publicly) |
 | Files | S3, Cloudflare R2 (no egress fees), Supabase Storage, Google Cloud Storage, Backblaze B2 | Disk (single server only, and backed up) |
 
-Keep the app and the database in the **same region** (latency on every query). Free database tiers may pause when idle; don't use them for production.
+Keep the app and the database in the **same region** (latency on every query). Serverless platforms don't pick it for you: Vercel functions run in a US region unless you set one (check the current docs), so a Supabase project in Frankfurt adds roughly 90 ms to every query, and a page with 8 sequential queries waits over 700 ms before doing any work. Set the function region to the database's region (Vercel: project settings → Functions, or `"regions"` in `vercel.json`; Netlify and others have their own setting), then time a trivial query (`select 1`) from a deployed function to confirm. Free database tiers may pause when idle; don't use them for production.
 
 ---
 

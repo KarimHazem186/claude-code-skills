@@ -11,13 +11,13 @@ It uses the ORM and libraries already in the project (Prisma, Mongoose, Supabase
 | Area | Examples |
 |---|---|
 | **1. Prices and totals on the server** | One `computeTotals` for cart, checkout and invoice; retail/wholesale price lists with quantity breaks picked on the server; ids and quantities only from the client; integer piasters, one rounding rule; new total shown before confirming; price snapshot on order lines |
-| **2. Stock that can't oversell** | Prisma `updateMany` with `gte` + `decrement` and a count check, SQL `UPDATE … WHERE stock >= q`, Mongo `findOneAndUpdate` with `$gte` + `$inc`, Supabase `rpc()`; all lines in one transaction; reservations for online payment; restored exactly once; stock movements ledger |
-| **3. Coupons and offers** | Dates, minimum order, scope, total and per-customer limits; use counted in the order transaction and given back on cancel; never below zero; no unwanted stacking; unguessable codes and a rate-limited apply endpoint |
+| **2. Stock that can't oversell** | Prisma `updateMany` with `gte` + `decrement` and a count check, SQL `UPDATE … WHERE stock >= q`, Mongo `findOneAndUpdate` with `$gte` + `$inc`, Supabase `rpc()`; all lines in one transaction; bundles taken from their parts; "max N per customer" under a lock; reservations for online payment; restored exactly once; stock movements ledger |
+| **3. Coupons and offers** | Buy X get Y as DB rows with the cheapest units discounted; dates, minimum order, scope, total and per-customer limits; use counted in the order transaction and given back on cancel; never below zero; no unwanted stacking; unguessable codes and a rate-limited apply endpoint |
 | **4. Shipping and couriers** | Fee by governorate/zone and weight, free over an amount, computed on the server; Egyptian address fields; typed-in tracking first, one courier API when volume needs it; webhook secret check, idempotent updates, COD settlement reconciliation |
-| **5. Order states** | One transitions list; conditional updates on the current status; stock, coupon, messages and refund requests once; COD confirmation and refused-delivery counts; split payment at the counter (cash + card + wallet) that must sum to the total |
+| **5. Order states** | One transitions list; one order per tap (idempotency key); pharmacy orders held for a pharmacist's prescription check; conditional updates on the current status; stock, coupon, messages and refund requests once; COD confirmation and refused-delivery counts; split payment at the counter (cash + card + wallet) that must sum to the total |
 | **6. Returns and exchanges** | Per line, inspected before restocking, refund computed on the server including the coupon share, money back through payments-engineer, credit notes |
 | **7. VAT, invoices, e-receipts** | 14% VAT in integers, prices shown with VAT, gapless yearly invoice numbers, snapshots never edited, ETA e-invoice/e-receipt explained and sent to the accountant before any integration |
-| **8. Catalog, cart and import** | Variants with their own SKU and stock, unique slugs and SKUs, guest cart merged without doubling, Excel/CSV import with preview, validation (Arabic digits), dry run, backup, batches, upsert by SKU, no deletes of missing products |
+| **8. Catalog, cart and import** | Variants with their own SKU and stock, unique slugs and SKUs, guest cart merged without doubling, Excel/CSV import with preview, validation (Arabic digits, SKUs and barcodes read as text), dry run, backup, batches, upsert by SKU, no deletes of missing products |
 
 ## Store levels
 
@@ -63,8 +63,9 @@ node "$HOME\.claude\skills\store-engineer\scripts\store-check.mjs" .
 
 It finds:
 - checkout/order routes reading price, total, subtotal, discount, VAT or shipping fee from the request body, or line prices from the items the client sent
-- stock read then written (`stock: product.stock - qty`, a computed new stock saved, Mongoose `doc.stock -= qty` + `save()`)
-- cancel/refund/return code that adds stock back with no flag or status condition
+- stock read then written (`stock: product.stock - qty`, a computed new stock saved, Mongoose `doc.stock -= qty` + `save()`), in server code only
+- stock decremented with no condition in the same update (Prisma `decrement` without `gte`, Mongo `$inc: { stock: -q }` without `$gte`, SQL `SET stock = stock - q` without `AND stock >= q`, in code and `.sql` files), even after a JavaScript check (a row locked with `FOR UPDATE` first counts as safe)
+- cancel/refund/return code that adds stock back with no flag or status condition near it
 - order status taken from the body with no transitions check or conditional update
 - money in floats (`parseFloat`/`toFixed` in pricing code, `* 0.14`, Prisma `Float` or SQL `real` money columns)
 - coupon usage incremented outside the order transaction or without a limit condition
@@ -96,8 +97,8 @@ The blind grader preferred the skill's answer in all 5. Without the skill, both 
 store-engineer/
 ├── SKILL.md                              rules, questions, store levels, modes, self-check
 ├── references/
-│   ├── pricing-stock-orders.md           integer money, computeTotals, VAT on the delivery fee, atomic stock in Prisma / SQL / Mongoose / Supabase, reservations, restore once, staff and import stock edits, sales on other channels, order states, COD
-│   ├── coupons-shipping-couriers.md      coupon tables and atomic counting, discount shares that sum exactly, shipping zones, Egyptian address fields, Bosta and Aramex facts, courier webhooks, COD settlement
+│   ├── pricing-stock-orders.md           integer money, computeTotals, VAT on the delivery fee, atomic stock in Prisma / SQL / Mongoose / Supabase, one order per tap, bundles, max per customer, reservations, restore once, staff and import stock edits, sales on other channels, order states, prescription orders, COD
+│   ├── coupons-shipping-couriers.md      coupon tables and atomic counting, buy X get Y offers, discount shares that sum exactly, shipping zones, Egyptian address fields, Bosta and Aramex facts, courier webhooks, COD settlement
 │   ├── returns-tax-import.md             returns and refunds (VAT included, thresholds on partial returns), dated VAT rates, invoices and credit notes, ETA e-invoice / e-receipt and rejected documents, catalog, cart merge, Excel/CSV import
 │   ├── balances-and-signup-offers.md     store credit, gift cards and points as a ledger with an atomic spend, first-order and referral offers that one person can't farm
 │   ├── restaurant-and-own-delivery.md    menu options priced on the server, opening hours / pause / sold out, delivery areas and pins, driver claims, proof of delivery, driver cash (العهدة)

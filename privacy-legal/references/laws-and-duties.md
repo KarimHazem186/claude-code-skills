@@ -106,7 +106,7 @@ Sources: GDPR (Regulation (EU) 2016/679) · EDPB Guidelines 3/2018 on the territ
 ## 6. App stores (pointer only; `mobile-engineer` owns the forms)
 
 - **Google Play:** apps that let users create an account must offer **account deletion inside the app and a web link** where users can request deletion without reinstalling; the link goes in the **Data safety** form; deleting the account must delete the associated data, and any data kept for legal/security reasons must be disclosed. The Data safety form must match what the app really collects and shares.
-- **Apple (App Store Review Guideline 5.1.1(v)):** since 30 June 2022, apps that support account creation must let users **initiate account deletion within the app**; no phone/email-only flows outside regulated industries; tell the user if deletion takes time.
+- **Apple (App Store Review Guideline 5.1.1(v)):** since 30 June 2022, apps that support account creation must let users **initiate account deletion within the app**; no phone/email-only flows outside regulated industries; tell the user if deletion takes time. An app with Sign in with Apple also revokes the user's Apple tokens when the account is deleted (`mobile-engineer` store-release).
 - This skill gives the **data facts** (what is collected, shared, kept, deleted); `mobile-engineer` fills in the forms and builds the mobile UI.
 
 Sources: Google Play Console Help, "Understanding Google Play's app account deletion requirements" · Android Developers Blog, "Giving people more control over their data" (Apr 2023) · Apple, "Offering account deletion in your app" and App Review guideline 5.1.1(v).

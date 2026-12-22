@@ -4,7 +4,8 @@
 // LLM provider keys in client code or public env vars, model calls from the browser, calls without
 // an output cap, tool-call loops without a step limit, user input inside the system prompt, model
 // output rendered as raw HTML, vector search without a tenant/user filter, AI routes without auth or
-// rate limit, full prompts logged, and model calls inside loops over records.
+// rate limit, chat history taken from the browser and sent to the model as-is, full prompts logged,
+// and model calls inside loops over records.
 // It never changes a file, never uses the network and needs no packages. It prints file:line and
 // variable names only, never secret values.
 //
@@ -233,6 +234,21 @@ for (const c of code) {
     add('ai-route-public', 'Low', 'Public AI route (a rate limit was found, no auth): fine for a public bot, as long as the limit is strict, a spend cap exists and the bot only sees public data.', c.r);
   else if (!AUTH.test(scope) && !AUTH.test(middleware))
     add('ai-route-no-auth', 'High', 'AI route without an auth check: anyone on the internet can use your model through it. Require a session (or, for a public bot, a strict anonymous limit) before calling the model.', c.r);
+
+  // the whole chat history comes from the browser and goes to the model as-is
+  const src = c.src;
+  const fromReq = /(?:const|let|var)\s*\{[^}]*\bmessages\b(?!\s*:)[^}]*\}\s*(?::\s*[^=;]+?)?\s*=\s*(?:await\s+)?(?:req|request|c\.req)\.json\(\)|(?:const|let|var)\s*\{[^}]*\bmessages\b(?!\s*:)[^}]*\}\s*(?::\s*[^=;]+?)?\s*=\s*(?:body|input|payload|data)\b/.test(src)
+    || /\(\s*await\s+(?:req|request)\.json\(\)\s*\)\.messages\b|\b(?:body|input|payload)\.messages\b/.test(src);
+  if (fromReq) {
+    const names = new Set(['messages', 'body\\.messages', 'input\\.messages', 'payload\\.messages']);
+    // aliases: convo = messages / messages.slice(-10) / [...messages] (not messages.at(-1) or messages[i])
+    for (const m of src.matchAll(/(?:const|let|var)\s+(\w+)\s*=\s*(?:\[\s*\.\.\.\s*)?(?:body\.|input\.|payload\.)?messages\b(?!\s*(?:\[|\.(?:at|length|find|pop|shift)\b))/g)) names.add(m[1]);
+    const alt = [...names].join('|');
+    const use = new RegExp(String.raw`\bmessages\s*:\s*(?:\[\s*\.\.\.\s*)?(?:${alt})\b(?!\s*(?:\[|\.(?:at|length|find|pop|shift)\b))|[{,]\s*messages\s*[,}]|\.\.\.\s*(?:${alt})\b(?!\s*(?:\[|\.(?:at|length|find|pop|shift)\b))|convertTo\w*Messages\s*\(\s*(?:${alt})\s*\)`);
+    const noDecl = src.replace(/(?:const|let|var)\s*\{[^}]*\}\s*(?::\s*[^=;]+?)?\s*=/g, (d) => ' '.repeat(d.length)); // skip the destructuring line itself
+    const hit = noDecl.match(use);
+    if (hit) add('client-chat-history', 'High', 'The chat history comes from the browser and is sent to the model as-is: a user can forge earlier assistant or tool turns (a fake approval, a fake order lookup) or paste a huge history past the input cap. Load history on the server from a conversations table filtered by the session user (and tenant), accept only the new user message, cap its length, and let only the server write assistant and tool turns.', `${c.r}:${lineOf(src, hit.index)}`, hit[0]);
+  }
 }
 
 // ------------------------------------------------------------------ tools with side effects

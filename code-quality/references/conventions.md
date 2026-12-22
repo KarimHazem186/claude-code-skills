@@ -2,7 +2,7 @@
 
 Read this in Conventions mode, and before adding or changing lint, format or `tsconfig` settings.
 
-Adapt to what the project already has. Ask before adding a tool or plugin. Check the current docs of each tool for exact option names; config formats change between major versions (ESLint 9 uses flat config `eslint.config.mjs`; Next.js 15+ may not ship `next lint` the same way).
+Adapt to what the project already has. Ask before adding a tool or plugin. Check the current docs of each tool for exact option names; config formats change between major versions (ESLint 9+ uses flat config `eslint.config.mjs`). **Next.js 16 removed `next lint` and the `eslint` key in `next.config`, and `next build` no longer runs ESLint:** the `lint` script and CI run `eslint .` directly, or lint never runs.
 
 ---
 
@@ -13,7 +13,7 @@ Adapt to what the project already has. Ask before adding a tool or plugin. Check
 | TypeScript `strict` | Leave as is (note it if off) | `true` (staged on old code) | `true` + `noUncheckedIndexedAccess`, `noImplicitOverride` |
 | Lint | Framework default (`next/core-web-vitals`) | + `@typescript-eslint` recommended, `no-explicit-any` warn → error for new code, `no-floating-promises`, `no-empty` (with `allowEmptyCatch: false`), `no-console` warn outside scripts | + type-aware rules, import boundary rules (`no-restricted-imports` or `eslint-plugin-boundaries`), max-lines warning |
 | Format | Prettier or Biome with defaults | Same, run in CI (`--check`) | Same + pre-commit (lint-staged) if the team wants it |
-| CI | — | `lint`, `typecheck`, `test`, `build` on every PR (devops-engineer writes the file) | + dead-code check (knip), dependency rules |
+| CI | — | `lint`, `typecheck`, `test`, `build` on every PR (devops-engineer writes the file); DB types regenerated (`supabase gen types`, `prisma generate`) and the job fails on a diff | + dead-code check (knip), dependency rules |
 | Conventions file | 5–10 lines in `CLAUDE.md` | 10–20 lines | + ADRs for patterns (system-designer template) |
 
 ## 2. `tsconfig.json` (Standard)
@@ -36,24 +36,26 @@ Keep the framework's other options (Next.js sets `paths`, `plugins`, `jsx`, `mod
 
 ```js
 // eslint.config.mjs — adapt to the installed versions; check the docs
-import next from '@next/eslint-plugin-next';
-import tseslint from 'typescript-eslint';
+import { defineConfig, globalIgnores } from 'eslint/config';
+import nextVitals from 'eslint-config-next/core-web-vitals'; // @next/next + react + react-hooks + jsx-a11y
+import nextTs from 'eslint-config-next/typescript';           // typescript-eslint recommended
 
-export default tseslint.config(
-  { ignores: ['.next/**', 'node_modules/**', 'dist/**'] },
-  ...tseslint.configs.recommended,
+export default defineConfig([
+  globalIgnores(['.next/**', 'node_modules/**', 'dist/**', 'next-env.d.ts']),
+  ...nextVitals,
+  ...nextTs,
   {
-    plugins: { '@next/next': next },
     rules: {
-      ...next.configs['core-web-vitals'].rules,
       '@typescript-eslint/no-explicit-any': 'error',
       'no-empty': ['error', { allowEmptyCatch: false }],
       'no-console': ['warn', { allow: ['warn', 'error'] }],
     },
   },
   { files: ['src/server/**', '**/server/**', 'prisma/**', 'scripts/**'], rules: { 'no-console': 'off' } },
-);
+]);
 ```
+
+Tested with `eslint-config-next` 16.5 and ESLint 9.39 (`next` must be installed: the config loads its parser): a hook called inside an `if` gave a `react-hooks/rules-of-hooks` error, an effect missing a dependency an `exhaustive-deps` warning, plus `no-empty`, `no-explicit-any` and `no-console`. Don't build the config from `@next/eslint-plugin-next`'s rules alone: that drops the React Hooks rules and lint stays green on hook bugs. Older Next.js (15 and earlier) ships the legacy `next/core-web-vitals` config: use it through `FlatCompat` or the version's docs. `tseslint.config()` still works but ESLint's `defineConfig` is the current helper. After changing the config, check that `rules-of-hooks` errors on a throwaway file with a hook inside an `if`.
 
 Strict level only: forbid data access from UI. Add these two objects to the array above; adjust the file list to where this project keeps data access, and run `npm run lint` before committing the rule.
 

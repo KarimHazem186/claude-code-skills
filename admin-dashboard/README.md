@@ -12,10 +12,10 @@ It uses the auth library, ORM and UI already in the project (Auth.js, Supabase, 
 |---|---|
 | **1. Server-side checks everywhere** | One `requirePermission()` guard in every admin page, route handler and server action; 401/403; actor from the session, never from the request; no `...req.body` into users; proxy/middleware and layouts as an extra layer only |
 | **2. Roles and a permission matrix** | Owner, manager, cashier, kitchen, delivery, support; role → actions in one file, shown to the owner as a table; no self role change, last owner protected, sessions end on role change |
-| **3. Staff sign-in** | Separate staff login, second factor for every staff account, lockout, shorter sessions, no shared accounts, no real emails or passwords in seeds |
+| **3. Staff sign-in** | Separate staff login, second factor for every staff account with recovery codes and an audited 2FA reset (never "turn it off in the database"), lockout, shorter sessions, no shared accounts (shared POS tablets: a trusted device plus a personal PIN per staff member), no real emails or passwords in seeds |
 | **4. Audit log** | Append-only, same transaction as the change, actor + role, action, target, before/after of changed fields, required reason for refunds, cancels, prices and stock, no personal data or secrets, DB-level protection (Postgres or MySQL), `tenant_id` first in every index for multi-tenant apps, retention per action category, viewer with filters |
 | **5. Activity timeline** | Sign-ins, failed sign-ins, IPs, lockouts, orders and admin actions per user, newest first, for owner/manager/support |
-| **6. Dangerous and bulk actions** | Confirm with counts and money, reasons, soft delete and cancel instead of hard delete, orders and invoices never deleted, stock restored once, preview + dry run + backup + batches, maker-checker for a payee's bank details, salaries and rate tables, platform support access to a B2B tenant only with the tenant owner's time-limited grant |
+| **6. Dangerous and bulk actions** | Confirm with counts and money, reasons, soft delete and cancel instead of hard delete, orders and invoices never deleted, stock restored once, preview + dry run + backup + batches, maker-checker for a payee's bank details, salaries and rate tables, platform support access to a B2B tenant only with the tenant owner's time-limited grant, no lost updates when two staff edit the same record (version check, 409), a customer's login phone or email changed only through a separate verified and audited action |
 | **7. Tables and exports** | Server-side pagination, filters, sorting and search, filters in the URL, TanStack Table in manual mode, owner-only logged exports without secret fields |
 | **8. Numbers, settings, privacy, phone** | KPIs from the DB in the business time zone with one revenue definition (paid date, refunds on their date, per currency, shared with analytics), settings history, noindex and no public caching, Arabic/RTL and a visible menu on phones |
 
@@ -61,7 +61,7 @@ node "$HOME\.claude\skills\admin-dashboard\scripts\admin-check.mjs" .
 ```
 
 It finds:
-- admin API routes, server actions and data-loading pages with no server-side session + role check
+- admin API routes, server actions and data-loading pages with no server-side session + role check (`dashboard` and `manage` routes count as admin when the file compares a role, refunds, or writes products, prices, stock, settings or roles; otherwise they are High when there is no session check at all, and Low "customer or staff area?" when there is a session check but no role check and the project has staff roles)
 - admin pages or layouts protected only by a client-side check (`"use client"` + session hook + redirect)
 - role, isAdmin or user id read from request headers, body or query; request bodies passed or spread into user updates (role escalation)
 - admin endpoints returning password hashes, reset tokens, OTPs or 2FA secrets (no select/omit, `select *`, export columns)

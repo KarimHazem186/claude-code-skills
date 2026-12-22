@@ -149,7 +149,7 @@ Short rules here. EAS, config, signing, updates, push and deep links are in [ref
 - **Google Play also requires account deletion**: an in-app path and a web link entered in the Data safety form.
 - **Privacy answers match the code:** App Store privacy labels and Play Data safety list what the app and its SDKs (analytics, crash reporting, ads) collect. A privacy policy URL is required.
 - **Payments:** digital goods or features used in the app (premium, coins, subscriptions) generally must use Apple/Google in-app purchase; physical goods and real-world services (delivery, bookings) use a normal gateway like Paymob. Commissions and external-link rules change by country: **check current store rules**, and hand the money flow to `payments-engineer`.
-- **Account deletion is server-side:** the app calls your backend/Edge Function, which holds the service key, deletes or anonymizes the user's data (keeping what law requires, disclosed) and the auth user, then the app signs out.
+- **Account deletion is server-side:** the app calls your backend/Edge Function, which holds the service key, deletes or anonymizes the user's data (keeping what law requires, disclosed) and the auth user, then the app signs out. With Sign in with Apple, it first revokes the user's Apple tokens through Apple's revoke endpoint (auth providers may not do it for you; [references/store-release.md](references/store-release.md) §3).
 
 **Verify:** a reviewer can sign up, use the main flow and delete the account from Settings; privacy forms match the SDKs in `package.json` (analytics, crash reporting, ads) and the permissions in use; Play testing timeline is on the plan.
 
@@ -159,7 +159,7 @@ Short rules here. EAS, config, signing, updates, push and deep links are in [ref
 
 **Do:**
 - **Ask only when the feature is used**, after a one-line explanation in the app; **write a specific purpose string** for each iOS permission ("Used to take a photo of your receipt to attach to the order"), in the config plugin options or `ios.infoPlist`, in the app's languages if localized.
-- Request only what you use; remove unused permissions that SDKs add (Android `blockedPermissions`). Background location needs a strong reason for both stores.
+- Request only what you use; remove unused permissions that SDKs add (Android `blockedPermissions`). **Photos:** picking a profile picture or a receipt uses the system photo picker; `READ_MEDIA_IMAGES`/`READ_MEDIA_VIDEO` only when the gallery is core to the app (Play rejects otherwise), so block them and check a preview build's permissions ([references/store-release.md](references/store-release.md) §2). Background location needs a strong reason for both stores.
 - **Driver live location:** only for the driver role and only while on shift; foreground permission first, then background with an in-app explanation and the store declarations; send every 10–30 s or 50 m (not every second), stop on shift end or when the last delivery is done, send only the latest point after being offline, flag mocked locations ([references/expo-eas.md](references/expo-eas.md) §8). Storing it is `speed-engineer`'s.
 - **Handle "denied" and "denied forever":** the feature explains and offers a button to open Settings; the rest of the app still works.
 - Permission texts are native config: changing them needs a new build, not an OTA update.
@@ -177,6 +177,7 @@ Short rules here. EAS, config, signing, updates, push and deep links are in [ref
 - On the server: send in batches, **read the push tickets and receipts**, delete tokens that return `DeviceNotRegistered`. Never send personal data in the notification text if the phone may be shared.
 - **Push can fail silently** on Huawei phones (no Google services, so no FCM) and under Xiaomi/Oppo/Infinix battery savers: important status changes also go by WhatsApp/SMS (`notifications-engineer`) and the app refetches status on open; a "Not getting notifications?" help screen with per-brand steps ([references/expo-eas.md](references/expo-eas.md) §5b).
 - **Deep links:** a custom scheme for development; **universal links / Android App Links** (associated domains + hosted verification files) for links from the web. Every deep link opens a screen that checks login and access like a normal navigation.
+- **Social login, magic links and reset links:** PKCE (`flowType: 'pkce'`), `openAuthSessionAsync` with the app's redirect URI, that URI for **every build profile** in Supabase's Redirect URLs (otherwise users land on the Site URL, often `localhost:3000`), and a deep-link screen that calls `exchangeCodeForSession(code)`. Test on a preview build, not only Expo Go ([references/expo-eas.md](references/expo-eas.md) §6b).
 
 **Verify:** a test push from the backend arrives on a real Android and iOS build with the app closed; the token table has rows; tapping a link opens the right screen.
 
@@ -190,7 +191,7 @@ Short rules here. EAS, config, signing, updates, push and deep links are in [ref
 - **Silent failures first:** `supabase-js` and `fetch` don't throw on a failed write: they return `{ error }` or a non-OK response. When the existing code ignores that, name it in the reply as a cause ("the error was returned and never checked"), then check it in the fix.
 - **Optimistic UI with rollback:** show the change at once, undo it and tell the user if the server rejects it (e.g. the order was cancelled).
 - **Writes must be safe to retry:** an idempotency key or a conditional update (`set status = delivered where id = ? and status = on_the_way`) so a retry never duplicates.
-- **Tokens in secure storage:** `expo-secure-store` (Keychain/Keystore), not plain `AsyncStorage`. If the session is too large for SecureStore, store it encrypted with the key in SecureStore (check the auth library's current docs). Never log tokens.
+- **Tokens in secure storage:** `expo-secure-store` (Keychain/Keystore), not plain `AsyncStorage`. If the session is too large for SecureStore, store it encrypted with the key in SecureStore (check the auth library's current docs). With Supabase, add the `AppState` listener that calls `startAutoRefresh`/`stopAutoRefresh` so sessions refresh correctly after the app sat in the background. Never log tokens.
 - Full offline-first sync (local database, conflict resolution) only when the profile says "must work offline for hours".
 
 **Verify:** airplane mode shows cached data; an action taken offline is sent once on reconnect; a server rejection rolls the UI back with a message.
@@ -203,7 +204,8 @@ Short rules here. EAS, config, signing, updates, push and deep links are in [ref
 - **An error boundary** (Expo Router `ErrorBoundary` export or a root boundary) and **crash reporting with source maps** (e.g. Sentry; check its current Expo guide) at Store level and up. Crash reports must not contain tokens or personal data.
 - **Startup:** keep the splash short, load fonts/assets in parallel, don't block the first screen on network; lists use `FlatList`/`FlashList` with stable keys; images are sized and cached (`expo-image`).
 - **App size:** remove unused native modules and heavy assets; let the stores split per device (AAB on Play).
-- **Keyboard and safe areas:** `react-native-safe-area-context` on every screen, `KeyboardAvoidingView` (or a keyboard library) so inputs and buttons are never hidden; test on a notched iPhone and a small Android.
+- **Keyboard and safe areas:** `react-native-safe-area-context` on every screen, `KeyboardAvoidingView` (or a keyboard library) so inputs and buttons are never hidden; test on a notched iPhone and a small Android. Android 15+ targets draw edge-to-edge: after an SDK or target-API bump, check every fixed bottom button and tab bar with 3-button and gesture navigation.
+- **Accessibility and large text:** icon-only buttons get a translated `accessibilityLabel` and `accessibilityRole`; screens work at the largest system font (cap with `maxFontSizeMultiplier` only on fixed-size UI, never turn scaling off app-wide); one TalkBack and VoiceOver pass of the main flow ([references/reliability.md](references/reliability.md) §7b).
 - **OTP autofill:** `textContentType="oneTimeCode"` on iOS; on Android the SMS User Consent API (same SMS as the website's `@example.com #123456` line, no app hash) or SMS Retriever (app hash), via a config plugin or a community library in a dev build; never `READ_SMS` ([references/reliability.md](references/reliability.md) §6).
 - **RTL in React Native:** `I18nManager.allowRTL/forceRTL` changes take effect only after a full app restart (`Updates.reloadAsync()` or restart); use `start`/`end` styles, flip directional icons. The copy and rules are `ux-designer`'s; you apply them in RN.
 - **Works on Android not iOS (or the reverse):** check permissions/purpose strings, platform-specific code, HTTP vs HTTPS (iOS blocks cleartext), date/number formatting, fonts, and the native logs (`adb logcat`, Xcode/Console).
@@ -280,5 +282,6 @@ This skill may be active together with the other skills in this set (`product-ma
 - [ ] Account deletion inside the app, done server-side, if users can create accounts; privacy labels / Data safety match the SDKs and data
 - [ ] Push (if any): real-device build, credentials, channel, `projectId`, token saved per user/device, receipts handled
 - [ ] Network calls have timeouts, cached reads, retry-safe writes and rollback on failure
-- [ ] Error boundary present; crash reporting at Store level and up; keyboard, safe areas and RTL checked on both platforms
+- [ ] Error boundary present; crash reporting at Store level and up; keyboard, safe areas (edge-to-edge bottom bars) and RTL checked on both platforms
+- [ ] Icon buttons labelled; largest font size and one TalkBack/VoiceOver pass done; social/magic/reset links tested on a preview build with every redirect URI allow-listed
 - [ ] Store facts marked "check current rules" where not verified; device cases handed to `qa-engineer`; Mobile level explained in plain words; profile saved or offered

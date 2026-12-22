@@ -77,9 +77,9 @@ node "$HOME\.claude\skills\devops-engineer\scripts\deploy-check.mjs" .
 ```
 
 It finds:
-- `.env` files committed to git, and secrets with a public prefix (`NEXT_PUBLIC_…SECRET`)
+- `.env` files committed to git, and secrets or server-only provider keys with a public prefix (`NEXT_PUBLIC_…SECRET`, `NEXT_PUBLIC_OPENAI_API_KEY`, `VITE_…_TOKEN`; keys that are public by design, such as Supabase anon/publishable, Mapbox or Mixpanel project tokens, are skipped)
 - secrets baked into Docker images or written in compose files
-- database ports open to the internet
+- database ports open to the internet (short, bare-port and long Compose port syntax)
 - destructive migrations in CI (`migrate reset`, `db push --force`)
 - dangerous `pull_request_target` workflows, echoed secrets, actions pinned to a branch
 - containers running as root, missing `.dockerignore`

@@ -2,7 +2,8 @@
 // test-check.mjs: part of the qa-engineer skill.
 // READ-ONLY. Scans a project's tests for common problems that make tests useless or flaky:
 // no runner or no tests, tests without assertions, focused/skipped tests, snapshot-only or
-// mock-only tests, mocking the module under test, sleeps and fragile selectors in E2E, real
+// mock-only tests, mocking the module under test or the database layer (own db module, Prisma,
+// Supabase, Drizzle, Mongoose), sleeps and fragile selectors in E2E, real
 // network calls, production URLs/keys in tests, uncontrolled time/randomness, Playwright config
 // gaps and a 100% coverage threshold. It never changes a file, never runs the tests, uses no
 // network and needs no packages. It never prints secret values (only file:line and the kind).
@@ -132,6 +133,25 @@ for (const f of jsTests) {
     const tb = path.basename(target).replace(/\.[cm]?[jt]sx?$/, '').toLowerCase();
     const tb2 = tb === 'index' ? path.basename(path.dirname(target)).toLowerCase() : tb;
     if (tb2 === base) add('mocks-module-under-test', 'High', 'The test mocks the very module it is supposed to test: it tests the mock, not the code.', `${r}:${lineOf(src, m.index)}`, m[0]);
+  }
+
+  // mocking the data layer (own db module, Prisma, Supabase, Drizzle, Mongoose) in a test of local code
+  const DATA_PKG = /^(@prisma\/client|prisma|drizzle-orm(\/.*)?|mongoose|@supabase\/(supabase-js|ssr))$/;
+  const DATA_SEG = /(^|\/)(db|database|prisma|supabase|drizzle|mongoose)(\/|\.[cm]?[jt]s$|$)/;
+  const mockedData = [...src.matchAll(/\b(vi|jest)\.(mock|doMock)\(\s*['"]([^'"]+)['"]/g)]
+    .filter((m) => DATA_PKG.test(m[3]) || (/^[.@~/]/.test(m[3]) && DATA_SEG.test(m[3].replace(/^@\//, ''))));
+  // component render tests (Testing Library, *.test.tsx) mock the browser client by design
+  const componentTest = /\.(test|spec)\.[jt]sx$/.test(f) || /['"]@testing-library\//.test(raw);
+  if (mockedData.length && !e2e && !componentTest) {
+    const mocked = new Set(mockedData.map((m) => m[3]));
+    const localImports = [...src.matchAll(/\bfrom\s+['"]([.@~/][^'"]*)['"]|\bimport\s*\(\s*['"]([.@~/][^'"]*)['"]/g)]
+      .map((m) => m[1] || m[2])
+      .filter((p) => !mocked.has(p) && !DATA_SEG.test(p.replace(/^@\//, '')) && !/(^|\/)(test|tests|__tests__|__mocks__|fixtures?|mocks?|setup)(\/|$)/.test(p));
+    if (localImports.length) for (const m of mockedData) {
+      const tb = path.basename(m[3]).replace(/\.[cm]?[jt]sx?$/, '').toLowerCase();
+      if (tb === base) continue; // already reported as mocks-module-under-test
+      add('mocks-data-layer', 'High', 'The test mocks the database layer of the code it tests: the real query (its where clause, ownership filter, constraints) is never run, so an IDOR or a wrong query passes green. Use a real test database; mock only external services.', `${r}:${lineOf(src, m.index)}`, m[0]);
+    }
   }
 
   lines.forEach((l, i) => {

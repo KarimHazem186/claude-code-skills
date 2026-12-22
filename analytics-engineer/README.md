@@ -12,10 +12,10 @@ AI usually installs analytics the noisy way. It turns on autocapture and session
 | **2. Client vs server events** | `order_completed` from the verified payment webhook, `user_signed_up` after the user row exists, client events only for intent, serverless flush, dedupe by order id |
 | **3. Identity** | `identify` with the internal user id after login, `reset` on logout, the same id on the server, never email as the id |
 | **4. Funnels, retention, dashboards** | One dashboard per question, signup → first order funnel, weekly retention on the core action, "count it from the database" SQL, internal users filtered out |
-| **5. Attribution and ad pixels** | UTM saved on the user at signup, pixels only with ads and after marketing consent, Conversions API / Events API with a shared event id |
-| **6. Experiments and feature flags** | Sticky server-side assignment, exposure events, the charged price from the server for the variant, one primary metric, honest sample-size talk |
+| **5. Attribution and ad pixels** | UTM saved on the user at signup, pixels only with ads and after marketing consent, Conversions API / Events API with a shared event id and hashed identifiers only with stored marketing consent, tagged links for WhatsApp/QR/bio traffic, gateway domains as GA4 unwanted referrals |
+| **6. Experiments and feature flags** | Sticky server-side assignment, exposure events, the charged price from the server for the variant, one primary metric, run time fixed up front (no peeking), split-mismatch check, honest sample-size talk |
 | **7. Consent and privacy** | No email/phone/name/address/tokens/full URLs in events, cookie banner only when needed, GA4 Consent Mode order, masked recordings, region, IP, retention, deletion, "check legal requirements" (GDPR, Egypt's Law 151 of 2020) |
-| **8. Data quality** | One init per tool, env guard and separate test/prod projects, public keys vs server-only secrets, ad-blockers and reverse proxies, checking each event in the live/debug view |
+| **8. Data quality** | One init per tool, an explicit app-env guard (not `NODE_ENV`, which previews share) and separate test/prod projects, SPA pageviews in PostHog, billing limits, public keys vs server-only secrets, ad-blockers and reverse proxies, checking each event in the live/debug view |
 
 ## Analytics levels
 
@@ -68,7 +68,8 @@ It finds:
 - GA4 configured without a consent default (or after `config`), pixels and PostHog loading before consent, but only when the project has a consent banner
 - the same tool initialised in more than one place (including gtag + `<GoogleAnalytics>` or GTM)
 - session recording with input masking turned off
-- analytics starting without an environment guard, a missing tracking plan file
+- analytics starting without an environment guard, or guarded only by `NODE_ENV` (preview deploys also run as production), a missing tracking plan file
+- PostHog in a single-page app (Next.js, React, Vue) without `capture_pageview: 'history_change'` or `defaults`, so only the first page load is counted
 
 What really arrives, project settings, retention and blockers can't be seen from the repo, so the script reminds you to check them in the tool's live/debug view.
 

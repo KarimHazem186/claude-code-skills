@@ -40,6 +40,37 @@ export function upgradeCharge(oldPrice: number, newPrice: number, periodStart: s
 
 Tested with node (2026-12): anchor 2026-01-31 → 2026-02-28, then 2026-03-31; anchor 2028-01-31 → 2028-02-29 (leap year); 2028-02-29 + 12 months → 2029-02-28; an upgrade 300.00 → 500.00 on 2026-04-16 of a 2026-04-01..05-01 period → 100.00; on the last day (04-30) → 6.67; on the end date → 0; a downgrade → 0.
 
+**Renewal charge job (saved-card tokens): once per period.** The cron overlaps a slow run, or the provider call times out and the job retries, and the card is charged twice for one month (then a dispute and its fee). So the period is claimed in the database before the provider is called:
+
+```sql
+create table subscription_charges (
+  id uuid primary key default gen_random_uuid(),   -- sent to the provider as the merchant reference / idempotency key
+  subscription_id text not null references subscriptions (id),   -- table and column names as mapped (Prisma: "Subscription")
+  period_end date not null,                         -- the period this charge pays for
+  amount_piasters bigint not null,
+  attempt int not null default 1,                   -- dunning retries after a definite failure
+  status text not null default 'pending' check (status in ('pending','succeeded','failed','unknown')),
+  provider_tx_id text unique,
+  created_at timestamptz not null default now(),
+  unique (subscription_id, period_end)              -- one charge per period, whatever the cron does
+);
+-- 1. claim the period and COMMIT before calling the provider; no row back = already claimed: don't charge
+insert into subscription_charges (subscription_id, period_end, amount_piasters)
+values ($1, $2, $3) on conflict (subscription_id, period_end) do nothing returning id;
+-- 2. charge the saved token with reference = id (and `${id}:${attempt}` on a dunning retry)
+-- 3. only a succeeded charge moves the period, once
+with c as (update subscription_charges set status = 'succeeded', provider_tx_id = $4
+            where id = $1 and status in ('pending', 'unknown') returning subscription_id, period_end)
+update subscriptions s set current_period_end = c.period_end::timestamp at time zone 'Africa/Cairo'   -- 00:00 Cairo, the instant
+  from c where s.id = c.subscription_id and s.current_period_end < c.period_end::timestamp at time zone 'Africa/Cairo';
+```
+
+- A timeout or an unclear answer sets `unknown`; the next run **queries the provider by that reference** and never charges a `pending`/`unknown` row again. A row stuck in `pending` (the job died mid-call) is treated the same way. When the query finds no transaction for that reference and the row is older than the provider's payment timeout (check its docs), mark it `failed` and let dunning take it (a dunning retry charges with a new reference); never charge it again directly. Alert on any row still `pending`/`unknown` after 1 hour, so a period is never left unbilled with nobody told.
+- A definite decline sets `failed` (the subscription goes `past_due`, §3); a dunning retry reopens the same row (`set attempt = attempt + 1, status = 'pending' … where status = 'failed'`, check the row count) and charges with the new reference.
+- In Prisma this is `subscriptionCharge.create` in its own short transaction (a `P2002` = already claimed), then the provider call, then the conditional `updateMany` + period update in a second transaction. The `Subscription.currentPeriodEnd` instant is 00:00 Cairo of the date, as in the first bullet.
+
+Tested on Postgres 16 (2026-12), with a text-id `subscriptions` table: the claim twice → one row, the second returns nothing; the success step twice → the period moves once (00:00 Cairo of 2026-03-31 → of 2026-04-30, i.e. 2026-04-29 21:00 UTC in summer time), the second updates 0 rows.
+
 ## 2. Subscription state
 
 ```prisma
@@ -127,11 +158,13 @@ Every event goes through the same pipeline as order webhooks: verify, store raw,
 
 ```
 every 10 minutes:
-  for order in orders where status = 'awaiting_payment' and expiresAt < now:   // expiresAt >= the provider's payment-session lifetime (Paymob: about an hour, check docs); Fawry reference: its expiry
+  for order in orders where status = 'awaiting_payment' and expiresAt < now and no 'authorized' payment:   // expiresAt >= the provider's payment-session lifetime (Paymob: about an hour, check docs); Fawry reference: its expiry
     tx = provider.findTransactionByReference(order.id)      // server-to-server status query; check docs
     if tx succeeded and amount/currency match → same "mark paid" path as the webhook
     elif tx failed or none → transition(awaiting_payment → expired), release stock   // a provider 'failed' → failed
     log the outcome
+  for order in orders where status = 'awaiting_transfer_review' and expiresAt < now:   // manual transfer: expiresAt = the owner's N hours
+    transition(awaiting_transfer_review → expired), release stock        // no provider to ask; a later transfer: expired → paid
 ```
 
 Make the job safe to run twice at the same time (conditional updates, or a lock row). This is what fixes "customer paid but webhook never arrived" automatically.

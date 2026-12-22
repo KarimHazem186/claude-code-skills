@@ -1,6 +1,6 @@
 # Documents, posting, lock date, numbering, balances and statements
 
-Read this before writing or reviewing any money document (invoice in the back office, receipt, credit note, supplier invoice, supplier payment, opening balance), a customer or supplier balance, a statement (كشف حساب), allocation of a payment to invoices, aging, document numbers, anything that edits or deletes a posted document, money column types (`int` vs `bigint`, reading `bigint` in JavaScript), duplicate customers and suppliers to merge, tax withheld at source by a customer or from a supplier and small remainders (§6b), or quotations (§11). Cheques and installments are in `cheques-installments-financing.md`; stock, cash boxes, approvals and exports in `stock-cash-and-reports.md`. Selling-side invoices, VAT and ETA e-receipts belong to `store-engineer`; roles and the audit log to `admin-dashboard`.
+Read this before writing or reviewing any money document (invoice in the back office, receipt, credit note, supplier invoice, supplier payment, opening balance), a customer or supplier balance, a statement (كشف حساب), allocation of a payment to invoices, aging, document numbers, anything that edits or deletes a posted document, money column types (`int` vs `bigint`, reading `bigint` in JavaScript), duplicate customers and suppliers to merge, tax withheld at source by a customer or from a supplier and small remainders (§6b), credit limits (§6c), or quotations (§11). Cheques and installments are in `cheques-installments-financing.md`; stock, cash boxes, approvals and exports in `stock-cash-and-reports.md`. Selling-side invoices, VAT and ETA e-receipts belong to `store-engineer`; roles and the audit log to `admin-dashboard`.
 
 All SQL below was run on Postgres 16 (a throwaway container), including the failure cases: inserts in a locked period, edits and deletes of posted rows, double posting, cancel without a reason, allocation above the open amount, and two sessions allocating against the same invoice at the same time (the second waited for the first and was refused). Prisma, supabase-js and Mongo snippets were **not** run; test them in the project.
 
@@ -277,6 +277,9 @@ begin
     raise exception 'write-off % needs an approval for this exact amount, within the small-remainder limit', p_id using errcode = 'P0001';
   end if;
   if p_opening_sign not in (1, -1) then raise exception 'sign must be 1 or -1' using errcode = 'P0001'; end if;
+  if d.doc_type = 'invoice' and d.party_id is not null and to_regproc('check_credit_limit') is not null then
+    perform check_credit_limit(d);                       -- credit limits (§6c), when installed
+  end if;
   delta := d.amount_piasters * case when d.doc_type in ('opening','fx_difference') then p_opening_sign else ledger_sign(d.doc_type) end;
   update documents set status = 'posted', posted_by = p_user, posted_at = now(),
          number = coalesce(d.number, next_doc_number(d.branch_id, d.doc_type, d.document_date))   -- invoice/credit_note: store's number
@@ -403,6 +406,39 @@ values ('tax_withheld', 1, 7, cairo_today(), 10000, 'WHT-CERT-0001', cairo_today
 ```
 
 Tested: invoice 10,000.00, receipt 9,900.00 allocated → 100.00 open; posting a `tax_withheld` of 100.00 with no certificate → refused, with one → posted (`WHT-…`), allocated → the invoice is fully paid and the customer's balance is 0; a supplier invoice of 5,000.00 settled by a payment of 4,950.00 and a `tax_withheld_payable` of 50.00 → supplier balance 0; a write-off of 3.00 with no approval → refused, one of 6.00 with an approval (limit 5.00) → refused, 3.00 with another manager's approval → posted and allocated.
+
+### 6c. Credit limits and cheques under collection
+
+**What goes wrong:** "credit limit" is a number on the customer screen that nothing checks, or a check that reads the balance first and then posts, so two invoices at the same moment both pass. Worse, a cheque in hand lowers the balance at once (`cheques-installments-financing.md` §1): a wholesale customer hands over post-dated cheques for everything, the balance shows 0, new credit invoices go through, and weeks later the cheques bounce with the debt far above anything the owner would have allowed.
+
+- **Exposure = ledger balance + received cheques not cleared yet** (`in_hand` or `deposited`, which includes a re-deposit). A bounced cheque is already back in the balance through its `cheque_bounce` document.
+- Checked **inside the posting transaction with the party row locked** (`for update`), against `parties.credit_limit_piasters` (null = no limit, 0 = cash only). `post_document` calls it for `invoice` documents (the line marked §6c above); the store's credit sale posts its mirrored invoice in the same transaction, so a refusal stops the sale.
+- Above the limit the invoice needs an **approval for that document version and amount** (`approval_requests`, `action = 'credit_limit'`, approver ≠ requester), like the other approvals. Who may change a limit is a role in `admin-dashboard`, and the change is audited.
+
+```sql
+alter table parties add column credit_limit_piasters bigint check (credit_limit_piasters >= 0);   -- null = no limit; 0 = cash only
+
+-- exposure = what the ledger says they owe + received cheques not cleared yet (a cheque in hand already lowered the balance)
+create function check_credit_limit(p_doc documents) returns void language plpgsql set search_path = public, pg_temp as $$
+declare lim bigint; bal bigint; uncleared bigint := 0;
+begin
+  -- the party row lock makes two invoices for one customer check one after the other
+  select credit_limit_piasters, balance_piasters into lim, bal from parties where id = p_doc.party_id for update;
+  if lim is null then return; end if;
+  if to_regclass('cheques') is not null then    -- nested: without cheques the query is never planned
+    select coalesce(sum(amount_piasters), 0) into uncleared from cheques
+     where party_id = p_doc.party_id and direction = 'received' and status in ('in_hand','deposited');
+  end if;
+  if bal + uncleared + p_doc.amount_piasters > lim and not exists (
+       select 1 from approval_requests a where a.action = 'credit_limit' and a.target_type = 'document' and a.target_id = p_doc.id
+          and a.target_version = p_doc.version and a.amount_piasters = p_doc.amount_piasters and a.status = 'approved') then
+    raise exception 'over the credit limit: owes % (% in uncleared cheques) + this invoice % > limit %',
+      bal + uncleared, uncleared, p_doc.amount_piasters, lim using errcode = 'P0001';
+  end if;
+end $$;
+```
+
+Tested: limit 1,000.00; an invoice of 400.00 paid by a post-dated cheque (balance 0) → a new invoice of 700.00 refused (exposure 400.00 in uncleared cheques), posted with another manager's approval for 700.00; a customer with no limit → posted; after the cheque cleared and with 900.00 owed, two invoices of 200.00 posted from two sessions at once → the second waited for the first and was refused.
 
 ## 7. Statement (كشف حساب) and the nightly check
 

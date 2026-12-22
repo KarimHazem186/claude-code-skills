@@ -16,6 +16,7 @@ Check in this order; stop when you find the gap.
 | Did it succeed? | Deploy log: build errors, failed health check, automatic rollback | `next build` failed on the server (type error, case-sensitive import) so the old version stayed |
 | Which commit is live? | `/api/version` route returning the commit; Vercel deployment details (commit sha); on a VPS `git -C /srv/app log -1 --oneline`, `cat .next/BUILD_ID`, `docker inspect <container> --format '{{.Config.Image}}'` | Live commit is older than the fix |
 | Is the new process running? | `pm2 describe <app>` (uptime, restarts), `docker compose ps` (created time), `systemctl status <service>` | Code pulled but PM2 never reloaded; container not recreated |
+| Do **all** instances run it? (bug "1 in 3 times") | Send the same request 10–20 times and compare; have `/api/version` also return the host or instance id; list every process, server and worker (`pm2 ls`, `docker ps` on each host, the platform's instances or regions, queue workers) and check each one's commit | One PM2 instance, a second VPS or a worker still runs the old build; an in-memory cache, session or rate limiter differs per instance |
 
 Proof that a commit is live: `git merge-base --is-ancestor <fix-sha> <deployed-sha> && echo included`.
 
@@ -23,13 +24,18 @@ A tiny version endpoint makes this a one-request check (suggest it as a next ste
 
 ```ts
 // app/api/version/route.ts
+import os from 'node:os';
+
 export const dynamic = 'force-dynamic';
 export function GET() {
-  return Response.json({ commit: process.env.VERCEL_GIT_COMMIT_SHA ?? process.env.GIT_COMMIT ?? 'unknown' });
+  return Response.json({
+    commit: process.env.VERCEL_GIT_COMMIT_SHA ?? process.env.GIT_COMMIT ?? 'unknown',
+    instance: `${os.hostname()}:${process.env.NODE_APP_INSTANCE ?? process.pid}`, // which server/process answered
+  });
 }
 ```
 
-(`VERCEL_GIT_COMMIT_SHA` is a Vercel system env var; on a VPS set `GIT_COMMIT` in the deploy script.)
+(`VERCEL_GIT_COMMIT_SHA` is a Vercel system env var; on a VPS set `GIT_COMMIT` in the deploy script. `os.hostname()` is the container id in Docker and the machine name on a VPS; `NODE_APP_INSTANCE` is set by PM2 in cluster mode. Don't use `process.env.HOSTNAME`: Next.js's Docker image sets it to `0.0.0.0` in every container.)
 
 If the fix is correct but not live: **don't touch the code.** Give the exact command (`git push origin main`, the deploy script, "Redeploy" in the platform) and the check to run after.
 
@@ -57,6 +63,7 @@ Caching defaults differ by version (for example, `fetch` and GET route handlers 
 | Difference | What happens | How to check / fix |
 |---|---|---|
 | **Env var missing on the server** | `undefined` at runtime → "Something went wrong", HMAC check fails, DB connects to nothing | Compare names in `.env.example` with what the code reads and what the platform has (names only). On Vercel, changing an env var needs a redeploy |
+| **Env var present but different** | A trailing space or newline, surrounding quotes, a PEM key whose `\n` stayed literal, or another value in Vercel Preview than Production: HMAC and signature checks fail only in production | Compare without printing the value: log the length and a short hash once in both places (`crypto.createHash('sha256').update(v).digest('hex').slice(0, 8)`), then remove the log. Trim on read; for multi-line keys `.replace(/\\n/g, '\n')`; check the env scope (Production / Preview / Development) |
 | **`NEXT_PUBLIC_*` baked at build** | The value is inlined into the JS during `next build`; a `?? 'http://localhost:3000'` default or a value set after the build ships to users | Set it before building, rebuild, redeploy. Prefer relative URLs (`/api/...`) for same-site calls |
 | **Build-time vs runtime env in Docker** | `ARG`/build env used for `NEXT_PUBLIC_*`, runtime `env_file` for server secrets; mixing them up gives empty values | Check the Dockerfile and compose file |
 | **Data shape** | Real data has Arabic with tashkeel, ة/ه, أ/إ/آ/ا, ى/ي, Arabic-Indic digits, nulls, empty strings, emoji, very long lists, rows from before a migration | Reproduce with a masked production sample; never assume the local seed is representative |
@@ -66,6 +73,7 @@ Caching defaults differ by version (for example, `fetch` and GET route handlers 
 | **Static vs dynamic rendering** | A page that reads cookies or the user made static at build shows the same (first or empty) data to everyone | `next build` route table; `force-static` + `cookies()` is a red flag |
 | **Proxy and cookies** | Behind nginx/Cloudflare: `req.protocol` is http, the IP is the proxy's, `Secure` cookies not set on http, `SameSite=None` without `Secure` dropped | `X-Forwarded-Proto`/`X-Forwarded-For` trusted from the proxy only; cookies `Secure` on https |
 | **CSS and RTL** | Classes built dynamically (`text-${color}`) purged by Tailwind; an icon `text-white` on a white header only in `dir="rtl"`; `ml-`/`mr-` instead of `ms-`/`me-` | Reproduce in Arabic and at phone width; fix in both languages (`ux-designer` owns the RTL rules) |
+| **One browser or device** | Checkout breaks only for visitors from Facebook or Instagram ads (the in-app browser), only on an old iOS (`structuredClone` missing), or the page crashes with `removeChild`/`insertBefore` errors because Chrome's auto-translate rewrote the Arabic page under React | Read the User-Agent of the failing requests (access log, error tracking); reproduce in that browser (Android remote debugging, an iOS simulator or real device, opening the link inside the app); check `browserslist` and polyfills; `translate="no"` on the root (or the dynamic part) when auto-translate breaks it |
 | **Minification / server-client split** | Code relying on function names, `window` in a server component, a secret used in client code (undefined in the browser) | Reproduce with `next build && next start` |
 
 Local production-like run: `next build && next start` with the same env names (placeholder values), `TZ=UTC`, and the production-shaped sample. `next dev` hides most of these differences.

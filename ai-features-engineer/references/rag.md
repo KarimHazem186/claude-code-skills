@@ -42,7 +42,7 @@ create index on document_chunks (tenant_id);
 ```
 
 - Very large vectors may need `halfvec` for indexing: Supabase's HNSW page documents a cast for vectors above its `vector` index limit; check the current limit before choosing a model.
-- With a selective `WHERE` (one small tenant), an approximate index can return fewer rows than `LIMIT`. pgvector 0.8+ has iterative index scans (`hnsw.iterative_scan`, off by default); for small tables an exact scan is fine. Measure before tuning (`speed-engineer`).
+- With a selective `WHERE` (one small tenant), an approximate index can return fewer rows than `LIMIT`. pgvector 0.8+ has iterative index scans (`hnsw.iterative_scan`, off by default); for small tables an exact scan is fine. Measure before tuning (`speed-engineer`), and test retrieval as the **smallest tenant**: a filtered approximate search can return zero chunks there while big tenants look fine. On Supabase set such parameters inside the function: `perform set_config('hnsw.iterative_scan', 'relaxed_order', true)` in plpgsql, or `select set_config(…)` as the first statement of a `language sql` function; a `set hnsw...` clause on the function can fail with "permission denied to set parameter".
 
 ## 3. Isolation: retrieval is access control
 

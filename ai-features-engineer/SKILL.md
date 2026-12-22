@@ -111,7 +111,7 @@ Short rules here. RAG schema and SQL in [references/rag.md](references/rag.md); 
 
 **Do:**
 - **Call the model only from the server** (route handler, server action, Edge Function). No provider SDK in client files, no `dangerouslyAllowBrowser`, no `NEXT_PUBLIC_`/`VITE_`/`EXPO_PUBLIC_` AI keys. Client hooks like `useChat` that call **your own** route are fine.
-- **Auth on the AI route** (or a strict anonymous limit and a captcha-like check for public bots), **a per-user rate limit**, and a **per-user and global daily/monthly budget** tracked from token usage. Set a usage limit or alert in the provider dashboard too (the user's step; check what the provider offers).
+- **Auth on the AI route** (or a strict anonymous limit and a captcha-like check for public bots), **a per-user rate limit**, and a **per-user and global daily/monthly budget** tracked from token usage, reserved atomically before the call and settled after it, also when a stream is cancelled (racy check-then-record lets parallel requests pass the cap). Set a usage limit or alert in the provider dashboard too (the user's step; check what the provider offers).
 - A leaked key is rotated in the provider dashboard first, then removed from code and history (`security-engineer` for history cleanup, `devops-engineer` for production env).
 
 **Verify:** `ai-check.mjs` shows no AI keys in client code or public env; calling the route without a session gets 401; the 31st request in an hour gets 429.
@@ -121,7 +121,7 @@ Short rules here. RAG schema and SQL in [references/rag.md](references/rag.md); 
 **Why:** the biggest model with no output cap in a loop over every record is how a bill goes from $5 to $400 in a day.
 
 **Do:**
-- **Start with the smallest model tier that passes the eval set;** move up only for the cases that fail. Model IDs live in env/config (`AI_MODEL_CHAT`, `AI_MODEL_SMALL`), never repeated as literals across files.
+- **Start with the smallest model tier that passes the eval set;** move up only for the cases that fail. Model IDs live in env/config (`AI_MODEL_CHAT`, `AI_MODEL_SMALL`), never repeated as literals across files. Note the model's retirement date in the profile, alert on a jump in provider 4xx errors or fallback replies, and run the eval set on the replacement before switching.
 - **Always set an output cap, a timeout (abort signal) and a retry limit;** cap conversation history (last N turns or a running summary) and retrieved context size.
 - **Agents: a maximum number of steps/tool calls per task** and a cost ceiling per task.
 - **Batch and background work** (summarize 10,000 orders) goes through a queue with a budget, not a `for` loop in a request (`system-designer` for the queue).
@@ -135,6 +135,7 @@ Short rules here. RAG schema and SQL in [references/rag.md](references/rag.md); 
 
 **Do:** (patterns in [references/safety-and-cost.md](references/safety-and-cost.md))
 - **The system prompt is fixed text you wrote.** User input and retrieved content go in the user/messages part, clearly delimited and labelled as data. Never build the system prompt by concatenating user text.
+- **The server owns the conversation.** Load history from a conversations table filtered by the session user (and tenant); accept only the new user message from the client, with a length cap; only the server writes assistant and tool turns. A conversation fetched by id alone is another user's chat.
 - **Assume the system prompt is public:** no secrets, keys, internal URLs or other users' data in it.
 - **Defend with permissions, not with wording.** "Never reveal…" in a prompt is a speed bump; the real defense is that the model's context only contains what this user may see and its tools can only do what this user may do.
 - Test with a few injection strings (in Arabic and English) in user input and inside a document.
@@ -163,6 +164,7 @@ Short rules here. RAG schema and SQL in [references/rag.md](references/rag.md); 
 - **Same embedding model for indexing and querying;** re-embed when documents change or the model changes (store the model name per row).
 - **Chunk by meaning** (headings, paragraphs, FAQ entries), a few hundred tokens with small overlap; keep the source title and URL with each chunk.
 - **Grounding:** answer only from retrieved chunks, cite them, and **reply "I don't know, here's how to reach support" when nothing passes the similarity threshold.**
+- **Cached answers are scoped:** cache only answers built from public data, or key the cache by tenant (and user when personal rows were used), prompt/model version and source document versions; never one semantic cache across tenants.
 - **Live facts from tools, never from embeddings:** prices, stock, fees and order status come from a read tool that queries the DB at answer time (keep them out of embedded text, which goes stale); policy answers cite the current policy page; the bot never grants discounts, refunds or exceptions in text (what it says can bind the shop), a code check drops prices no tool returned, and the UI says the final price is the one at checkout ([references/rag.md](references/rag.md) §5).
 
 **Verify:** a test user from tenant A can't retrieve tenant B's chunk (test it); an off-topic question gets the "don't know" reply; every answer shows its sources; after a product's price changes, the bot quotes the new price.
@@ -186,6 +188,7 @@ Short rules here. RAG schema and SQL in [references/rag.md](references/rag.md); 
 **Do:**
 - **A small eval set of real questions** (15–50) with the expected answer or the facts it must contain, including: off-topic questions ("don't know" expected), injection attempts, other-tenant questions, and **both Egyptian Arabic and MSA/English**.
 - **Run it before changing the prompt, the model, chunking or retrieval settings;** compare pass counts. A simple script that calls your own endpoint and checks facts or uses a grader model is enough; tests that guard it belong to `qa-engineer`.
+- **Health, medicine, legal and money:** no dosage, diagnosis, treatment, legal or investment advice, even if a document holds the answer; answer logistics, hand over to a human (pharmacist, doctor, staff) in one tap, and show an emergency number for urgent symptoms. Refusal and handoff cases in Egyptian Arabic go in the eval set.
 - Watch real usage: thumbs up/down, "don't know" rate, cost per conversation, latency.
 
 **Verify:** the eval file exists and has a pass count from the last run; the profile says when to run it.

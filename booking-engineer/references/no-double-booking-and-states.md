@@ -2,7 +2,7 @@
 
 Read this before writing or reviewing the bookings table, the route or action that creates a booking, anything that changes a booking's status (confirm, cancel, reschedule, no-show, expire), deposits, classes with seats, a waitlist, or clinic patients and their notes. Taking the payment itself belongs to `payments-engineer`; sending messages to `notifications-engineer`; who may press which admin button to `admin-dashboard`. ORM APIs change between versions: check current docs (Prisma, Supabase, Mongoose; checked 2026-12).
 
-The SQL below was run on Postgres 16 (btree_gist, EXCLUDE, the partial unique index, the trigger, the expire-then-insert transaction, two concurrent sessions and the waitlist offer function and trigger). The Prisma and supabase-js error shapes were **not** run; test them in the project.
+The SQL below was run on Postgres 16 (btree_gist, EXCLUDE, the partial unique index, the trigger, the expire-then-insert transaction, two concurrent sessions, the waitlist offer function and trigger, and `book_slot` with stub `auth.uid()` and roles: a direct client insert refused by RLS, `anon` refused, another customer's stale hold expired, two concurrent "any available" requests getting stylists A and B, two concurrent requests from one customer at the cap giving one success, a break, closed hours and a too-close cash reference refused). The Prisma and supabase-js error shapes were **not** run; test them in the project.
 
 ---
 
@@ -212,37 +212,97 @@ Keep the existing response shape for the screens that call the route; add `409` 
 
 ## 3. Supabase
 
-Do the booking in a Postgres function called with `rpc()`, so the expire-then-insert runs in one transaction:
+Do the booking in one Postgres function called with `rpc()`, so the checks, expire-then-insert and the insert run in one transaction. It is **`security definer`**: customers get **no INSERT or UPDATE policy on `bookings`**, otherwise the browser can call `supabase.from('bookings').insert({ status: 'confirmed', price_piasters: 0, … })` directly and skip the deposit, the price snapshot and the hours check. The function takes the customer from `auth.uid()` and sets status, prices and expiry itself; as the table owner it can also expire another customer's stale hold, which an invoker function under RLS can't see.
 
 ```sql
-create or replace function book_slot(p_resource bigint, p_service bigint, p_starts timestamptz, p_hold_minutes int default 10)
-returns bigint language plpgsql security invoker as $$
-declare s services; v_id bigint; v_ends timestamptz; v_range tstzrange;
+-- the hours check the booking function re-runs (same-day windows; overnight tails and Ramadan overrides: time-and-availability.md §1, §4)
+create or replace function slot_is_open(p_resource bigint, p_starts timestamptz, p_ends timestamptz)
+returns boolean language sql stable set search_path = public, pg_temp as $$
+  with l as (select (p_starts at time zone 'Africa/Cairo') s, (p_ends at time zone 'Africa/Cairo') e)   -- Cairo wall clock
+  select exists (select 1 from working_hours h, l
+                  where h.resource_id = p_resource and h.weekday = extract(dow from l.s)
+                    and l.s::date = l.e::date and l.s::time >= h.opens and l.e::time <= h.closes)
+     and not exists (select 1 from breaks b, l
+                  where b.resource_id = p_resource and b.weekday = extract(dow from l.s)
+                    and l.s::time < b.ends and l.e::time > b.starts)
+     and not exists (select 1 from closures c, l
+                  where (c.resource_id is null or c.resource_id = p_resource)
+                    and c.during && daterange(l.s::date, l.e::date, '[]'))
+$$;
+
+-- p_resources: the staff the customer picked ({7}), or every eligible one for "any available", in the order to try
+create or replace function book_slot(p_resources bigint[], p_service bigint, p_starts timestamptz, p_pay text default 'online')
+returns bigint language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  s services; v_id bigint; v_ends timestamptz; v_range tstzrange; v_exp timestamptz; r bigint; v_open boolean := false;
+  v_customer   uuid     := auth.uid();                -- never a customer id from the request
+  v_notice     interval := interval '60 minutes';      -- business settings (load them from a settings row)
+  v_horizon    interval := interval '30 days';
+  v_hold       interval := interval '10 minutes';      -- card / wallet hold
+  v_cash_hold  interval := interval '6 hours';         -- cash reference / transfer: at least that method's expiresAt (§5)
+  v_max_active int      := 3;                          -- active future bookings per customer (§6)
 begin
+  if v_customer is null then raise exception 'sign in first' using errcode = '42501'; end if;
   select * into s from services where id = p_service and active;
   if not found then raise exception 'unknown service' using errcode = '22023'; end if;
+  if p_starts < now() + v_notice or p_starts > now() + v_horizon then
+    raise exception 'outside the booking window' using errcode = '22023';
+  end if;
   v_ends  := p_starts + make_interval(mins => s.duration_min);
   v_range := tstzrange(p_starts - make_interval(mins => s.buffer_before_min), v_ends + make_interval(mins => s.buffer_after_min), '[)');
-  -- availability rules (hours, closures, minimum notice) are re-checked here or by a helper function
-  update bookings set status = 'expired'
-   where resource_id = p_resource and status = 'held' and expires_at < now() and blocked && v_range;
-  insert into bookings (resource_id, service_id, customer_id, starts_at, ends_at, blocked, status, expires_at,
-                        service_name, duration_min, price_piasters, deposit_piasters)
-  values (p_resource, p_service, auth.uid(), p_starts, v_ends, v_range,
-          case when s.deposit_piasters > 0 then 'held' else 'confirmed' end,
-          case when s.deposit_piasters > 0 then now() + make_interval(mins => p_hold_minutes) end,
-          s.name, s.duration_min, s.price_piasters, s.deposit_piasters)
-  returning id into v_id;
-  return v_id;
+  if s.deposit_piasters > 0 then
+    v_exp := now() + case when p_pay = 'cash_ref' then v_cash_hold else v_hold end;
+    if v_exp > p_starts - v_notice then
+      if p_pay = 'cash_ref' then raise exception 'pay by card or wallet for this slot' using errcode = '22023'; end if;
+      v_exp := p_starts - v_notice;
+    end if;
+  end if;
+  -- one request per customer at a time, so two parallel requests can't both pass the cap
+  perform pg_advisory_xact_lock(hashtextextended('booking:' || v_customer::text, 0));
+  if (select count(*) from bookings where customer_id = v_customer and status in ('held','confirmed')
+        and starts_at > now() and not (status = 'held' and expires_at < now())) >= v_max_active then
+    raise exception 'too many active bookings' using errcode = 'P0001';
+  end if;
+  foreach r in array p_resources loop
+    continue when not exists (select 1 from resource_services where resource_id = r and service_id = p_service)
+               or not slot_is_open(r, p_starts, v_ends);
+    v_open := true;
+    -- runs as the function owner, so another customer's stale hold is expired too
+    update bookings set status = 'expired'
+     where resource_id = r and status = 'held' and expires_at < now() and blocked && v_range;
+    begin
+      insert into bookings (resource_id, service_id, customer_id, starts_at, ends_at, blocked, status, expires_at,
+                            service_name, duration_min, price_piasters, deposit_piasters)
+      values (r, p_service, v_customer, p_starts, v_ends, v_range,
+              case when s.deposit_piasters > 0 then 'held' else 'confirmed' end, v_exp,
+              s.name, s.duration_min, s.price_piasters, s.deposit_piasters)
+      returning id into v_id;
+      return v_id;
+    exception when exclusion_violation or unique_violation then
+      null;                                            -- just taken on this resource: try the next one
+    end;
+  end loop;
+  if not v_open then raise exception 'closed at that time' using errcode = '22023'; end if;
+  raise exception 'slot taken' using errcode = '23P01';         -- the code the client already maps to "just taken"
 end $$;
+revoke execute on function book_slot(bigint[], bigint, timestamptz, text) from public, anon;
+grant  execute on function book_slot(bigint[], bigint, timestamptz, text) to authenticated;
+
+-- customers read their own rows; there is no insert or update policy: booking goes through book_slot only
+alter table bookings enable row level security;
+create policy bookings_own_read on bookings for select to authenticated using (customer_id = auth.uid());
 ```
 
 ```ts
-const { data, error } = await supabase.rpc('book_slot', { p_resource, p_service, p_starts });
+const { data, error } = await supabase.rpc('book_slot', { p_resources: [resourceId], p_service, p_starts });   // "any available": every eligible id
 if (error?.code === '23P01' || error?.code === '23505') return slotTaken();   // PostgREST passes the Postgres SQLSTATE in error.code; confirm in a test
 ```
 
-RLS still applies (`security invoker`); the customer may insert only their own bookings, and reading other customers' bookings stays closed (`security-engineer`). Availability for the public needs busy times, not who booked: expose a view or function that returns only `blocked` ranges.
+- Functions are executable by `public` by default: the `revoke … from public, anon` matters, a grant alone leaves `anon` able to call it.
+- **"Any available":** pass the eligible staff in a fixed order (by id, or least booked that day). Each insert runs in its own savepoint (`begin … exception`), so if a parallel request just took stylist A, the function tries B and C and answers "taken" only after all of them fail.
+- Settings (notice, horizon, hold lengths, the cap) belong in a settings row the function reads; they are constants here to keep it short.
+- Cancel and reschedule go through their own functions too (§6), with the same `security definer` pattern. Reading other customers' bookings stays closed (`security-engineer`). Availability for the public needs busy times, not who booked: expose a view or function that returns only `blocked` ranges.
+- **Test it:** a direct insert as `authenticated` is refused (`42501`, RLS); `anon` can't execute the function.
 
 ---
 
@@ -251,8 +311,8 @@ RLS still applies (`security invoker`); the customer may insert only their own b
 1. Validate input: resource, service, start instant; the service is offered by that resource.
 2. Re-check the rules on the server: start is on the grid, inside working hours for that local day, not in a break or closure, `>= now() + minimum notice`, `<= horizon`.
 3. `UPDATE bookings SET status='expired' WHERE resource_id=$1 AND status='held' AND expires_at < now() AND blocked && $range` (stale holds stop blocking).
-4. `INSERT` the booking (status `held` with `expires_at` if a deposit is needed, else `confirmed`) with the snapshots.
-5. Commit. A `23P01`/`23505` → 409 "just taken" with fresh slots.
+4. `INSERT` the booking (status `held` with `expires_at` if a deposit is needed, else `confirmed`) with the snapshots. For "any available", run steps 3–4 per eligible resource in a fixed order, each insert in a savepoint, and stop at the first that succeeds (§3).
+5. Commit. A `23P01`/`23505` (after every eligible resource failed) → 409 "just taken" with fresh slots.
 
 Verified on Postgres 16: a second overlapping insert gets `23P01`; a concurrent second session **waits for the first to commit and then gets `23P01`** (no double booking even at the same instant); a `cancelled` row doesn't block; an expired hold blocks until step 3 runs, then the new booking succeeds.
 
@@ -291,6 +351,7 @@ held ──(payment webhook)──▶ confirmed ──(after end)──▶ compl
 - **Every transition is conditional:** `UPDATE bookings SET status='cancelled', cancelled_at=now(), cancelled_by=$2 WHERE id=$1 AND status IN ('held','confirmed') RETURNING …`; Prisma `updateMany({ where: { id, status: { in: ['held','confirmed'] } }, data })` and `count === 1`. Zero rows = already changed: answer "already cancelled", run nothing.
 - Side effects in the same transaction or written to an outbox table and processed by a job, **exactly once**: free the seat counter, refund request per policy (`payments-engineer`), cancellation message (`notifications-engineer`), offer the slot to the waitlist (Multi-branch; one person at a time, see "Waitlist" below).
 - `confirmed` for deposit bookings comes **only** from `payments-engineer`'s verified webhook: `WHERE id = $1 AND status = 'held'`. A replayed webhook changes nothing. A payment for a hold that already expired: try to confirm if the range is still free (re-insert under the constraint); otherwise refund and tell the customer.
+- **The hold lasts at least as long as the payment can still be made.** In Egypt the customer often gets a cash reference to pay at an outlet or wallet later, not within 10 minutes; if the hold expires first, someone else books the slot and the paid customer gets a refund instead of the appointment. `payments-engineer` sets each payment method's `expiresAt` and runs the expiry job (its `references/flows.md` §3 and §8). **The hold lasts at least as long as the chosen method's `expiresAt`** and never past the slot start minus the minimum notice (`book_slot` in §3: a short hold for card and wallet, a longer one for a delayed reference). If that doesn't fit, offer only the faster methods for that slot, or pay at the place; a payment that still arrives after the hold expired is confirmed manually if the slot is free, otherwise refunded (above).
 
 ### Waitlist: one offer at a time, as a hold
 
@@ -378,4 +439,5 @@ create trigger bookings_waitlist_next after update of status on bookings
 - **Who can cancel:** the customer through their account, or a link with a **random token** (32 bytes, base64url) stored as a SHA-256 hash in `cancel_token_hash`, expiring at the booking start; or an HMAC of `bookingId.expiry` with a server secret, compared in constant time. Never `/cancel/123`. Staff cancel from the admin (permission from `admin-dashboard`, logged in its audit log).
 - **Cutoff:** `now() < starts_at - interval '3 hours'` on instants; show "you can cancel until 7:00 PM Cairo time" in the message.
 - **Reschedule:** in one transaction, cancel the old booking and insert the new one (the new insert is checked by the constraint; if it fails, the old booking stays), or `UPDATE … SET starts_at, ends_at, blocked` on the same row (the constraint re-checks updates). Deposit carries over; policy decides whether late moves count as cancellations.
+- **Fake and hoarded bookings:** pay at the place and guest bookings by phone let a script or a rival book every evening slot with random numbers. Owner setting: **max active future bookings per phone or account** (e.g. 2–3), checked inside the booking transaction under a per-customer lock (`pg_advisory_xact_lock` in `book_slot`, §3), or two parallel requests both pass the count. A **guest** booking is inserted `held` with a short `expires_at` and becomes `confirmed` only after the phone is confirmed (OTP or a reply, sent by `notifications-engineer`); the cap counts by the E.164 phone. Rate limits and bot protection on the booking route: `security-engineer`.
 - **No-show:** marked by staff only, only after `starts_at`; keep a per-customer count; a rule such as "after 2 no-shows, online booking needs a deposit" is a policy choice for the owner. Fees only if the published policy says so (`privacy-legal` writes that page; Egypt's consumer law applies to it).

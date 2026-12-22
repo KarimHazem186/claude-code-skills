@@ -84,7 +84,7 @@ await prisma.$transaction(async (tx) => {
 });
 ```
 
-`updateMany` returns `{ count }`; that count is the "rows affected" check. Never `findUnique` → `if (stock >= qty)` → `update({ data: { stock: stock - qty } })`.
+`updateMany` returns `{ count }`; that count is the "rows affected" check. Never `findUnique` → `if (stock >= qty)` → `update({ data: { stock: stock - qty } })`. **An unconditional decrement after a JavaScript check is still an oversell:** `if (p.stock < q) throw` then `update({ where: { id }, data: { stock: { decrement: q } } })` (or Mongo `$inc: { stock: -q }` without `$gte` in the filter, or SQL `SET stock = stock - $1` without `AND stock >= $1`): two orders both pass the check and both decrements succeed. The condition belongs in the update's own filter.
 
 **Raw SQL / Drizzle / Knex:** `UPDATE variants SET stock = stock - $2 WHERE id = $1 AND stock >= $2` and check the affected row count. When you must read first (e.g. to compute something complex), lock the row: `SELECT … FROM variants WHERE id = ANY($1) ORDER BY id FOR UPDATE` inside the transaction (lock in a fixed order, by id, to avoid deadlocks).
 
@@ -111,6 +111,8 @@ Multi-document transactions need a replica set or sharded cluster (Atlas is one;
 
 ```sql
 create or replace function public.place_order(p_lines jsonb, p_governorate text, p_coupon text)
+-- adding p_key uuid ("One order per tap" below) creates a NEW 4-argument function: in the same migration
+-- drop function public.place_order(jsonb, text, text), and revoke/grant below on (jsonb, text, text, uuid)
 returns uuid language plpgsql security definer set search_path = '' as $$
 declare v_order uuid; v_customer uuid := auth.uid(); l jsonb; v_rows int;
 begin
@@ -127,13 +129,70 @@ begin
   insert into public.orders (customer_id, …) values (v_customer, …) returning id into v_order;
   return v_order;
 end $$;
-revoke execute on function public.place_order(jsonb, text, text) from public, anon;
+revoke execute on function public.place_order(jsonb, text, text) from public, anon;   -- with p_key: (jsonb, text, text, uuid)
 grant execute on function public.place_order(jsonb, text, text) to authenticated;
 ```
+
+Changing a function's parameter list with `create or replace` adds a second function next to the old one: the old one stays callable, and the new one gets the default EXECUTE for everyone (on Supabase, `anon` too). Drop the old signature and revoke/grant on the new one in the same migration; `select oid::regprocedure, proacl from pg_proc where proname = 'place_order'` shows what is left.
 
 Keep RLS on with **no** customer UPDATE policy on `variants` and no direct INSERT policy on `orders`: the function is the only way in. `security definer` with an empty `search_path` and schema-qualified names; call it with the user's session client so `auth.uid()` is set (more on definer functions: `security-engineer`).
 
 Add a DB guard too: `CHECK (stock >= 0)` (SQL) — a bug then fails loudly instead of going negative.
+
+### One order per tap, bundles and "max N per customer"
+
+- **One order per tap.** A slow network, a double tap or a browser retry sends "Confirm order" twice, and each call creates an order: two COD orders, stock taken twice, two shipments. The checkout page creates `idempotencyKey = crypto.randomUUID()` once when it opens (the same key `payments-engineer`'s checkout uses) and disables the button while the request runs; `orders.idempotency_key` is unique, and placing an order with a key that exists returns that order. Insert the order **before** taking stock, so a parallel twin waits on the unique index and then gets the first order back with nothing to undo (Prisma: look the key up first, and on `P2002` from the create, which rolls the transaction back, return `findUnique({ where: { idempotencyKey } })`).
+- **Bundles (a kit, a box of 3 items):** a sellable variant with `bundle_items(bundle_variant_id, component_variant_id, qty)` and **no stock of its own**. Placing the order expands each bundle line into its components, merges them with the other lines per variant, and decrements each through the same fixed-order conditional loop, so the kit stops selling when any part runs out. "Buy X get Y" offers: offers-and-bundles in the coupons reference §1.
+- **Max N per customer** (flash sale, scarce discounted item): optional `variants.max_per_customer`, checked inside the order transaction against the quantity in that customer's open (not cancelled) orders, under a lock on (variant, customer key) so two parallel orders can't both pass. The customer key is the customer id or, for guests, the verified phone in E.164, the same `customer_key` coupon redemptions use (coupons reference §1); guest checkout with a new spelling of the name doesn't get around it.
+
+```sql
+-- inside place_order, in this order (default READ COMMITTED: each statement sees what committed before it)
+-- declare: v_order, v_customer_key text, v_max int, v_had bigint, v_rows int, l record; p_key uuid is a new parameter
+-- 1. the key first (plus the order's other columns)
+insert into public.orders (customer_key, idempotency_key) values (v_customer_key, p_key)
+on conflict (idempotency_key) do nothing returning id into v_order;
+if v_order is null then   -- repeat or parallel twin: the same order; another customer's key returns null: refuse
+  return (select id from public.orders where idempotency_key = p_key and customer_key = v_customer_key);
+end if;
+-- (insert the order lines here, one row per line)
+-- 2. per-customer limit, per variant that has one: the lines themselves AND the parts inside bundle lines,
+--    so a limited item sold inside a kit counts too (a kit with its own limit is still checked as the kit)
+for l in
+  select x.variant_id, sum(x.q)::int as q from (
+    select ol.variant_id, ol.qty as q from public.order_lines ol where ol.order_id = v_order
+    union all
+    select b.component_variant_id, ol.qty * b.qty from public.order_lines ol
+      join public.bundle_items b on b.bundle_variant_id = ol.variant_id where ol.order_id = v_order
+  ) x group by x.variant_id order by x.variant_id
+loop
+  select max_per_customer into v_max from public.variants where id = l.variant_id;
+  continue when v_max is null;
+  perform pg_advisory_xact_lock(hashtextextended(l.variant_id::text || '|' || v_customer_key, 0));   -- held until commit
+  select coalesce(sum(x.q), 0) into v_had from (                    -- the same expansion over the earlier orders
+    select ol.qty as q from public.order_lines ol join public.orders o on o.id = ol.order_id
+     where ol.variant_id = l.variant_id and o.customer_key = v_customer_key and o.id <> v_order
+       and o.status not in ('cancelled', 'expired', 'failed')       -- orders whose stock went back don't count
+    union all
+    select ol.qty * b.qty from public.order_lines ol join public.orders o on o.id = ol.order_id
+      join public.bundle_items b on b.bundle_variant_id = ol.variant_id
+     where b.component_variant_id = l.variant_id and o.customer_key = v_customer_key and o.id <> v_order
+       and o.status not in ('cancelled', 'expired', 'failed')
+  ) x;
+  if v_had + l.q > v_max then raise exception 'limit_per_customer:%', l.variant_id; end if;
+end loop;
+-- 3. stock: bundles expanded into components, merged, fixed order
+for l in
+  select coalesce(b.component_variant_id, ol.variant_id) as vid, sum(ol.qty * coalesce(b.qty, 1))::int as q
+    from public.order_lines ol left join public.bundle_items b on b.bundle_variant_id = ol.variant_id
+   where ol.order_id = v_order group by 1 order by 1
+loop
+  update public.variants set stock = stock - l.q where id = l.vid and stock >= l.q;
+  get diagnostics v_rows = row_count;
+  if v_rows = 0 then raise exception 'out_of_stock:%', l.vid; end if;
+end loop;
+```
+
+Was run on Postgres 16 (2026-12), this fragment as written inside one function (with the line insert filled in): the same key twice, one after the other and in parallel (the first held open 2 s) → one order, stock taken once; the same key from another customer → null, no order; a kit of camera + lens → both decremented, the next kit refused on the lens; limit 2 per customer with two parallel orders of 2 → one refused; 2 then 1 more → refused; the limited item inside a kit: kit ×1 then kit ×2 → refused, the item 1 + kit 1 in one order → 2, accepted, item 2 + kit 1 → refused, two parallel orders of item 1 + kit 1 → one refused; after that order `expired`, and later `cancelled`, the customer can buy again.
 
 ## 4. When stock is taken, and giving it back once
 
@@ -141,6 +200,7 @@ Add a DB guard too: `CHECK (stock >= 0)` (SQL) — a bug then fails loudly inste
 |---|---|---|
 | COD | When the order is placed | On cancel (before shipping), on refused delivery when the parcel returns, on return after inspection |
 | Online | Reserve at `awaiting_payment` until `expires_at` (`payments-engineer` sets it: at least the provider's payment-session lifetime, a Fawry reference's own expiry) | `failed` or `expired`: the side effect releases it; on `paid` the reservation becomes the sale |
+| Manual transfer (InstaPay, wallet) | Reserve at `awaiting_transfer_review` until `expires_at` (the N hours the owner chose; `payments-engineer`) | Not confirmed in time: its expiry job moves it to `expired` and releases it; a transfer found later is `expired → paid` |
 
 - **Restore inside the state change, once:** `const CANCELLABLE = Object.keys(TRANSITIONS).filter((s) => TRANSITIONS[s].includes('cancelled'))`, then `updateMany({ where: { id, status: { in: CANCELLABLE } }, data: { status: 'cancelled', stockRestored: true } })`, and only if `count === 1` give the stock back, in the same transaction. A second cancel matches 0 rows and does nothing. `awaiting_payment → cancelled` releases the reservation; the other states restore the sold stock. `expired` and `failed` can't go to `cancelled` (their stock is already back), so a late cancel never restores twice.
 - The release job uses the same conditional update (`WHERE status = 'awaiting_payment' AND expires_at < now()` → `expired`, after `payments-engineer`'s job asked the provider), so it can't race with a late `paid` event. A verified payment that arrives after that is `expired → paid` (§5).
@@ -179,7 +239,7 @@ select id, $2, 'adjustment', $3, $4 from u;       -- 0 rows inserted → would g
 ```ts
 // units still on the shelf but already sold or reserved (not yet shipped)
 const committed = await tx.orderLine.aggregate({
-  where: { variantId: id, order: { status: { in: ['awaiting_payment', 'awaiting_transfer_review', 'pending', 'paid', 'confirmed', 'preparing'] } } },
+  where: { variantId: id, order: { status: { in: ['awaiting_payment', 'awaiting_transfer_review', 'awaiting_rx_review', 'pending', 'paid', 'confirmed', 'preparing'] } } },
   _sum: { quantity: true },
 });
 const newStock = countedOnShelf - (committed._sum.quantity ?? 0);
@@ -207,10 +267,11 @@ await tx.stockMovement.create({ data: { variantId: id, qtyChange: newStock - see
 export const TRANSITIONS = {
   awaiting_payment: ['paid', 'failed', 'expired', 'cancelled'],   // online, unpaid. paid/failed/expired only from payments-engineer; at the counter, pay_order
   awaiting_transfer_review: ['paid', 'expired', 'cancelled'],     // manual InstaPay/wallet transfer, an admin confirms (payments-engineer)
+  awaiting_rx_review: ['confirmed', 'cancelled'],                 // pharmacy: an rx_required line waits for a pharmacist (below)
   expired:    ['paid'],                              // a verified payment that arrived late: re-take the stock (below), else refund
   failed:     [],                                    // provider says failed; late money on it (or on cancelled) → refund, never revive
-  paid:       ['confirmed', 'cancelled'],            // cancelled after paid → refund request in the outbox (payments-engineer)
-  pending:    ['confirmed', 'cancelled'],            // COD, waiting for the confirmation call
+  paid:       ['confirmed', 'awaiting_rx_review', 'cancelled'], // cancelled after paid → refund request in the outbox (payments-engineer)
+  pending:    ['confirmed', 'awaiting_rx_review', 'cancelled'], // COD, waiting for the confirmation call
   confirmed:  ['preparing', 'cancelled'],
   preparing:  ['shipped', 'cancelled'],
   shipped:    ['delivered', 'delivery_failed'],
@@ -233,6 +294,7 @@ export async function transition(tx, orderId, from, to, actor) {
 - Keep a `order_status_history(order_id, from, to, actor_id, reason, at)` table; staff permissions per transition come from `admin-dashboard`.
 - **`paid_at` is the one "money came in" fact**, set once (`… SET paid_at = now() WHERE id = $1 AND paid_at IS NULL`) in three places: `→ paid` from the verified online event, `pay_order` at the counter, and for **COD when the customer hands over the cash**: the `shipped → delivered` side effect (courier) or the driver's delivery with its `collected` row (`restaurant-and-own-delivery.md` §5). A COD order doesn't pass through the `paid` status (it is already shipped); `paid_at` is what revenue, `admin-dashboard`'s KPIs and `analytics-engineer`'s `order_completed` read, so COD sales are counted on the day the cash was collected. The courier's later settlement (`cod_collected_at`, fee) is reconciliation of that money (§6), not a second sale.
 - **Late payment:** `expired → paid` re-takes the stock with the same conditional decrement in the payment's transaction; if any line is gone, the order stays `expired`, the payment is recorded, and it goes on the refund list (`payments-engineer`, with the owner's yes). `cancelled` and `failed` stay terminal: money arriving on them is refunded the same way.
+- **Pharmacy: prescription-only items.** Products get an `rx_required` flag. An order with such a line goes to `awaiting_rx_review` (from `pending` for COD or from `paid` online, in the map above; its stock stays taken, and a cancel there restores it once like any cancel), never straight to `confirmed` or the courier, even for COD; the prescription image goes to a private bucket with short signed URLs (`security-engineer`), and only a pharmacist role (`admin-dashboard`) may move it to `confirmed`. Which items may be sold online at all is a regulatory question for the owner and their legal adviser, not something to decide in code.
 - **Refund states live on the payment rows** (`payments-engineer`'s payment status and refunded amount; at the counter `order_payments.refunded_piasters`); the order itself only moves `returned → refunded` at the end of a return, or stays `cancelled`.
 
 ## 6. Cash on delivery

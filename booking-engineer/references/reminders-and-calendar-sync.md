@@ -8,7 +8,7 @@ Read this before writing or reviewing booking confirmations and reminders, the j
 
 | Message | When | Notes |
 |---|---|---|
-| Booking received / held | Right after a held booking | "Pay the deposit within 10 minutes to confirm" + the pay link |
+| Booking received / held | Right after a held booking | "Pay the deposit before {expires_at in Cairo time} to confirm" + the pay link (the hold length depends on the payment method) |
 | Confirmed | Right after `confirmed` (pay-at-place: right after booking) | Date and time in Cairo time, place, cancel/reschedule link, cutoff |
 | Reminder 1 | `starts_at − 24 h` | With the cancel link while the cutoff is still open |
 | Reminder 2 (optional) | `starts_at − 2 h` | Short; skip if the booking was made less than 3 hours ago |
@@ -44,24 +44,26 @@ update booking_reminders r set sent_at = now()
   from bookings b
  where r.booking_id = b.id and r.sent_at is null and r.due_at <= now()
    and b.status = 'confirmed'                          -- cancelled bookings get nothing
+   and b.starts_at > now()                             -- too late: the booking already started
    and r.booking_id in (select booking_id from booking_reminders where sent_at is null and due_at <= now()
                         order by due_at limit 100 for update skip locked)
 returning r.booking_id, r.kind;
 ```
 
   Then hand each row to the sender with an idempotency key `booking:{id}:{kind}`. If the provider call fails, the sender's retry logic (owned by `notifications-engineer`) handles it; don't resend from scratch.
-- Very late reminders (the job was down for hours) are skipped if `starts_at` already passed.
+- Very late reminders (the job was down for hours) are skipped if `starts_at` already passed (the `b.starts_at > now()` line; they stay unsent and the report shows them).
 
 ## 3. Calendar feed for staff (ICS), the first sync
 
 - One URL per staff member: `/api/calendar/{random-token}.ics` with a long random token (32 bytes, base64url) stored hashed and **revocable** (staff leaves, phone lost). Not `/calendar/{staffId}.ics`.
-- The feed contains only that staff member's confirmed bookings for the next N weeks, with times in UTC (`DTSTART:20260501T070000Z`) or `TZID=Africa/Cairo`, a stable `UID` per booking (`booking-123@example.com`), `SEQUENCE` bumped on changes, and `STATUS:CANCELLED` for cancelled ones. Title: the service and first name at most; for clinics, no diagnosis or notes.
+- The feed contains that staff member's confirmed bookings for the next N weeks, with times in UTC (`DTSTART:20260501T070000Z`) or `TZID=Africa/Cairo`, a stable `UID` per booking (`booking-123@example.com`) and `SEQUENCE` bumped on changes. **Cancelled bookings stay in the feed for a while (e.g. until their date passes) as `STATUS:CANCELLED` with a bumped `SEQUENCE`**: an event that simply disappears from the feed may stay in a subscribed calendar. Title: the service and first name at most; for clinics, no diagnosis or notes.
 - Calendar apps refresh subscribed feeds on their own schedule (often hours); tell the staff it's a view, not live.
 
 ## 4. Google Calendar API (only when asked, or Multi-branch)
 
 - **Push:** create/update/delete an event in the staff member's calendar when a booking changes (OAuth consent per staff member, store refresh tokens encrypted, minimal scope for events). Run it from the outbox job, idempotently (store the Google event id on the booking).
 - **Pull busy times back** (the doctor blocks a private appointment in Google): read free/busy for the range and treat it as closures in availability; still let the DB constraint decide for bookings made in the app.
+- **Two things that silently stop a sync:** push-notification channels expire, so a scheduled job renews each channel before its expiry (stored with the channel) or changes stop arriving with no error; and an incremental-sync token can be refused as invalid (HTTP 410), after which the code must drop the token and run a full resync. Channel lifetimes and limits: check current Google docs.
 - Two-way sync has edge cases (edits on both sides, deleted events, token expiry, rate limits). **Check current Google Calendar API docs for scopes, quotas and push notifications**; don't invent field names. Start with the ICS feed unless the business really needs busy times from Google.
 
 ## 5. The admin calendar

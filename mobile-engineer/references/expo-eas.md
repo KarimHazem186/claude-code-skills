@@ -178,6 +178,52 @@ Not arriving? Walk it: build type (Expo Go?) → credentials uploaded for this a
 - Every linked screen checks login and access like normal navigation; never trust ids or "role" from the link.
 - Test with `npx uri-scheme open` / `adb shell am start -d` and from a real message app.
 
+### 6b. Social login, magic links and password reset inside the app
+
+**What goes wrong:** Google login works in development, but the store build lands on `localhost:3000` (Supabase's Site URL, used when the redirect isn't allowed) or hangs in the browser sheet; a password-reset email opens the website instead of the app.
+
+```ts
+// lib/supabase.ts: createClient(url, anonKey, { auth: { storage, autoRefreshToken: true, persistSession: true, detectSessionInUrl: false, flowType: 'pkce' } })
+
+// lib/auth-links.ts
+import * as WebBrowser from 'expo-web-browser';
+import * as Linking from 'expo-linking';
+import { supabase } from './supabase';
+
+WebBrowser.maybeCompleteAuthSession();                       // needed on web, harmless on native
+export const redirectTo = (path: string) => Linking.createURL(path); // myapp://auth/callback in builds, exp://…/--/auth/callback in Expo Go
+
+export async function signInWithProvider(provider: 'google' | 'apple' | 'facebook') {
+  const back = redirectTo('auth/callback');
+  const { data, error } = await supabase.auth.signInWithOAuth({ provider, options: { redirectTo: back, skipBrowserRedirect: true } });
+  if (error) throw error;
+  const res = await WebBrowser.openAuthSessionAsync(data.url, back);   // closes itself when it sees `back`
+  if (res.type === 'success') await completeFromUrl(res.url);          // 'cancel' / 'dismiss': do nothing
+}
+
+export async function completeFromUrl(url: string) {
+  const { queryParams } = Linking.parse(url);
+  const code = queryParams?.code;
+  if (typeof queryParams?.error_description === 'string') throw new Error(queryParams.error_description);
+  if (typeof code !== 'string') return false;
+  const { error } = await supabase.auth.exchangeCodeForSession(code);   // PKCE: the verifier is on this device
+  if (error) throw error;
+  return true;
+}
+
+// email links: the same exchange, opened by the deep link (app/auth/callback.tsx and app/auth/reset.tsx call completeFromUrl)
+export const sendMagicLink = (email: string) => supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: redirectTo('auth/callback') } });
+export const sendReset = (email: string) => supabase.auth.resetPasswordForEmail(email, { redirectTo: redirectTo('auth/reset') }); // reset screen asks for the new password
+```
+
+- **Allow-list every redirect:** Supabase → Authentication → URL Configuration → Redirect URLs gets the app's URI for every build profile (`myapp://**`, plus `myapp-dev://**` if the dev build uses another scheme, and `exp://**` only while testing in Expo Go). The provider console (Google, Facebook, Apple) lists Supabase's own callback URL, not the app's.
+- **PKCE email links only work on the phone that asked for them** (the verifier is stored there). If the user opens the email on a laptop, the website handles it; say so on the "check your email" screen.
+- Gmail and some mail apps don't open custom schemes from links. For magic and reset links prefer a **universal link / App Link** (`https://example.com/auth/callback`, §6) that opens the app when installed and a web page otherwise.
+- Native Google Sign-In or Sign in with Apple (`signInWithIdToken`) avoids the browser sheet but needs its own client ids per platform; check current Supabase and library docs before switching.
+- Test on a **preview or production profile build on a real phone**, not only Expo Go: the scheme, bundle id and redirect URI differ.
+
+Tested with node (Expo and Supabase modules mocked): the OAuth call gets `skipBrowserRedirect` and the app's redirect URI, a returned `?code=` is exchanged once, a URL without a code returns `false`, `?error_description=` throws, and the magic and reset links carry `auth/callback` and `auth/reset`.
+
 ## 7. Flutter (if the project uses it)
 
 Same principles, different tools: `--dart-define`/`flutter_dotenv` values are public, so no secrets; `flutter_secure_storage` for tokens; `firebase_messaging` for push; Codemagic or Fastlane or local builds instead of EAS; Shorebird for code push (check its current store-rule notes). Don't migrate a working Flutter app to Expo without a reason.

@@ -67,6 +67,23 @@ export function splitProportional(total: number, weights: number[]): number[] {
 
 Tested with node (2026-12): the two examples above; 14,999 over three 5,000 lines → 5,000 + 5,000 + 4,999; 2,000 random cases always sum to the discount with every share between 0 and its line; zero weights or a discount above the lines' total → error.
 
+**Automatic offers and bundles.** An offer is a DB row, never code: `offers(id, kind 'buy_x_get_y', buy_qty, get_qty, percent_off, scope_product_ids, scope_category_ids, starts_at, ends_at, active)`. `computeTotals` applies offers before the coupon; **the cheapest qualifying units get the discount** (not the most expensive; this is the owner's rule, so confirm it: some shops pair each free unit with its own group, the free one no dearer than the ones paid for with it), and the discount is stored as those lines' `discountShare`, so a return refunds exactly what the line paid (a free unit is a line that paid 0, not a missing line):
+
+```ts
+// Buy `buy` get `get` at pctOff% off, over the in-scope lines. lines: [{ id, unitPrice, qty }] in piasters.
+export function buyXGetY(lines, buy, get, pctOff) {
+  const units = lines.flatMap((l) => Array.from({ length: l.qty }, () => l)).sort((a, b) => a.unitPrice - b.unitPrice);
+  const free = Math.floor(units.length / (buy + get)) * get;
+  const share = {};
+  for (const u of units.slice(0, free)) share[u.id] = (share[u.id] ?? 0) + u.unitPrice;
+  for (const id in share) share[id] = Math.floor((2 * share[id] * pctOff + 100) / 200);   // half up, once per line
+  return share;                                                                          // discount per line id
+}
+// 2 × 300.00 + 1 × 100.00, buy 2 get 1 free → { b: 10000 }; 1 × 9.99 + 1 × 9.99, buy 1 get 1 at 50% → { a: 500 }
+```
+
+Tested with node (2026-12): the two examples above; 3 × 300 + 3 × 100 with buy 2 get 1 → the two 100s free; 2 units with buy 2 get 1 → no discount. A bundle (kit) is a variant with `bundle_items` and no stock of its own; its stock comes from its parts (pricing-stock-orders.md §3).
+
 **Abuse**: rate-limit the apply endpoint per IP and per customer (e.g. 10/min); don't say whether a code "exists but expired" vs "doesn't exist" for value-carrying codes if guessing is a concern; generate codes with `crypto.randomBytes`, not sequential.
 
 ## 2. Shipping fees

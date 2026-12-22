@@ -1,6 +1,6 @@
 # Accessibility and responsive layout
 
-Read this before building or reviewing interactive components, layouts, or checking a screen on mobile.
+Read this before building or reviewing interactive components, layouts, or checking a screen on mobile. React Native screens (labels, large system fonts, TalkBack/VoiceOver) are applied by `mobile-engineer` with these rules.
 
 Target: **WCAG 2.2 level AA**. It's the common legal and practical bar. You can check the code against it, but don't claim compliance: a real test with a screen reader and keyboard is still needed.
 
@@ -59,7 +59,7 @@ Muted grey text on white is the most common failure: `#9ca3af` on white is about
 - **Dialogs/drawers/sheets:** focus moves in on open, Tab stays inside, Escape closes, focus returns to the opener. Background is inert.
 - **A row menu that opens a dialog** (shadcn/Radix `DropdownMenu` → "Delete?" `Dialog`, the usual admin-table pattern): opened from inside a `DropdownMenuItem`, the menu and the dialog can both manage focus and `pointer-events`, and Radix may leave `pointer-events: none` on `<body>` after the dialog closes, so the whole page stops responding to clicks (check against your Radix version). Fix: keep the dialog's `open` state outside the menu (in the row or the table), set it from the item's `onSelect`, and render the `Dialog` outside the `DropdownMenu`; or use `<DropdownMenu modal={false}>`. Then check that clicks work after closing the dialog and that focus returns to the row's menu button.
 - **Toasts:** announced (`aria-live="polite"`), stay at least ~5 s, pausable on hover/focus, and important actions in a toast (Undo) are also reachable by keyboard.
-- After navigation in an SPA, move focus to the new page's `h1` or main region (or rely on the framework's route announcer, Next.js has one).
+- **After navigation in an SPA**, focus stays on the clicked link and screen readers hear nothing. Next.js has a built-in route announcer; React Router, Vite SPAs and Vue Router don't. There, on every route change set `document.title` (translated, "Orders · MyShop") and move focus to the new page's `h1` (`<h1 tabIndex={-1} ref={h1Ref}>`, `h1Ref.current?.focus()` in an effect keyed on the pathname; not on the first load). Check with a screen reader: tapping "Orders" announces the new heading.
 - "Skip to content" link on pages with long navigation.
 - Sticky headers: add `scroll-padding-top` so focused elements aren't hidden underneath.
 

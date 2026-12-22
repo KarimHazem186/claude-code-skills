@@ -13,9 +13,9 @@ It uses the ORM and libraries already in the project (Prisma, Supabase, raw SQL,
 | **1. Data model** | Resources (staff, room, court, table), services with duration, buffers and price in piasters, bookings with `timestamptz` start/end, status and `expires_at`, snapshot of service and price, working hours, breaks, closures; Prisma `@db.Timestamptz` |
 | **2. No double booking** | `btree_gist` + `EXCLUDE USING gist` on a `blocked` time range that includes buffers, only for held and confirmed bookings; partial unique index for fixed slots; capacity counters for classes; several resources in one transaction; `23P01`/`23505` turned into "this time was just taken" |
 | **3. Time zones and DST** | Instants in the DB, wall-clock hours in `Africa/Cairo`, a tz library instead of `new Date(date + time)` or `+2`, a test on each side of the clock change, Friday/Saturday weekend, date-only rentals |
-| **4. Availability** | One server function from hours, breaks, closures, Ramadan overrides, minimum notice and horizon, minus active bookings in one query; "any available" staff; the insert re-checks |
-| **5. Holds and deposits** | Held with `expires_at`, confirmed only by the verified payment webhook, stale holds expired inside the booking transaction, late payments handled, pay at the place as the default |
-| **6. Cancel, reschedule, no-show** | Status change instead of delete, conditional so it runs once, signed or random token links, cutoff in hours, reschedule in one transaction, no-show marked by staff only, fees only if the policy says so |
+| **4. Availability** | One server function from hours, breaks, closures, Ramadan overrides, minimum notice and horizon, minus active bookings in one query; "any available" staff tried in turn; recurring weekly series built from Cairo date + time with a preview; the insert re-checks |
+| **5. Holds and deposits** | Held with `expires_at` matched to the payment method (longer for a cash reference paid later), confirmed only by the verified payment webhook, stale holds expired inside the booking transaction, late payments handled, pay at the place as the default |
+| **6. Cancel, reschedule, no-show** | Status change instead of delete, conditional so it runs once, signed or random token links, cutoff in hours, a cap on active bookings per phone or account, reschedule in one transaction, no-show marked by staff only, fees only if the policy says so |
 | **7. Reminders** | 24 h and 2 h before, computed from the instant, a job or queue instead of `setTimeout`, one per booking per kind, quiet hours in Cairo, skipped if cancelled, no health details in the text |
 | **8. Calendar sync and admin view** | ICS feed per staff with a secret, revocable token; Google Calendar push and busy times only when needed; day/week admin calendar where staff see only their own bookings |
 
@@ -65,7 +65,7 @@ node "$HOME\.claude\skills\booking-engineer\scripts\booking-check.mjs" .
 It finds:
 - "is the slot free?" read then insert on bookings with no exclusion constraint or unique slot index anywhere in the schema or migrations
 - a bookings table with no `EXCLUDE USING gist` and no unique index on the start (and notes when only a fixed-slot unique index exists)
-- booking times built with `new Date(date + time)` or `setHours` on the server
+- booking times built with `new Date(date + time)` or `setHours` on the server, and (as Medium candidates) `new Date(y, m, d, hh, mm)` or dayjs / date-fns parsing of a date and time with no time zone nearby
 - hard-coded `+2`, `+02:00`, `GMT+2`, `Etc/GMT-2` or two hours in milliseconds used as an offset
 - booking time columns as `timestamp without time zone` or Prisma `@db.Timestamp` (and plain Prisma `DateTime` on Postgres as Low)
 - reminders scheduled with `setTimeout`/`setInterval` in the app process
@@ -87,7 +87,7 @@ Existing overlapping bookings in the real database, the server's time zone, the 
 | Salon booking review before launch | 7/7 | 6/7 |
 | **Total** | **34/34** | **25/34** |
 
-The blind grader preferred the skill's answer in all 5. Without the skill, the clock-change fix kept the old columns and moved the offset into SQL instead of storing real instants; the pitch build wrote a whole payment-provider integration from memory instead of leaving it to `payments-engineer`; the review gave no line numbers. One gap was seen with the skill: in the pushback case the answer without the skill noticed that the bookings admin page opened without a sign-in and the skill's answer did not. Step 1 now checks who can see bookings and flags it as a top risk (**fixed, not re-tested**). The SQL in the references (btree_gist, the exclusion constraint, expire-then-insert, the waitlist offer function and trigger, the DST conversion) was run on Postgres 16; Egypt's summer-time dates come from the tz database.
+The blind grader preferred the skill's answer in all 5. Without the skill, the clock-change fix kept the old columns and moved the offset into SQL instead of storing real instants; the pitch build wrote a whole payment-provider integration from memory instead of leaving it to `payments-engineer`; the review gave no line numbers. One gap was seen with the skill: in the pushback case the answer without the skill noticed that the bookings admin page opened without a sign-in and the skill's answer did not. Step 1 now checks who can see bookings and flags it as a top risk (**fixed, not re-tested**). The SQL in the references (btree_gist, the exclusion constraint, expire-then-insert, the waitlist offer function and trigger, the DST conversion, the Supabase booking function with its RLS, retry and cap, recurring series) was run on Postgres 16; Egypt's summer-time dates come from the tz database.
 
 ## Files
 
@@ -95,8 +95,8 @@ The blind grader preferred the skill's answer in all 5. Without the skill, the c
 booking-engineer/
 ├── SKILL.md                                  rules, questions, calendar levels, modes, self-check
 ├── references/
-│   ├── no-double-booking-and-states.md       tables, clinic patients and append-only notes, btree_gist + EXCLUDE, the blocked range trigger, Prisma and Supabase code, "just taken" errors, capacity, holds, states, waitlist offers, cancel, reschedule, no-show
-│   ├── time-and-availability.md              timestamptz and Africa/Cairo, Egypt's summer time, tz libraries, the DST test, the slot algorithm, holidays and Ramadan, migrating off naive timestamps
+│   ├── no-double-booking-and-states.md       tables, clinic patients and append-only notes, btree_gist + EXCLUDE, the blocked range trigger, Prisma code, the Supabase `security definer` booking function with "any available" retry and a per-customer cap, "just taken" errors, capacity, holds, states, waitlist offers, cancel, reschedule, no-show
+│   ├── time-and-availability.md              timestamptz and Africa/Cairo, Egypt's summer time, tz libraries, the DST test, the slot algorithm, holidays and Ramadan, migrating off naive timestamps, nightly rentals, recurring series
 │   └── reminders-and-calendar-sync.md        which message and when, the reminders table and job, quiet hours, ICS feeds, Google Calendar, the admin calendar
 └── scripts/
     └── booking-check.mjs                     read-only booking checker

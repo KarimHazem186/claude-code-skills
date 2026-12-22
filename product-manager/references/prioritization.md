@@ -1,6 +1,6 @@
 # Prioritization, cutting scope and the roadmap
 
-Read this in Prioritize mode, when the MVP is too big for the time, or when the user asks for many features (or several apps) at once.
+Read this in Prioritize mode, when the MVP is too big for the time, when the user asks for many features (or several apps) at once, or when the project is built for a client (§8).
 
 ---
 
@@ -61,6 +61,7 @@ Show the scores in a table, sort, then **sanity-check by hand**: dependencies, s
 - Effort per item as S (≤1 day) / M (2–3 days) / L (a week+), labelled as a guess. L items get split or cut.
 - Sum the Musts. If they don't fit, **cut scope, not quality**: fewer features, done properly, beats everything half-done.
 - Leave the last few days before launch for testing with real users and fixing.
+- **External approvals set the real date, not the code.** List the slow non-code steps the Musts depend on: payment gateway merchant onboarding (business papers, review), WhatsApp Business API setup and template approval, SMS sender-ID registration, app store developer identity checks and Google Play's closed test before production, the domain and a business email. Write each one's wait as "check with the provider" (never a number from memory), **start them in week 1**, and keep a manual fallback for launch day (cash on delivery, a phone call, a WhatsApp message by hand).
 
 ## 6. Cleaning a messy backlog
 
@@ -87,7 +88,23 @@ Show the scores in a table, sort, then **sanity-check by hand**: dependencies, s
 - Online payment / deposits · ratings · tournaments · native app
 ```
 
-## 8. Pushing back on "everything in the MVP"
+## 8. Client projects: scope baseline, change requests, sign-off
+
+When the Goal is "for a client", scope that grows by "small additions" on WhatsApp has no end and no extra payment.
+
+- **Freeze the Must list as the baseline** once the client agrees it (the PRD with a date). It is what the price covers.
+- **Every new request is a change request**, logged with a rough estimate: accepted into this milestone (and something of the same size moves out), priced as extra work, or moved to Later. Nothing goes in "quickly" without a line in the log.
+
+```markdown
+| # | Date | Request (client's words) | Estimate (guess) | Decision | Price / moved out |
+|---|---|---|---|---|---|
+| CR-3 | YYYY-MM-DD | "Add a loyalty points page" | L | Later | — |
+```
+
+- **The acceptance criteria are the sign-off checklist** for each milestone: the client checks them, signs (or approves in writing), and the milestone is done. New wishes after sign-off are change requests.
+- Contract wording, payment terms and what happens when a milestone isn't paid go to a lawyer, not into the PRD.
+
+## 9. Pushing back on "everything in the MVP"
 
 Polite, short, with reasons, and leave the decision to the user:
 

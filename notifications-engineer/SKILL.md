@@ -76,7 +76,7 @@ Offer to save the answers (don't write `CLAUDE.md` silently):
 - Domain auth: SPF + DKIM verified in provider dashboard; DMARC p=none with reports (tighten after 2–4 weeks clean)
 - Sending: jobs via <queue>, 5 retries with backoff, idempotency key = <message type>/<entity id>
 - OTP: 6 digits, hashed, 5 min expiry, 5 attempts, 60s resend cooldown, 3/number/hour, loose per-IP cap (30–50/hour, carrier NAT) + alert, global daily cap, Egypt numbers only
-- Bounces/complaints: signed webhook → email_suppressions; never send to suppressed addresses
+- Bounces/complaints/STOP replies: signed webhooks → suppressions (per channel); never send to suppressed addresses
 - Templates: React Email, ar (RTL) + en, text part, names escaped, links to https://<domain>
 - Environments: dev → Mailpit catch-all; staging → provider sandbox/allow-list; live keys only in production
 - Always use the `notifications-engineer` skill when adding or changing messages, providers, OTP or templates.
@@ -159,6 +159,7 @@ Short rules here. Pipeline, providers, test vs live and cost in [references/send
 **Do:**
 - **Provider webhooks for bounce and complaint events, verified by signature** (Resend/Svix headers, SendGrid signed events, Postmark/SES per their docs), write to a `suppressions` table.
 - **Check suppression before every send;** hard bounces and complaints are never mailed again (transactional ones may need a "fix your email" prompt in the app).
+- **SMS and WhatsApp too:** the inbound webhook (WhatsApp: verify-token check plus `X-Hub-Signature-256` over the raw body) reads replies, and STOP/إلغاء suppresses marketing to that number at once. A 200 from the send API only means "accepted": record delivery from the signed status webhook and fall back to another channel for transactional messages that fail ([references/otp-sms-whatsapp.md](references/otp-sms-whatsapp.md) §4).
 - Track delivery stats per message type in the provider's dashboard; opens and clicks stay there, not in product analytics with personal data (`analytics-engineer`).
 
 **Verify:** the webhook rejects an unsigned request; a suppressed address is skipped with a log line.
@@ -171,6 +172,7 @@ Short rules here. Pipeline, providers, test vs live and cost in [references/send
 - **Transactional messages carry no marketing.** Receipts don't get an "offers" block; offers go in the marketing stream.
 - **Marketing needs recorded consent** (who, when, how) and **one-click unsubscribe:** `List-Unsubscribe` + `List-Unsubscribe-Post: List-Unsubscribe=One-Click` headers and a visible link, honoured quickly (Google says within 2 days).
 - **Preferences per category** (orders, reminders, offers) at Lifecycle level and up; SMS/WhatsApp marketing needs its own opt-in.
+- **Double opt-in on public signup forms:** a newsletter address joins the list only after clicking a confirmation email (that click is the consent record), and every public form that triggers email has per-IP/per-address limits, so bots can't sign up thousands of strangers who then report you as spam.
 - Egypt has a Personal Data Protection Law (Law 151 of 2020); for marketing consent and messaging lists, **check legal requirements**; don't promise compliance.
 
 **Verify:** every marketing send has both headers and a link; unsubscribing stops the next send; receipts contain no offers.
@@ -183,7 +185,7 @@ Short rules here. Pipeline, providers, test vs live and cost in [references/send
 - **Always a plain-text part** with the HTML (React Email can render both).
 - **Arabic:** `<html dir="rtl" lang="ar">`, table layout with inline CSS, a font stack that has Arabic, numbers and order IDs wrapped so they don't flip; test in Gmail (web + app) and Outlook.
 - **Escape every user field** (names, addresses, messages) or use React Email/JSX, which escapes by default. Never inject user-supplied HTML.
-- **Links go to your production domain** (from env, not localhost); reset and magic-link tokens are single-use, short-lived and stored hashed (shared rule with `security-engineer`).
+- **Links go to your production domain** (from env, not localhost); reset and magic-link tokens are single-use, short-lived and stored hashed (shared rule with `security-engineer`). **Click and open tracking off** for OTP, reset, magic-link and receipt mail, so tokens don't pass through the provider's tracking domain.
 - **Salaries, payslips, national IDs and bank details stay out of message bodies** (email and WhatsApp get forwarded and synced to shared phones): send "your March payslip is ready" with a link that needs login. If the employer insists on emailed payslips, a password-protected PDF to the employee's own verified email only, never WhatsApp or SMS (payroll rules: `hr-payroll-engineer`).
 - Wording and look are `ux-designer`'s; this skill owns rendering and email-client compatibility.
 
@@ -270,7 +272,7 @@ This skill may be active together with the other skills in this set (`product-ma
 - [ ] OTP: crypto random, hashed, expiry, attempt limit, cooldown, per-number/IP/global caps, country allow-list; codes never logged
 - [ ] Reset/magic-link tokens are single-use, short-lived, hashed, and links point to the production domain from env
 - [ ] Every HTML email has a text part; user fields are escaped; Arabic emails use `dir="rtl"` `lang="ar"`
-- [ ] Bounce/complaint webhooks verify signatures and feed a suppression list checked before sending
+- [ ] Bounce/complaint webhooks (and SMS/WhatsApp inbound and status webhooks) verify signatures and feed a suppression list checked before sending
 - [ ] Marketing has consent, a separate stream, `List-Unsubscribe` + `List-Unsubscribe-Post` and a visible link; receipts carry no marketing
 - [ ] Dev/staging can't reach real users; cost given as a formula with "check current pricing"; spend alerts suggested
 - [ ] Messaging level explained in plain words; profile saved or offered; user's own steps (DNS, dashboards, sender ID) listed

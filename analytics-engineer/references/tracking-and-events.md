@@ -147,6 +147,7 @@ Run these read-only (Supabase SQL editor or a read-only role); exclude test/inte
 
 - Read `utm_source`, `utm_medium`, `utm_campaign` (and `document.referrer`) on the first page view, keep them in first-party storage (cookie/localStorage, subject to consent where needed), and send them with the signup request; **save them on the user row on the server** (first touch). Analytics tools also record them as event properties automatically on page views.
 - Use one lowercase convention for UTM values (`instagram`, not `Instagram`/`IG`) and write it in the plan.
+- **Tag the links you share yourself.** WhatsApp messages and groups, Instagram/Facebook DMs, an Instagram bio link, QR codes and SMS arrive with no referrer and show up as "Direct", so the owner thinks Direct is the best channel and stops posting in groups. Keep a small link list with the tracking plan, one tagged link per place (`?utm_source=whatsapp&utm_medium=social&utm_campaign=eid_offer`, `utm_source=qr&utm_medium=offline`), and use only those.
 
 ---
 
@@ -164,6 +165,7 @@ const price = PRICES[variant === 'annual-first' ? 'annual_first' : 'control']
 
 - **Sticky:** flags evaluated with the same distinct id give the same variant; for anonymous visitors use the stable anonymous id and identify after signup so the variant carries over (check how the tool handles flag consistency across identify).
 - **Exposure:** PostHog records `$feature_flag_called` when a flag value is read through its SDK (per its docs: `flags.getFlag()`/`isEnabled()` in Node, the React hooks, `getFeatureFlag` on mobile; reading all flags at once doesn't count); if you decide variants yourself, send `experiment_viewed { experiment, variant }` when the variant is actually shown, not when the page loads in the background.
+- **Don't peek and stop.** Decide the run time up front in whole weeks (weekday and weekend behaviour differ) and don't stop early because the result first looks significant: early "95%" results often reverse. If the split between variants differs noticeably from the planned split (e.g. 50/50 planned, 58/42 seen), assignment or exposure is broken: treat the test as invalid and fix it before reading results.
 - **Before starting:** one primary metric (e.g. `order_completed` per visitor in the test), guardrails (refunds, support tickets), run time, and whether traffic is enough. Most early apps can't detect small differences; say so plainly and suggest a bigger change, a before/after comparison, or talking to users.
 - **Pricing tests:** the price shown and the price charged must come from the same server-side variant; the payment amount itself is `payments-engineer`'s. Check legal/consumer rules for showing different prices to different people.
 - **After deciding:** remove the flag and the losing code path; write the result in the plan file.

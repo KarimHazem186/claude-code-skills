@@ -21,6 +21,7 @@ create policy "staff read customers" on public.customers for select to authentic
 ```
 
 - The same applies outside Supabase: an Express or NextAuth app where `if (req.user)` is the only check on staff data is open to anyone who can register.
+- **Password settings (the user's step in Authentication settings):** Supabase's default minimum password length is low; set a minimum (8 or more) and turn on leaked-password protection where the plan offers it (check the current docs for the setting and which plans have it). A custom auth library gets the same minimum on the server.
 
 ## 2. Changing email, phone or password
 

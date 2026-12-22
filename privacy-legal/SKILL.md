@@ -37,7 +37,8 @@ A few tool calls, in parallel. **Detect before you ask.**
 - **Personal data:** migrations, `prisma/schema.prisma`, Drizzle/Mongoose models for email, phone, name, address, birth date, gender, national ID, IP, location, avatar, notes; which fields are optional and which feature uses them.
 - **Forms:** signup, checkout, profile, contact, newsletter (what's asked, any pre-ticked checkbox).
 - **Third parties:** `package.json` and `.env.example` variable **names** (never values): Supabase, Vercel, Resend, Twilio, WhatsApp, Paymob, Fawry, Stripe, PostHog, GA4, Meta Pixel, TikTok, Hotjar, Clarity, Sentry, OpenAI/Anthropic, Cloudinary, Algolia, Google Drive/S3 backups.
-- **Scripts in the layout:** `app/layout.tsx`, `pages/_app.tsx`, `_document.tsx`: tags loaded before or without consent; the cookie banner component and its buttons.
+- **Scripts in the layout:** `app/layout.tsx`, `pages/_app.tsx`, `_document.tsx`: tags loaded before or without consent; the cookie banner component and its buttons. **Widgets and embeds too:** live-chat widgets (including the Facebook chat plugin), YouTube and Google Maps iframes, Google Fonts loaded from Google's servers.
+- **Server-side ad events:** Meta Conversions API, TikTok Events API, Google enhanced conversions, server-side GTM calls in order webhooks or jobs (what identifiers they send, and whether consent is checked).
 - **What each processor receives:** `identify(...)` properties, contacts created in the email provider, AI prompts, error-tracking context.
 - **Rights:** a delete-account route/action, export route, `deletion_requests` log; cascades from users to orders.
 - **Retention:** `expires_at` on OTP/tokens, cleanup jobs (`pg_cron`, Vercel Cron), log retention settings, backup rotation.
@@ -132,15 +133,15 @@ Short rules here. Laws, deadlines, regulators and sources in [references/laws-an
 
 **Why:** pixels that fire before consent and bulk messages without opt-in are the most visible violations.
 
-**Do:** **nothing non-essential (GA4, Meta/TikTok pixels, Hotjar, Clarity, PostHog with identifiers) runs before opt-in**; banner with **Accept all / Reject all equal on the first layer**, categories unticked, reopenable from the footer; the same opt-in for Egyptian users (verify the current text). Marketing: separate unticked checkbox per channel, sender identified, opt-out in every message, consent records kept. **Bought or scraped lists: no.** `analytics-engineer` wires consent into the tools and `notifications-engineer` the unsubscribe; this skill sets the rules and writes the text.
+**Do:** **nothing non-essential (GA4, Meta/TikTok pixels, Hotjar, Clarity, PostHog with identifiers) runs before opt-in**; banner with **Accept all / Reject all equal on the first layer**, categories unticked, reopenable from the footer; the same opt-in for Egyptian users (verify the current text). Marketing: separate unticked checkbox per channel, sender identified, opt-out in every message, consent records kept. **Bought or scraped lists: no.** **Server-side ad events** (Meta CAPI, TikTok Events API) send identifiers only with the customer's stored consent; **widgets and embeds** load after consent or click-to-load; fonts self-hosted ([references/rights-retention-consent.md](references/rights-retention-consent.md) §4). `analytics-engineer` wires consent into the tools and `notifications-engineer` the unsubscribe; this skill sets the rules and writes the text.
 
-**Verify:** a fresh visit with "Reject all" loads no tracking requests (Network tab); consents table has purpose, version and date.
+**Verify:** a fresh visit with "Reject all" loads no tracking, widget or embed requests (Network tab); an order placed after "Reject all" sends no identifiers to an ad platform from the server; consents table has purpose, version and date.
 
 ### 5. Deletion and export that really work
 
 **Why:** "delete my account" that leaves the email in the newsletter tool and the photo in storage is still a broken promise, and app stores reject apps without it.
 
-**Do:** in-app button + web link; **identity check**; delete profile, addresses, files and the auth user; **anonymize and de-link orders; keep issued invoices and posted documents unchanged** (never disable their triggers) for the period set by law/your accountant; a customer who still owes money keeps a party record until settled (lawyer decides); remove the person from email provider, analytics, CRM, search index; retried steps and a `deletion_requests` log; backups expire on their schedule (say so). Export as JSON (+ CSV for orders) via the app or a short-lived link.
+**Do:** in-app button + web link; **identity check**; delete profile, addresses, files and the auth user; **anonymize and de-link orders; keep issued invoices and posted documents unchanged** (never disable their triggers) for the period set by law/your accountant; a customer who still owes money keeps a party record until settled (lawyer decides); remove the person from email provider, analytics, CRM, search index; retried steps and a `deletion_requests` log; backups expire on their schedule (say so). Export as JSON (+ CSV for orders) via the app or a short-lived link. **Guest customers (no account)** get a public request form that sends a one-time code to the phone or email on their orders and acts only on orders with that contact ([references/rights-retention-consent.md](references/rights-retention-consent.md) section 1).
 
 **SaaS for businesses:** when a business customer leaves, you are its processor: the terms state the export (formats), the grace period and the deletion after it; the platform keeps only its own records about that customer (subscription invoices, contract, deletion log) ([references/rights-retention-consent.md](references/rights-retention-consent.md) section 10).
 
@@ -238,7 +239,7 @@ This skill may be active together with the other skills in this set (`product-ma
 - [ ] Laws named correctly (Egyptian PDPL No. 151 of 2020, Consumer Protection Law No. 181 of 2018; GDPR only if in scope), no invented article numbers, fines or deadlines; "verify the current text" where unsure
 - [ ] One plain "have a lawyer review this" note; no claim that the app is compliant
 - [ ] No personal data in logs, analytics properties or AI prompts beyond what's needed and disclosed; no unneeded sensitive fields
-- [ ] Tracking scripts only after opt-in; banner with equal Accept/Reject, unticked categories, reopenable (when the app has non-essential cookies)
+- [ ] Tracking scripts, widgets and embeds only after opt-in, and server-side ad events only with stored consent; banner with equal Accept/Reject, unticked categories, reopenable (when the app has non-essential cookies)
 - [ ] Account deletion reaches DB, files and processors; orders anonymized, issued invoices unchanged; identity check; backups note (when deletion was in scope)
 - [ ] Retention periods match real jobs and the policy (when in scope)
 - [ ] Store pages: seller identity, full prices with fees, returns per the consumer law (when it's a store)

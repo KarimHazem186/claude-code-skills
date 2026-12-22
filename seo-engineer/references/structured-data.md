@@ -94,6 +94,7 @@ const localBusinessLd = {
 - **FAQPage / HowTo:** Google has heavily restricted these rich results (FAQ to a small set of authoritative sites, HowTo removed); check current docs. A real FAQ section can keep its markup, but don't add one just for SEO.
 - No markup for content behind login or a paywall unless you follow the paywalled-content guidelines.
 - Keep `Offer.availability` and `price` in sync with the database (render from the same query; cached pages revalidate when price changes).
+- **Out of stock is not "gone":** keep the page at 200 with `OutOfStock` (or `BackOrder` / `PreOrder` with the real date if the shop takes orders), and a visible "back soon" or "notify me". Unpublishing it for weeks returns 404 and loses its ranking. Discontinued: 301 to a close replacement if there is one, otherwise 404/410; never redirect many removed products to the home page or a category (soft 404s).
 
 ## 5. Validate
 

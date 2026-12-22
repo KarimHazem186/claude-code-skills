@@ -10,10 +10,10 @@ The 6 things AI usually gets wrong:
 
 1. **Access control:** RLS on every table, ownership checks, no "change the ID in the URL to see someone else's data", no user making themselves admin
 2. **Secrets and keys:** secret keys never reach the browser or git; leaked keys get rotated
-3. **Auth on every entry point:** every API route, server action and database function checks the user itself
-4. **Input and uploads:** validated on the server; prices, IDs and roles are set by the server, not the browser
+3. **Auth on every entry point:** every API route, server action, database function and Edge Function checks the user itself; cookie-session routes check the request comes from the app (CSRF)
+4. **Input and uploads:** validated on the server; prices, IDs and roles are set by the server, not the browser; links users enter allow only safe schemes (no `javascript:`)
 5. **Dependencies and config:** no unknown packages, no open CORS, no debug leftovers
-6. **Abuse protection:** signed webhooks, payments confirmed only on the server, rate limits
+6. **Abuse protection:** signed webhooks, payments confirmed only on the server, rate limits, credits and one-time bonuses spent atomically (no double claims from parallel requests)
 
 The basic rules apply to **every** project, even a 20-user demo. Sensitivity (payments, private content, regulated data) only decides the extra hardening.
 
@@ -43,7 +43,7 @@ Start a new Claude Code session afterwards.
 
 ## Included script
 
-[`scripts/audit-access.sql`](scripts/audit-access.sql) is a **read-only** Postgres query (works on Supabase). It lists tables with RLS off, write policies open to everyone, reads open to every visitor or every signed-up user, policies that trust `user_metadata`, `security definer` functions, views that bypass RLS, and database functions that visitors who are not logged in can call.
+[`scripts/audit-access.sql`](scripts/audit-access.sql) is a **read-only** Postgres query (works on Supabase). It lists tables with RLS off, write policies open to everyone, reads or writes open to every visitor or every signed-up user (including `auth.uid() is not null` conditions), policies that trust `user_metadata`, `security definer` functions, views and materialized views that bypass RLS, database functions that visitors who are not logged in can call, and privileged columns (`role`, `plan`, `credits`…) that users can update on their own row.
 
 Run it in the Supabase SQL Editor, or:
 

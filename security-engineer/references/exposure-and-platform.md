@@ -1,6 +1,6 @@
 # Exposure and platform
 
-Read this when a table, page, file or function is readable without login or by every user (public profiles, store pages, reviews, guest order status, invoices, share links), when adding database functions (RPC), uploads or storage buckets, when the app uses Firebase, when it fetches URLs that users give it, when writing `'use server'` files, CORS settings or Supabase Realtime channels, when an outside tool (n8n, Zapier, a POS) needs access, when adding Google Maps or Places, when encrypting a field (national ID, bank account, provider keys), or in an audit's dependency check.
+Read this when a table, page, file or function is readable without login or by every user (public profiles, store pages, reviews, guest order status, invoices, share links), when adding database functions (RPC), uploads or storage buckets, when the app uses Firebase, when it fetches URLs that users give it, when writing `'use server'` files, CORS or cookie-session API routes (CSRF), Supabase Realtime channels or Edge Functions, links users enter (a website or listing URL), when an outside tool (n8n, Zapier, a POS) needs access, when adding Google Maps or Places, when encrypting a field (national ID, bank account, provider keys), or in an audit's dependency check.
 
 ## 1. A public read exposes every column
 
@@ -228,7 +228,7 @@ export async function cancelOrder(input: unknown) {
 - Values a form sends in hidden fields, or passes with `.bind(null, id)`, come from the browser like any other argument: check ownership on them too.
 - An action that changes money, plans or roles follows the same rules as an API route (area 3, area 4), and its own rate limit if it sends email or SMS.
 
-## 9. CORS: a fixed list of exact origins
+## 9. CORS: a fixed list of exact origins (and CSRF)
 
 CORS decides which other sites may read your API's responses in a user's browser. With `credentials: true`, an allowed origin reads responses made with the user's cookies. The holes:
 
@@ -253,6 +253,22 @@ export function corsHeaders(origin) {
 ```
 
 Tested with node: the two listed origins pass; `https://myshop.example.evil.com`, `https://evilmyshop.example`, `http://myshop.example`, `null` and a missing origin get no allow header. Keep the list in env per environment (localhost only in development). A same-origin app (pages and API on one domain) needs no CORS headers at all. CORS is not access control: a server-to-server caller ignores it, so every route still checks the user (area 3).
+
+**CSRF: CORS stops other sites reading, not sending.** Any site can make the visitor's browser POST to `/api/account/email` with their cookie. `SameSite=Lax` blocks most of this, but not when the frontend and API sit on different domains and the cookie is set `SameSite=None`, and not from a sibling subdomain that hosts user content (it counts as "same-site"). Next.js server actions compare `Origin` with the host themselves; route handlers, `pages/api` and Express routes don't. Every state-changing route that relies on a session cookie checks where the request came from:
+
+```js
+const APP_ORIGIN = new URL(process.env.APP_URL).origin; // fixed env URL, never the Host header
+
+export function isSameOrigin(req) {
+  const site = req.headers.get('sec-fetch-site');        // sent by current browsers
+  if (site) return site === 'same-origin';
+  return req.headers.get('origin') === APP_ORIGIN;       // fallback; a missing Origin is refused
+}
+// in POST/PUT/PATCH/DELETE handlers that use the cookie session:
+// if (!isSameOrigin(req)) return new Response('Forbidden', { status: 403 });
+```
+
+Tested with node: `Sec-Fetch-Site: same-origin` and `Origin: https://myshop.example` pass; `same-site` (a sibling subdomain), `cross-site`, `none`, `Origin: https://shop.myshop.example`, `null`, `https://myshop.example.evil.com` and no headers at all are refused. A CSRF token (the framework's or the auth library's) is the other option. When the API must be called cross-site, send the access token in an `Authorization: Bearer` header instead of a cookie: other sites can't attach it. Never set `SameSite=None` on a session cookie without one of these.
 
 ## 10. Supabase Realtime: private channels
 
@@ -389,3 +405,40 @@ export function lookupHash(value, tenantId) {          // normalize, then HMAC: 
 - Per-tenant provider keys (payment, SMS, WhatsApp) use the same functions with `aad = ${tenantId}:provider_keys.paymob`.
 
 Tested with node 24: two encryptions of the same value differ; a value written with key `v1` still decrypts after `v2` becomes current and is flagged for re-encryption; a value copied to another tenant's row (different `aad`) and a changed byte both throw; `٢٩٠٠١٠١١٢٣٤٥٦٧` and `2900 1011-234567` give the same hash, and the same number gives different hashes in two tenants. Add a startup check that every key is 32 bytes.
+
+## 14. Supabase Edge Functions with JWT verification off
+
+By default the gateway accepts a call to an Edge Function only with a valid Supabase JWT. To receive a webhook (or because the project uses the newer API keys, below), AI turns that off (`supabase functions deploy fn --no-verify-jwt`, or `verify_jwt = false` under `[functions.fn]` in `supabase/config.toml`). The function is then a public URL unless its code checks the caller. If it also uses the service-role client and reads `user_id` from the body, anyone can call it and act as any user.
+
+- **A function with verification off checks the caller itself, first thing:** the provider's signature on the raw body (payments-engineer for payment webhooks), or a shared secret in a header for cron and internal calls, compared in constant time:
+
+```js
+import { createHash, timingSafeEqual } from 'node:crypto';
+
+export function secretEquals(given, expected) {
+  if (!expected) throw new Error('secret not configured');           // an unset env var must not match "undefined"
+  const a = createHash('sha256').update(String(given ?? '')).digest(); // equal-length buffers whatever the input
+  const b = createHash('sha256').update(String(expected)).digest();
+  return timingSafeEqual(a, b);
+}
+// if (!secretEquals(req.headers.get('x-cron-secret'), Deno.env.get('CRON_SECRET'))) return new Response('Unauthorized', { status: 401 });
+```
+
+  Tested with node: the right secret passes; a shorter or different one, a missing header and the string `"undefined"` fail; an unset expected secret throws. Use the same helper for cron routes and per-caller API keys anywhere (`===` leaks timing).
+- **A function that acts for a user keeps verification on, or verifies the JWT itself.** The gateway check may not work with the newer publishable/secret API keys and asymmetric JWT signing keys, where Supabase may tell you to deploy with `--no-verify-jwt` (check the current Supabase docs). Either way, verify the caller's JWT as the first line of the function and refuse without it: create the client with the request's `Authorization` header and call `supabase.auth.getClaims(token)` or `supabase.auth.getUser()` (whichever helper the current docs give), then read the user from the verified result. Never take `user_id` from the body, and use the service-role client only for the step that needs it, after the user and their rights are checked.
+- **Audit:** list every function in `supabase/functions/` and every `verify_jwt = false` / `--no-verify-jwt` in `config.toml`, deploy scripts and CI. Each one needs a signature or shared-secret check (webhooks, cron) **or** an in-code JWT check (user functions).
+
+## 15. Links users enter: allow only safe schemes
+
+A seller's "website" field, a listing link or a profile URL saved as `javascript:fetch('/api/…')` runs in the viewer's session on click. React 19 blocks `javascript:` in `href`, but Vue `:href`, Svelte, older React, `window.open(url)`, `location.href = url` and markdown renderers don't. Check the value on the server when it is saved, and again before use if old rows exist:
+
+```js
+export function safeLink(input) {
+  let u;
+  try { u = new URL(String(input ?? '').trim()); } catch { return null; }   // relative or junk → reject
+  return ['https:', 'http:', 'mailto:', 'tel:'].includes(u.protocol) ? u.href : null;
+}
+// <a href={link} target="_blank" rel="noopener noreferrer nofollow">
+```
+
+Tested with node: `javascript:alert(1)`, ` JaVaScRiPt:…`, `java\tscript:…` (the parser drops tabs), `data:text/html,…`, `vbscript:…`, `file:///…`, `//evil.example`, `/relative`, `evil.example`, `""` and `null` return `null`; `https://`, `http://`, `mailto:` and `tel:` links pass. Drop `http:` if the app doesn't need it. `nofollow` stops user links from passing search ranking to spam sites; for redirects taken from the request use the `?next=` check instead ([accounts-and-sessions.md](accounts-and-sessions.md) §7).

@@ -8,10 +8,10 @@ AI usually ships pages that render only in the browser, the same `<title>` on ev
 
 | Area | Examples |
 |---|---|
-| **1. Crawling and indexing** | `robots.txt` / `app/robots.ts` by environment, dynamic and per-locale sitemaps, `noindex` mistakes, previews and staging kept out of Google, honest status codes (404, 410, 301), soft 404s |
+| **1. Crawling and indexing** | `robots.txt` / `app/robots.ts` by environment, dynamic and per-locale sitemaps, `noindex` mistakes, previews and staging kept out of Google, honest status codes (404, 410, 301) and streaming pages that can't set them, soft 404s, out-of-stock vs discontinued products, one host (no indexed `*.vercel.app` copy), localized private paths in robots, AI crawlers (AI search vs training, CDN bot settings) |
 | **2. Rendering** | Public pages as Server Components (SSG/ISR/SSR), no `'use client'` + `useEffect` for indexable content, `generateMetadata`, real `<a href>` links |
 | **3. Metadata** | Unique title and description per page, `title.template`, `metadataBase`, self canonical, Open Graph and Twitter cards, favicon and manifest |
-| **4. URLs and structure** | Clean slugs (Arabic words vs English words), trailing slash and host, pagination, faceted filters and crawl traps, internal links, breadcrumbs, URL changes with a 301 map |
+| **4. URLs and structure** | Clean slugs (Arabic words vs English words, encoded the same in sitemap, canonical and hreflang), trailing slash and host, pagination, faceted filters and crawl traps, internal links, breadcrumbs, URL changes with a 301 map |
 | **5. International and Arabic** | `/ar` and `/en` URLs, reciprocal `hreflang` with `x-default`, `lang`/`dir` on `<html>`, no redirects by IP, Egyptian Arabic vs MSA keywords as a content choice |
 | **6. Structured data** | JSON-LD for Organization, WebSite, Product/Offer, BreadcrumbList, BlogPosting, LocalBusiness; only what's visible; no fake ratings; Rich Results Test |
 | **7. Content basics** | One `h1`, heading outline, `alt` text, thin and duplicate pages, E-E-A-T basics, no keyword stuffing, no mass AI-generated pages |
@@ -95,7 +95,7 @@ In a trigger test with neutral prompts, it was picked on its own for its request
 seo-engineer/
 ├── SKILL.md                              rules, questions, SEO levels, modes, self-check
 ├── references/
-│   ├── recipes.md                        robots, sitemap, metadata, hreflang, server rendering, redirects (Next.js, Pages Router, Vite, HTML)
+│   ├── recipes.md                        one host and one URL builder, robots (per locale, AI crawlers), sitemap, metadata, hreflang, server rendering and streaming status codes, redirects (Next.js, Pages Router, Vite, HTML)
 │   ├── structured-data.md                JSON-LD types per page, examples, honesty rules, validation
 │   └── search-console-and-migrations.md  Search Console and Bing setup, "not indexed" diagnosis, URL/domain migration playbook
 └── scripts/

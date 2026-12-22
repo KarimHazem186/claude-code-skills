@@ -10,13 +10,13 @@ AI writes code that works today and hurts tomorrow: the same price logic in four
 
 | Area | Examples |
 |---|---|
-| **1. Structure and boundaries** | Data access, business rules and UI in separate places; feature folders; server vs client code in Next.js; size signals (400-line files, 60-line functions) |
+| **1. Structure and boundaries** | Data access, business rules and UI in separate places; feature folders; server vs client code in Next.js; size signals (400-line files, 60-line functions); no import cycles or barrel files in app code |
 | **2. Duplication** | One place for each business rule (prices, tax, permissions); rule of three for everything else; reports copies that already differ |
-| **3. Types** | Strict TypeScript (turned on in stages), zod at the boundaries, no `any` / `as` / `!` lies, shared API types |
-| **4. Error handling** | No empty or log-only `catch`, no floating promises, typed errors, one logger |
+| **3. Types** | Strict TypeScript (turned on in stages), zod at the boundaries, no `any` / `as` / `!` lies, shared API types, DB types regenerated with each migration |
+| **4. Error handling** | No empty or log-only `catch`, no floating promises, typed errors, one logger, React effects that cancel stale fetches |
 | **5. Naming and readability** | Names that say what, constants instead of magic numbers, comments for why, English identifiers |
 | **6. Dead code and dependencies** | Unused files, exports and packages (with proof), one library per job, no package for a one-liner |
-| **7. Consistency** | One way to fetch, validate, handle errors and export; lint and format config; a `## Code conventions` section in `CLAUDE.md` |
+| **7. Consistency** | One way to fetch, validate, handle errors and export; lint and format config (ESLint flat config that keeps the React Hooks rules; `eslint .` in CI on Next.js 16); a `## Code conventions` section in `CLAUDE.md` |
 | **8. Safe refactoring** | Safety net first, one concern per step, public routes/API/DB untouched, no big-bang rewrite |
 
 ## Maintenance levels

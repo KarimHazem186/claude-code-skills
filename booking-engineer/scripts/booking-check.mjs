@@ -3,7 +3,8 @@
 // READ-ONLY. Scans a JS/TS booking app (Next.js, Express/Nest, Prisma, Supabase, raw SQL, Mongoose) for the
 // booking mistakes AI-written code often has: "is the slot free?" read then insert with no database constraint
 // (double booking); no exclusion constraint / unique slot index on the bookings table; slot times built with
-// new Date(date + time) or setHours on the server (server time zone); hard-coded +2 / +02:00 / 2h-in-ms offsets
+// new Date(date + time) or setHours on the server (server time zone), and as candidates new Date(y, m, d, hh, mm)
+// and dayjs / date-fns parsing with no zone nearby; hard-coded +2 / +02:00 / 2h-in-ms offsets
 // (wrong since Egypt brought summer time back); booking times stored as timestamp without time zone;
 // reminders scheduled with setTimeout/setInterval in the API process; public cancel/reschedule routes that take
 // only an id; and cancel handlers that delete the booking row.
@@ -150,6 +151,23 @@ for (const c of code) {
     if (bookingFile) {
       for (const m of src.matchAll(/\.setHours\s*\(/g))
         add('server-zone-date', 'High', 'setHours() on the server sets the hour in the server\'s zone, not Cairo\'s. Slots built this way are 2–3 hours off on a UTC server. Build slot instants with a tz library in Africa/Cairo.', `${r}:${lineOf(src, m.index)}`, lineAt(src, m.index).trim());
+      // candidates: the local-zone multi-argument Date constructor, and dayjs / date-fns parsing with no zone nearby
+      const WHY_C = 'A booking time may be built in the server\'s zone: new Date(y, m, d, hh, mm), or dayjs / date-fns parse of a date and time with no time zone nearby. On a UTC host "10:00" becomes 12:00 or 13:00 Cairo. Check it; build the instant from the wall-clock time in Africa/Cairo (date-fns-tz fromZonedTime, dayjs.tz, Luxon with zone, Temporal).';
+      const zoned = (i) => /\.tz\s*\(|fromZonedTime|zonedTimeToUtc|\bzone\s*:|setZone\s*\(|toZonedDateTime|Africa\/Cairo|BUSINESS_TZ/.test(src.slice(Math.max(0, i - 800), i + 800));
+      for (const m of src.matchAll(/new\s+Date\s*\(/g)) {
+        const a = callArgs(src, m.index + m[0].length - 1).slice(1, -1);
+        let depth = 0, commas = 0;
+        for (const ch of a) { if ('([{'.includes(ch)) depth++; else if (')]}'.includes(ch)) depth--; else if (ch === ',' && depth === 0) commas++; }
+        if (commas >= 3 && !/Date\.UTC\s*\(/.test(a) && !zoned(m.index))   // 4+ arguments: an hour is set (new Date(y, m + 1, 0) is a date helper)
+          add('server-zone-date-candidate', 'Medium', WHY_C, `${r}:${lineOf(src, m.index)}`, `new Date(${a.replace(/\s+/g, ' ').slice(0, 60)})`);
+      }
+      for (const m of src.matchAll(/\bdayjs\s*\(\s*(`[^`]*\$\{[^}]+\}[T ]\$\{[^}]+\}[^`]*`|[^()]*?\+\s*['"`][T ]['"`]\s*\+)/g))
+        if (!zoned(m.index)) add('server-zone-date-candidate', 'Medium', WHY_C, `${r}:${lineOf(src, m.index)}`, lineAt(src, m.index).trim());
+      for (const m of src.matchAll(/\bdayjs\s*\([^()]*\)\s*\.\s*(hour|set)\s*\(/g))
+        if (!zoned(m.index)) add('server-zone-date-candidate', 'Medium', WHY_C, `${r}:${lineOf(src, m.index)}`, lineAt(src, m.index).trim());
+      if (/from\s+['"]date-fns(\/[\w]+)?['"]|require\(\s*['"]date-fns/.test(src))
+        for (const m of src.matchAll(/(?<![\w.$])(parseISO|parse)\s*\(/g))
+          if (!zoned(m.index)) add('server-zone-date-candidate', 'Medium', WHY_C, `${r}:${lineOf(src, m.index)}`, lineAt(src, m.index).trim());
     }
   }
 

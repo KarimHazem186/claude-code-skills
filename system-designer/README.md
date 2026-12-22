@@ -6,7 +6,7 @@ Asked to "design X", AI tends to draw a big tech company's architecture: microse
 
 ## What it does
 
-1. **Requirements and numbers first:** what it must do, for how many, and what must never go wrong (money, double sends, data leaks…)
+1. **Requirements and numbers first:** what it must do, for how many, what must never go wrong (money, double sends, data leaks…), and how much data may be lost or how long it may be down (RPO/RTO)
 2. **A quick estimate:** requests per second and storage, used to rule things out
 3. **A size tier** (S / M / L) chosen by the numbers *and* the team that runs it
 4. **The design:** data model first, then modules, request flows, consistency per data type, access control model, reliability (idempotency, timeouts, retries with backoff), operations and cost
@@ -57,7 +57,7 @@ Start a new Claude Code session afterwards.
 | File | Purpose |
 |---|---|
 | `SKILL.md` | The skill itself: instructions Claude follows |
-| `references/patterns.md` | System design topics and when each matters, plus feature flags and kill switches, soft delete with unique constraints, outgoing webhooks to customers |
+| `references/patterns.md` | System design topics and when each matters, plus job-table mechanics and work after the response on serverless, feature flags and kill switches, soft delete with unique constraints, lost updates (version checks), ID strategy, live-update transports, outgoing webhooks to customers |
 | `references/multi-tenant.md` | Several shops on one app: tenant from the host, per-shop unique keys, foreign keys, cache keys, jobs and webhooks, a shop leaving (export, grace period, deletion) |
 | `assets/design-doc-template.md` | Template for design docs (`docs/design/`) |
 | `assets/adr-template.md` | Template for architecture decision records (`docs/adr/`) |

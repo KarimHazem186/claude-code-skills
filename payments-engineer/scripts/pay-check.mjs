@@ -2,7 +2,8 @@
 // pay-check.mjs: part of the payments-engineer skill.
 // READ-ONLY. Scans a JS/TS project for money-flow mistakes AI-written code often has:
 // prices/totals taken from the browser, orders marked paid on a success/return page or in client
-// code, webhook/callback routes without signature or HMAC checks, webhooks without idempotency,
+// code, webhook/callback routes (including Supabase Edge Functions) without signature or HMAC checks,
+// webhooks without a uniqueness check on the provider transaction/event id,
 // JSON parsed before a raw-body signature check, Float money columns, money tables without a
 // currency, secret/live keys in client code or NEXT_PUBLIC_* vars, and card numbers/CVV in logs,
 // forms or the database schema.
@@ -67,13 +68,16 @@ function stripComments(src) {
 // ------------------------------------------------------------------ classify files
 const isClient = (src) => /^\s*(['"])use client\1/m.test(src.slice(0, 300));
 const isPage = (r) => /(^|\/)app\/.*\/?page\.[jt]sx?$|(^|\/)page\.[jt]sx?$/.test(r) || (/(^|\/)(src\/)?pages\//.test(r) && !/(^|\/)pages\/api\//.test(r));
-const isRouteHandler = (r, src) => /(^|\/)route\.[cm]?[jt]s$/.test(r) || /(^|\/)pages\/api\//.test(r) || /\b(app|router)\.(post|get|all)\s*\(/.test(src) || /@(Post|Get)\s*\(/.test(src);
+// Supabase Edge Functions (supabase/functions/<name>/index.ts with Deno.serve / serve) are route handlers too
+const isEdgeFn = (r, src) => /(^|\/)supabase\/functions\//.test(r) && /\b(Deno\.)?serve\s*\(/.test(src);
+const isRouteHandler = (r, src) => /(^|\/)route\.[cm]?[jt]s$/.test(r) || /(^|\/)pages\/api\//.test(r) || /\b(app|router)\.(post|get|all)\s*\(/.test(src) || /@(Post|Get)\s*\(/.test(src) || isEdgeFn(r, src);
 const WEBHOOK_PATH = /(webhook|callback|notif|ipn|hook)/i;
 // Only payment-related files count (a Clerk/GitHub/Resend webhook or a /notifications route is not this skill's business).
 const PAY_CONTEXT = /billing|session_id|paymob|kashier|fawry|stripe|paddle|lemon_?squeezy|lemonsqueezy|payment|\border\b|\borders\b|transaction|invoice|subscription|checkout|refund|amount_cents|hmac/i;
 const isWebhook = (r, src) => PAY_CONTEXT.test(r + '\n' + src) && (
-  (WEBHOOK_PATH.test(r) && isRouteHandler(r, src) && (/(^|\/)pages\/api\//.test(r) || /\bPOST\b|\b(app|router)\.post\s*\(|@Post/.test(src)))
+  (WEBHOOK_PATH.test(r) && isRouteHandler(r, src) && (/(^|\/)pages\/api\//.test(r) || isEdgeFn(r, src) || /\bPOST\b|\b(app|router)\.post\s*\(|@Post/.test(src)))
   || /\b(app|router)\.post\s*\(\s*['"`][^'"`]*(webhook|callback|notif|ipn)/i.test(src));
+const VERIFY = /timingSafeEqual|constructEvent|constructEventAsync|webhooks\.(unwrap|unmarshal)\s*\(|subtle\.(verify|sign)\s*\(|verify(Signature|Webhook|Hmac|Callback|Paymob|Kashier|Fawry|Paddle|Stripe)\w*\s*\(|validateSignature|checkSignature|isValidSignature|\b(?!jwt\b|jose\b)[A-Za-z_]\w*\.verify\s*\(/i;
 const exportsGet = (src) => /export\s+(async\s+)?function\s+GET\b|export\s+const\s+GET\b|\.get\s*\(\s*['"`]|@Get\s*\(/.test(src);
 
 const PROVIDER_CREATE = /intention|unifiedcheckout|payment_keys|ecommerce\/orders|paymob|kashier|fawry|checkout\.sessions\.create|paymentIntents\.create|payment_intents|createPayment|initiatePayment|createCheckout|amount_cents|lemonsqueezy|paddle/i;
@@ -121,13 +125,14 @@ for (const { r, src: raw } of code) {
     const where = `${r}:${lineOf(src, m2.index)}`;
     if (client) add('paid-in-client', 'Critical', 'Client-side code marks the order/payment as paid: anyone can do the same from the browser console. Only the server sets paid, from a verified webhook or a server-to-server status query.', where, m2[0]);
     else if (isPage(r)) add('paid-on-return-page', 'Critical', 'A page (success/return/thank-you) marks the order as paid: the customer\'s browser coming back proves nothing and the URL can be opened by hand. Show the status from the database; let the verified webhook set paid.', where, m2[0]);
-    else if (isRouteHandler(r, src) && exportsGet(src) && !/export\s+(async\s+)?function\s+POST|export\s+const\s+POST|\.post\s*\(|@Post/.test(src) && /searchParams|req\.query|request\.query|query\./.test(src))
+    else if (isRouteHandler(r, src) && !isEdgeFn(r, src) && exportsGet(src) && !/export\s+(async\s+)?function\s+POST|export\s+const\s+POST|\.post\s*\(|@Post/.test(src) && /searchParams|req\.query|request\.query|query\./.test(src))
       add('paid-on-redirect-get', 'High', 'A GET handler (the browser redirect back from the provider) marks the order as paid. The redirect can be skipped or replayed; even a valid HMAC on it should only decide what to show. Set paid from the server-to-server callback (POST) or a status query.', where, m2[0]);
   }
 
   // ---------------------------------------------------------------- 3-5. webhooks
   if (webhook) {
-    const verifies = /createHmac|constructEvent|timingSafeEqual|verify\w*\s*\(|unwrap\s*\(|validateSignature|checkSignature|isValidSignature/i.test(src);
+    // signature-ish calls only: jwt.verify( or verifyOrder( don't verify a webhook
+    const verifies = VERIFY.test(src) || /createHmac/.test(src);
     const mentionsSig = /hmac|signature/i.test(src);
     if (!verifies) {
       add('webhook-no-verification', 'Critical', mentionsSig
@@ -140,13 +145,14 @@ for (const { r, src: raw } of code) {
         if (/API_?KEY|SECRET_?KEY|PRIVATE_?KEY/i.test(v) && !/HMAC|WEBHOOK|SIGNING|WHSEC|ENDPOINT/i.test(v) && !/kashier/i.test(src + r))
           add('webhook-wrong-secret', 'High', 'The webhook HMAC is keyed with an API/secret key variable. Most providers sign callbacks with a separate secret (Paymob: the HMAC secret from the dashboard; Stripe: the endpoint signing secret). With the wrong key every real callback fails verification and orders stay unpaid. Check the provider docs.', `${r}:${lineOf(src, m.index)}`, `process.env.${v}`);
       }
-      if (/createHmac/.test(src) && !/timingSafeEqual|constructEvent|verify\w*\s*\(/.test(src)) {
+      if (/createHmac/.test(src) && !VERIFY.test(src)) {
         const m = src.match(/(===|!==)\s*\w*(hmac|sig|signature)\w*|\w*(hmac|sig|signature)\w*\s*(===|!==)/i);
         if (m) add('webhook-plain-compare', 'Low', 'Signature compared with ===: use crypto.timingSafeEqual (after checking both lengths match) to avoid timing leaks.', `${r}:${lineOf(src, m.index)}`, m[0]);
       }
     }
     // 4. idempotency
-    if (!/upsert|onConflict|ON\s+CONFLICT|P2002|duplicate|dedupe|idempot|already\s*processed|providerTxId|provider_tx_id|providerEventId|provider_event_id|event_?id|eventId|transaction_?id|transactionId|\btxId\b|\btx_id\b|paymentEvent|webhookEvent|processed_?events/i.test(src))
+    // a uniqueness signal, not just a transaction id in a variable
+    if (!/upsert|onConflict|ON\s+CONFLICT|P2002|23505|duplicate|dedupe|idempot|already\s*processed|processed_?events|find(Unique|First)\w*\s*\(\s*\{\s*where\s*:\s*\{[^}]*\b\w*(tx|transaction|event)\w*id\b|\.eq\s*\(\s*['"`]\w*(tx|transaction|event)_?id['"`]/i.test(src))
       add('webhook-no-idempotency', 'High', 'Webhook doesn\'t look idempotent: no check on the provider transaction/event id. Providers retry and send duplicates, so the same payment can be applied twice (double fulfilment, double credit). Store the provider tx/event id with a unique constraint and make a repeat a no-op.', r);
     // 5. raw body for header-signature providers
     // Kashier is left out on purpose: it signs fields listed in `signatureKeys`, not the raw body.

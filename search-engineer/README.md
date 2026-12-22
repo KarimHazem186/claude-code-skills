@@ -11,12 +11,12 @@ It never invents engine features, limits or prices: it says "check current docs/
 | Area | Examples |
 |---|---|
 | **1. Pick the engine** | Normalized column + trigram index, Postgres full-text search + trigram in one RPC, MySQL FULLTEXT, MongoDB `$text`/Atlas Search, and when Meilisearch / Typesense / Algolia / OpenSearch are worth it |
-| **2. Arabic and English normalization** | One `IMMUTABLE` SQL function (أ إ آ → ا, ى → ي, ة → ه, tashkeel, tatweel, Arabic digits, case, spaces) for a generated column and the query, a tested JS mirror, why `unaccent` doesn't help for Arabic, the «ال» trade-off |
+| **2. Arabic and English normalization** | One `IMMUTABLE` SQL function (أ إ آ → ا, ى → ي, ة → ه, tashkeel, tatweel, Arabic digits, case, spaces) for a generated column and the query, a tested JS mirror, why `unaccent` doesn't help for Arabic, the «ال» trade-off, optional Persian-keyboard ی/ک |
 | **3. Indexes and speed** | `gin_trgm_ops` on the normalized column, GIN on `tsvector`, checking `show_trgm` works for Arabic in this database, `EXPLAIN ANALYZE`, limits, no exact counts per keystroke |
 | **4. Safe query building** | RPC arguments instead of `.or()` strings, bound parameters instead of SQL strings, escaping `%`/`_` and regex input (ReDoS) |
-| **5. Access, keys, what gets indexed** | Tenant and `is_published` filters, `SECURITY INVOKER`, server-only admin keys, Algolia secured keys / Meilisearch tenant tokens / Typesense scoped keys, no emails, phones or cost prices in a public index |
-| **6. Relevance** | Exact > prefix > contains, title over description, stable tie-break, filters and facets, synonyms (موبايل/جوال/mobile), highlighting, empty states with suggestions |
-| **7. The search box** | Debounce ~250–300 ms, cancel stale requests with `AbortController`, minimum length, query in the URL |
+| **5. Access, keys, what gets indexed** | Tenant and `is_published` filters, `SECURITY INVOKER`, tenant filters with pgvector HNSW (iterative scan, test the smallest tenant), server-only admin keys, Algolia secured keys / Meilisearch tenant tokens / Typesense scoped keys, no emails, phones or cost prices in a public index |
+| **6. Relevance** | Exact > prefix > contains, title over description, stable tie-break, filters and facets, synonyms (موبايل/جوال/mobile), small typos through the trigram index («سامسونح» → «سامسونج»), near-me search with PostGIS, highlighting, empty states with suggestions |
+| **7. The search box** | Debounce ~250–300 ms, cancel stale requests with `AbortController`, minimum length, query in the URL, per-request cost and scraping limits on public engine keys |
 | **8. Sync and measuring** | Create/update/**delete** reach the index from a job, a batched backfill script, zero-result and top queries logged without personal data |
 
 ## Search levels

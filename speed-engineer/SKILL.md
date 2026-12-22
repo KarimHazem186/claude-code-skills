@@ -130,7 +130,9 @@ For every rule: apply it in Build mode; check it in Audit mode. Adapt code to th
 
 **Indexes — do:**
 - Postgres and SQL Server do **not** index foreign keys automatically. Add an index on every FK column (`user_id`, `post_id`, `org_id`…). (MySQL's InnoDB does it for you; MongoDB has no foreign keys, so index the reference fields you query by. See references/stacks.md.)
-- Index columns used in `WHERE`, `ORDER BY`, `JOIN`, and in **RLS policies** (e.g. `user_id = auth.uid()` → index `user_id`). An unindexed RLS column slows every query on that table.
+- Index columns used in `WHERE`, `ORDER BY`, `JOIN`, and in **RLS policies** (e.g. `user_id = (select auth.uid())` → index `user_id`; the `(select …)` wrapper makes it run once per query, not once per row). An unindexed RLS column slows every query on that table.
+- **Membership policies** (`org_id in (select org_id from members where user_id = auth.uid())`) get slow on big tables. Put the lookup in a `stable security definer` function that returns the user's org ids and call it once: `org_id in (select private.my_org_ids())`, with an index on `members(user_id, org_id)` (tested on Postgres 16, 200k rows: about 18 ms, or 3 ms with the explicit filter below, against 2.1 s for a per-row `(select is_member(org_id))`). Queries also filter explicitly (`.eq('org_id', orgId)`) so the planner can use the index. Measure with `explain analyze` run as the real role (`set local role authenticated` plus the JWT claims), not as the owner who bypasses RLS. Function rules (search path, who may execute it) are `security-engineer`'s.
+- A lookup on `lower(email)` (or Prisma `mode: 'insensitive'`, which becomes `ILIKE`) can't use a plain index: add `create index … on users (lower(email))` and query `lower(email) = lower($1)` (an `ILIKE` can't use it either), use a `citext` column, or store the value already normalized (tested on Postgres 16: index scan).
 - For a common "filter + sort" pattern, use one composite index in that order: `(user_id, created_at desc)` serves `where user_id = ? order by created_at desc`.
 - **Multi-tenant apps:** every list or sort index leads with the tenant column: `(tenant_id, status, created_at desc, id desc)`, Prisma `@@index([tenantId, createdAt, id])`. The automatic FK index on `tenant_id` alone still sorts the tenant's whole table for each page (references/stacks.md §3).
 - Add indexes through a **migration file**, never by hand only in a dashboard.
@@ -149,6 +151,7 @@ create index if not exists posts_user_id_created_at_idx
 - Fetch related data in **one query**: a JOIN, Supabase nested select, Prisma `include`/`select`, Drizzle `with`, or a single `where id in (...)` batch.
 - Watch for N+1 in the UI too: a list component where **each row** calls its own fetch.
 - Select only the columns the page shows. No `select *` on wide tables or tables with large text/JSON columns.
+- **N+1 writes too:** never insert or update rows one by one in a loop (an Excel import of 5,000 products with `await create()` per row takes minutes and times out on serverless). Write in batches of 500–1,000 rows (`supabase.from('products').insert(rows)`, Prisma `createMany`, Mongo `insertMany`/`bulkWrite`, multi-row `insert … values`), one transaction per batch. Long imports run as a background job with progress. Syntax per stack in [references/stacks.md](references/stacks.md).
 
 ```ts
 // ❌ N+1: one query for posts, then one per post for the author
@@ -242,7 +245,7 @@ Make sure an index matches the order (`(created_at desc, id desc)`, or with the 
 | Static / rarely changes | categories, plans, site settings, blog posts | Cache long (hours/days), revalidate on edit |
 | Public, changes sometimes | product listings, public profiles, leaderboards | Cache short (seconds–minutes) or revalidate on write |
 | Per-user | dashboard, cart, notifications | Client cache only (`staleTime`), never in a shared/CDN cache |
-| Must be exact / real-time | balances, stock, payments, chat | **Do not cache** — use realtime subscriptions if needed |
+| Must be exact / real-time | balances, stock, payments, chat | **Do not cache** — use realtime subscriptions if needed. Many viewers of the same change (a live order board on 2,000 screens): Supabase `postgres_changes` checks RLS once per subscriber per event, so use Broadcast (or one server-side listener that fans out) and check the plan's realtime limits |
 
 **Do (in this order — cheapest first):**
 1. **Client cache:** with TanStack Query/SWR set a sensible `staleTime` so navigating back doesn't refetch everything. Deduplicate identical requests.
@@ -302,6 +305,8 @@ Make sure an index matches the order (`(created_at desc, id desc)`, or with the 
 3. Fix the biggest one, re-measure, report before → after (e.g. "45 queries → 2", "3.2 MB → 180 KB", "1.8 s → 0.3 s").
 4. Then check the other 4 areas on that same page quickly.
 
+**"canceling statement due to statement timeout"** means the query is too slow, not that the limit is too low (Supabase's API roles have short default timeouts, check the current docs; an admin report or CSV export over a big table fails only in production). Fix the query first: an index, a summary table, or a background job that emails a download link. Raise the limit only where that slow work runs (the background job's own connection with `set statement_timeout = '60s'`, or a dedicated role), never for `anon`/`authenticated` or globally. A `set statement_timeout` clause on a function does not extend the call already running (tested on Postgres 16). On a self-hosted database, keep a sane global timeout so one bad query can't hold the pool.
+
 ### Load test mode
 1. Turn "N users online" into requests per second and a target (default: 95% under 800 ms, under 1% errors), with the real mix of pages; say your assumptions.
 2. **Never run it against production without the user's yes**: test a staging copy with realistic data size, with payments, SMS, email and analytics stubbed or in test mode. Ask before installing a tool (k6) or using a paid runner.
@@ -340,7 +345,7 @@ This skill may be active together with the other skills in this set (`product-ma
 Run through this for the code you touched (Build) or the whole app (Audit):
 
 - [ ] Every FK and every filtered/sorted/RLS column used by the new queries has an index (via a migration), including FKs on the existing tables the new code touches
-- [ ] No query runs inside a loop or per list row (no N+1, server or client)
+- [ ] No query runs inside a loop or per list row (no N+1 reads or row-by-row writes, server or client)
 - [ ] Queries select only needed columns
 - [ ] Every list query has a server-enforced limit and a stable order; big/infinite lists use keyset pagination (tier M+)
 - [ ] No whole-table downloads for client-side filtering/search

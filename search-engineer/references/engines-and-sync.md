@@ -62,6 +62,7 @@ export async function GET() {
 ```
 
 - The tenant id in the filter comes from the server's own lookup, never from a query parameter.
+- **A public search key is also a bill and a scraper's door.** Hosted engines bill per search request or operation (check current pricing units), and search-as-you-type multiplies requests; anyone with the browser key can page through the whole public index. Count requests per typed query (debounce and minimum length already cut them), cap `hitsPerPage`/`limit`, set the provider's per-key rate limits (or per-IP limits where offered) and usage alerts on the search-only key, and when anonymous traffic is high, send search through your own API route with a rate limit (`security-engineer`) instead of a browser key.
 - A leaked admin key: the user rotates it in the engine dashboard first, then you move it out of public env vars and client code, redeploy, and check the index for changes. Git history cleanup is `security-engineer`'s.
 
 ## 4. What to index
@@ -96,5 +97,10 @@ For queries by meaning («حاجة للبرد» finding jackets) where keywords 
 
 - Store an embedding per item in Postgres (`vector(n)` column with pgvector, HNSW index), generated server-side when the item's text changes (same sync rules as above: update and delete).
 - **Hybrid** beats pure vectors for product names, codes and brands: run keyword search (full-text/trigram) and vector search, combine with reciprocal rank fusion (score = Σ 1/(60 + rank) across both lists), apply the same tenant/visibility filters in **both** queries.
+- **Filtered vector search can return too few rows.** With an HNSW index, the tenant/visibility `where` is applied after the index finds its nearest candidates (`hnsw.ef_search`, default 40), so a small store whose items aren't among the global nearest gets 0–3 results. Tested with pgvector 0.8 (20,000 rows of store 1, 15 of store 2, `limit 10` for store 2, index forced): 0 rows by default; 4 with `hnsw.iterative_scan = relaxed_order` (it stops at `hnsw.max_scan_tuples`, default 20,000); 10 with `max_scan_tuples` raised, with `hnsw.ef_search = 400`, or with a partial index for that store. Fixes, smallest first:
+  - In the search function, `perform set_config('hnsw.iterative_scan', 'relaxed_order', true);` before the query (pgvector 0.8+; `true` = this transaction only, never session-wide). A `set hnsw.… = …` clause on the function failed on Supabase's image with "permission denied to set parameter" for the non-superuser `postgres` role; raise `hnsw.max_scan_tuples` if small tenants still come back short. Relaxed order can be slightly out of order: select into a `materialized` CTE and `order by distance, id` again outside.
+  - Older pgvector: raise `hnsw.ef_search` for that query.
+  - A b-tree index on `store_id` lets the planner scan a small tenant's rows exactly instead of using HNSW; a few very large tenants can get their own partial HNSW index (`... where store_id = 42`) or partition.
+  - **Verify with the smallest tenant**, not the biggest: a search for its own item must find it.
 - Embedding model choice, embedding cost and AI provider keys are `ai-features-engineer`'s; when the results feed a chatbot's answer (RAG), the whole feature is theirs.
 - Measure: keep a small set of real queries with the expected top results and compare keyword vs hybrid before switching.

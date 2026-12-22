@@ -150,6 +150,7 @@ Short rules here; templates and examples are in the references. **Read the match
 - **RICE lightly** for a growth backlog (Reach × Impact × Confidence ÷ Effort), using rough, labelled estimates. Scores sort a list; they don't decide for the user.
 - Effort is a rough guess (S/M/L or days), labelled as a guess; ask the user or `system-designer` when it matters.
 - Merge duplicates, split huge items, and turn vague items ("improve UX") into a specific problem or drop them.
+- **For a client:** the agreed Must list is the signed baseline, every new request is a logged change request (in this milestone with something moved out, priced, or Later), and the acceptance criteria are the client's sign-off checklist ([references/prioritization.md](references/prioritization.md) §8). Contract wording goes to a lawyer.
 
 **Verify:** the Must list fits the time; each Must has a one-line reason; the user agreed to the Won't list.
 
@@ -173,18 +174,22 @@ Short rules here; templates and examples are in the references. **Read the match
 - **Now / Next / Later**, not dates for everything. Now = the MVP core flow; Next = the 2–4 most likely follow-ups; Later = ideas parked.
 - Small releases, each with **what we want to learn** ("will owners confirm within an hour?") and the signal that answers it.
 - Milestones a non-technical owner understands: "5 friends booked a real pitch", "first 10 paying shops".
+- **How the first users arrive:** the channel for the first 20–50 users (a group, a page, a partner, a salesperson), who does it and the target count by a date; for two-sided products, which side is seeded by hand first. A finished MVP with no plan for users launches to nobody.
+- **External approvals on the launch path** (gateway merchant onboarding, WhatsApp template approval, SMS sender ID, store identity checks and Play's closed test, domain and email): list them, start them in week 1, wait times "check with the provider", and keep a manual fallback ([references/prioritization.md](references/prioritization.md) §5).
 
-**Verify:** each Now/Next item says what it's for; nothing on Later has a date.
+**Verify:** each Now/Next item says what it's for; nothing on Later has a date; the first-users channel has an owner.
 
 ### 7. Validation and feedback
 
 **Why:** the cheapest code is the code you didn't need to write.
 
 **Do:** (interview script, landing-page test and go/stop signals in [references/discovery-and-validation.md](references/discovery-and-validation.md))
+- **Test the riskiest assumption first:** rank what the idea rests on by "if wrong, the idea dies" × "how unsure", and test the top one with the cheapest method.
 - Before building (Idea stage): **talk to 5+ people** from the primary user group about how they handle it today (past behaviour, not "would you use it?"); a landing page or a WhatsApp/Instagram post with a waitlist; a manual version for a few real users.
 - **Agree the go/stop signal before testing**: e.g. "at least 3 of 5 describe this pain without prompting, and 2 agree to try the manual version".
 - After launch: talk to the first users, watch the funnel of the core flow, keep a short feedback list tagged by story.
 - **Pricing and business model are decided here** (`payments-engineer` builds the billing after): the unit the customer understands (per branch, user, employee or order), monthly vs one-time plus yearly maintenance, setup and data-migration fees, B2B payment terms, tested with 5 real customers before billing is built. Never invent price points ([references/discovery-and-validation.md](references/discovery-and-validation.md) §7).
+- **Unit economics:** one table of revenue per unit against each variable cost per unit (gateway % and fixed fee, SMS/OTP/WhatsApp, courier and COD returns, AI tokens, refunds), all labelled as assumptions with "check current fees", plus the break-even count. Flag any feature whose per-use cost isn't covered.
 
 **Verify:** there is a written signal and a date to check it; the user knows what result would make them change the plan.
 
