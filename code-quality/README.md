@@ -16,7 +16,7 @@ AI writes code that works today and hurts tomorrow: the same price logic in four
 | **4. Error handling** | No empty or log-only `catch`, no floating promises, typed errors, one logger, React effects that cancel stale fetches |
 | **5. Naming and readability** | Names that say what, constants instead of magic numbers, comments for why, English identifiers |
 | **6. Dead code and dependencies** | Unused files, exports and packages (with proof), one library per job, no package for a one-liner |
-| **7. Consistency** | One way to fetch, validate, handle errors and export; lint and format config (ESLint flat config that keeps the React Hooks rules; `eslint .` in CI on Next.js 16); a `## Code conventions` section in `CLAUDE.md` |
+| **7. Consistency** | One way to fetch, validate, handle errors and export; lint and format config (ESLint flat config that keeps the React Hooks rules; `eslint .` in CI on Next.js 16); a `## Code conventions` section in `CLAUDE.md`; team workflow: GitHub flow by default (GitFlow only for versioned releases), protected `main`, small PRs, commit messages, SonarQube quality gate on new code |
 | **8. Safe refactoring** | Safety net first, one concern per step, public routes/API/DB untouched, no big-bang rewrite |
 
 ## Maintenance levels
@@ -102,7 +102,8 @@ code-quality/
 │   ├── refactoring.md          safe step order, splitting a big component, removing duplicated rules, typing any, rewrites
 │   ├── conventions.md          lint/format/tsconfig by level, picking one way, the CLAUDE.md conventions template
 │   ├── cleanup.md              where "unused" code is secretly used, proof checklist, duplicate libraries
-│   └── process.md              git as a safety net, reviewing a diff, checks switched off, upgrades and lockfiles, licenses, handover
+│   ├── process.md              git as a safety net, reviewing a diff, checks switched off, upgrades and lockfiles, licenses, handover
+│   └── team-workflow.md        branching strategy, protecting main, CODEOWNERS, pull requests, commit messages, SonarQube/CodeQL/Semgrep
 └── scripts/
     └── quality-check.mjs       read-only maintainability checker
 ```

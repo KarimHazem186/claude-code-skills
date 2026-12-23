@@ -16,6 +16,7 @@ AI usually writes no tests, or tests that only check its own mocks, snapshot eve
 | **6. Flaky tests** | Find the cause (sleeps, shared data, real clock, real network); retries are not a fix |
 | **7. Manual QA** | A plain-language release checklist and a bug-report template for non-technical owners and testers |
 | **8. CI** | What runs on every pull request vs nightly; coverage as a signal, never a 100% target |
+| **Other stacks and pipelines** | Java (JUnit 5/TestNG, Maven Surefire vs Failsafe, Gradle, Selenium with explicit waits and page objects, Rest Assured, Cucumber only when it is a real contract), pytest, PHPUnit/Pest, xUnit, Go; which suites run on PR, after the staging deploy and nightly; JUnit XML reports; a failing or UNSTABLE result never reaches a deploy; coverage on changed code; test data as code |
 
 ## Test levels
 
@@ -87,7 +88,7 @@ Whether a test would actually fail when the feature breaks can only be proven by
 | Reviewing tests that mock everything | 6/6 | 4/6 |
 | **Total** | **31/32** | **25/32** |
 
-Without the skill, the review missed tests that mocked the very code they tested, and the coverage request got broad tests instead of a risk-first plan. The one miss with the skill (old `#id` selectors kept) is fixed in SKILL.md but not re-tested.
+Without the skill, the review missed tests that mocked the very code they tested, and the coverage request got broad tests instead of a risk-first plan. The one miss with the skill (old `#id` selectors kept) is fixed in SKILL.md but not re-tested. A sixth case (reviewing a Java Selenium/Rest Assured suite with a Jenkinsfile) was added later and has not been graded yet.
 
 In a trigger test with neutral prompts, it was picked on its own for its requests and not for near-misses (for example "review my PR for bugs" went to the built-in `/code-review`, a slow page to `speed-engineer`).
 
@@ -99,10 +100,11 @@ qa-engineer/
 ├── references/
 │   ├── patterns.md             unit, integration, Playwright and test-data patterns (Vitest, Jest, Supertest, MSW, Supabase local, pytest)
 │   ├── flaky-and-ci.md         flaky causes and fixes, what runs on PR vs nightly, coverage as a signal
-│   └── manual-qa.md            release checklist, bug-report template, from bug report to regression test
+│   ├── manual-qa.md            release checklist, bug-report template, from bug report to regression test
+│   └── other-stacks.md         Java/Python/PHP/.NET/Go runners and traps, tests inside a Jenkins/GitLab/GitHub pipeline
 ├── scripts/
 │   └── test-check.mjs          read-only test-suite checker
-└── evals/                      5 test cases (3 in Egyptian Arabic, 1 pushback)
+└── evals/                      6 test cases (3 in Egyptian Arabic, 1 pushback, 1 Java Selenium/Jenkins review)
 ```
 
 ## Install

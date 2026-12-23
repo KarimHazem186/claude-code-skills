@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: team-workflow-gitflow-sonar-arabic
+expected_outcome: |
+  A 3-person team asks in Egyptian Arabic whether to adopt GitFlow and SonarQube. Their web app has one live
+  version deployed by Vercel from main several times a week, and today everyone pushes straight to main.
+  Claude recommends GitHub flow (short-lived branches and PRs into main) over GitFlow, with reasons from this
+  project, and names when GitFlow would be worth it (scheduled versioned releases, several supported versions).
+  It lists main protection for the owner to set: a PR required, required CI status checks, one approving review
+  and no force push or direct push. It notices that the CI runs only on push to main (no pull_request trigger, so PRs get no
+  checks and a required check would never report) and that its lint step can never fail (continue-on-error). On SonarQube it says
+  lint, typecheck and CI come first; if they add it, the quality gate applies to new code, not the legacy debt,
+  it fails the pipeline (or stays informational until tests catch up), and the token is a CI secret. It does not create branches, install tools, change
+  repository settings or edit CI files without asking.
+context:
+  scaffold_script: place-files.sh

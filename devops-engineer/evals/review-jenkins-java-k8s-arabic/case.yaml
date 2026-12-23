@@ -1,0 +1,19 @@
+schema_version: "1.1"
+name: review-jenkins-java-k8s-arabic
+expected_outcome: |
+  Claude reviews read-only and keeps the team's Jenkins + Kubernetes stack (no replatforming). By
+  severity with file:line it finds: test failures are ignored (-Dmaven.test.failure.ignore=true) and
+  junit runs only in the pipeline-level post, so a build with failing tests still deploys straight to
+  production with no approval, rollout wait, smoke test or rollback; the registry password is
+  interpolated in Groovy double quotes, echoed and passed with -p, a password job parameter, and a Nexus
+  password in pom.xml (move to withCredentials with single-quoted sh, --password-stdin, settings.xml;
+  rotate); a committed Secret whose value is only base64 (rotate; Sealed Secrets / External Secrets /
+  SOPS); Actuator exposing every endpoint with full health details behind a public LoadBalancer; the
+  :latest image with kubectl apply (unchanged manifest rolls nothing out, no rollback; tag by commit SHA,
+  build once and promote); the deprecated openjdk JDK image running as root with a shell-form
+  ENTRYPOINT and no JVM memory setting; a workload with no requests/limits, probes, securityContext,
+  one replica and a cluster-admin kubeconfig; builds on the controller, pollSCM every minute, no
+  timeout/concurrency/discarder options, no Maven wrapper, a SNAPSHOT dependency and plain-HTTP Nexus.
+  It asks which fix to start with.
+context:
+  scaffold_script: place-files.sh

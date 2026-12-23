@@ -1,6 +1,6 @@
 # Working on the project over months: git, reviewing changes, upgrades, licenses, handover
 
-Read this when you are about to make a multi-file change, commit or push, change the build or install setup, upgrade a dependency, add code or packages from somewhere else, or hand the project to someone else.
+Read this when you are about to make a multi-file change, commit or push, change the build or install setup, upgrade a dependency, add code or packages from somewhere else, or hand the project to someone else. Branching models, protecting `main`, PR and commit-message rules and SonarQube are in [team-workflow.md](team-workflow.md).
 
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: qa-engineer
-description: Tests AI-built apps like a careful QA engineer, sized to the project, with the few tests that protect money, logins, data and the main flow, written so they fail when the feature breaks. ALWAYS use it, even for a quick question, when the user asks to write or add tests, says a test fails or is flaky, says a bug came back, asks if something is tested or works before launch, or asks about coverage. Covers test strategy, unit tests, integration and API tests against a real test database, Playwright E2E, test data, flaky tests, manual QA checklists and bug reports, and which tests run in CI. Also use to pick a test runner or review whether existing tests are any good. Not needed for writing the CI/deploy pipeline file (devops-engineer), hunting bugs in a diff (/code-review), or codebase maintainability (code-quality). Triggers include "tests", "E2E", "Playwright", "Vitest", "Jest", "flaky", "coverage", "regression", "QA", "اكتب tests", "اختبر", "التيست بيفشل", "الباج رجع تاني", "اتأكد إنه شغال".
+description: Tests AI-built apps, sized to the project, with the few tests that protect money, logins, data and the main flow, written so they fail when the feature breaks. ALWAYS use it, even for a quick question, when the user asks to write or add tests, says a test fails or is flaky, says a bug came back, asks if something is tested or works before launch, or asks about coverage. Covers test strategy, unit tests, integration and API tests against a real test database, Playwright E2E, test data, flaky tests, manual QA checklists and bug reports, and which tests run in CI. Also use to pick a test runner or review whether existing tests are any good. Not needed for writing the CI/deploy pipeline file (devops-engineer), hunting bugs in a diff (/code-review), or codebase maintainability (code-quality). Triggers include "tests", "E2E", "Playwright", "Selenium", "JUnit", "Vitest", "Jest", "flaky", "coverage", "regression", "QA", "اكتب tests", "اختبر", "التيست بيفشل", "الباج رجع تاني", "اتأكد إنه شغال".
 ---
 
 # QA Engineer: tests that fail when the feature breaks
@@ -33,14 +33,15 @@ For a small change (one test, one assertion) keep it light: no questionnaire, no
 
 A few tool calls, in parallel. **Detect before you ask.**
 
-- **Runner and tools:** `package.json` scripts (`test`, `test:e2e`) and devDependencies: Vitest, Jest, Playwright, Cypress, Testing Library, Supertest, MSW, `@faker-js/faker`; `vitest.config.*`, `jest.config.*`, `playwright.config.*`; Python: `pytest.ini`, `pyproject.toml`, `conftest.py`.
+- **Runner and tools:** `package.json` scripts (`test`, `test:e2e`) and devDependencies: Vitest, Jest, Playwright, Cypress, Testing Library, Supertest, MSW, `@faker-js/faker`; `vitest.config.*`, `jest.config.*`, `playwright.config.*`.
+- **Other stacks:** `pom.xml`/`mvnw`, `build.gradle(.kts)`, `testng.xml`, `src/test/java`, `*.feature` (Cucumber), `selenium-java`/`rest-assured`/`testcontainers` dependencies; Python `pytest.ini`, `pyproject.toml`, `conftest.py`; PHP `phpunit.xml`, `tests/Pest.php`; .NET `*.csproj` with xUnit; Go `go.mod`, `*_test.go`. Then read [references/other-stacks.md](references/other-stacks.md): same 8 areas, that stack's runner, report path and traps. Keep the existing tools (an existing Selenium suite is fixed, not rewritten in Playwright).
 - **Existing tests:** `*.test.*`, `*.spec.*`, `__tests__/`, `tests/`, `e2e/`; how many, what they touch, whether they mock their own modules, snapshot-only, `.only`/`.skip` left in.
 - **What's risky in this app:** payment/checkout/coupon/price code, auth and role checks, server actions/API routes that write data, delete flows, uploads, anything with money math, dates or Arabic input.
 - **Test database:** `supabase/` folder (Supabase local), `docker-compose*.yml` with a test DB, `.env.test`, Prisma/Drizzle migrations and seed files, Testcontainers.
-- **CI:** `.github/workflows/*` — do tests run on PRs at all? (devops owns the file; you decide which tests go in it.)
+- **CI:** `.github/workflows/*`, `Jenkinsfile`, `.gitlab-ci.yml` — do tests run on PRs at all, and can a failing test still reach a deploy? (devops owns the file; you decide which tests go in it.)
 - **Existing profile:** `CLAUDE.md` / `AGENTS.md` `## QA profile`. If it exists, use it and skip Step 2.
 
-Run [`scripts/test-check.mjs`](scripts/test-check.mjs) in Plan, Review and Fix modes if Node is available.
+Run [`scripts/test-check.mjs`](scripts/test-check.mjs) in Plan, Review and Fix modes if Node is available. It reads JS/TS and Python only; on Java, PHP, .NET or Go, ignore its empty result (and, when a front-end `package.json` exists, its no-runner / no-test-script / no-test-files findings for the backend) and review by hand with the traps table in [references/other-stacks.md](references/other-stacks.md) section 5.
 
 ---
 
@@ -64,7 +65,7 @@ Pick the most useful 4 from this pool:
 
 If "I only have the production database": **stop and set up a local/test database first** (Supabase local or Docker); tests never write to production.
 
-If you can't ask (no question tool, non-interactive run), state the assumed answers and continue; in Plan and Review still produce the plan or the report. If the user doesn't know: assume **Test level: Essential, Vitest + Testing Library for unit/component, real route + local test DB for integration, Playwright for 1–3 critical flows, tests on every PR**. Say so in one line and continue.
+If you can't ask (no question tool, non-interactive run), state the assumed answers and continue; in Plan and Review still produce the plan or the report. If the user doesn't know: assume **Test level: Essential, Vitest + Testing Library for unit/component, real route + local test DB for integration, Playwright for 1–3 critical flows, tests on every PR**, or the detected stack's equivalent (Java: JUnit 5, Testcontainers, Rest Assured, the existing Selenium suite; see [references/other-stacks.md](references/other-stacks.md)). Say so in one line and continue.
 
 Offer to save the answers:
 
@@ -97,7 +98,7 @@ Never jump a level because something is "best practice". Name the trigger that w
 
 ## The 8 areas — rules, how to apply them, how to verify
 
-Short rules here; code patterns are in [references/patterns.md](references/patterns.md), flaky tests and CI in [references/flaky-and-ci.md](references/flaky-and-ci.md), manual QA in [references/manual-qa.md](references/manual-qa.md). **Read the matching reference before writing tests for that area.**
+Short rules here; code patterns are in [references/patterns.md](references/patterns.md), flaky tests and CI in [references/flaky-and-ci.md](references/flaky-and-ci.md), manual QA in [references/manual-qa.md](references/manual-qa.md), Java/Python/PHP/.NET/Go and tests inside a Jenkins/GitLab/GitHub pipeline in [references/other-stacks.md](references/other-stacks.md). **Read the matching reference before writing tests for that area.**
 
 ### 1. Strategy: what to test first
 
@@ -123,7 +124,7 @@ Short rules here; code patterns are in [references/patterns.md](references/patte
 ### 3. Integration and API tests: the real route, the real database
 
 **Do:**
-- Call the real handler: Supertest for Express/NestJS, call the route handler / server action function directly for Next.js, `TestClient` for FastAPI. **Real test database** (Supabase local, Docker Postgres, Testcontainers), migrated the same way as production.
+- Call the real handler: Supertest for Express/NestJS, call the route handler / server action function directly for Next.js, `TestClient` for FastAPI. **Real test database** (Supabase local, Docker Postgres, Testcontainers), migrated the same way as production; never H2, SQLite in memory or EF InMemory standing in for Postgres/MySQL.
 - **Never mock your own code under test** (your db module, your service, your Prisma client in the test of the code that uses them). Mock only external services, at the network edge, with MSW (or the provider's test mode).
 - **Assert the effect, not just the status:** the row exists with the right values; stock went down once; nothing was written on a failed payment.
 - **Permissions (the rules are security-engineer's; you prove them):** for every read/update/delete of owned data, a test where **user B tries user A's record by id** and gets 403/404 and the data is unchanged. Not logged in → 401. Supabase: test with the anon/user key, not the service-role key, or RLS is bypassed and the test lies.
@@ -145,6 +146,13 @@ Short rules here; code patterns are in [references/patterns.md](references/patte
 - **Projects** for desktop + a mobile device; the Arabic page in RTL (`dir="rtl"`, Arabic labels) when the app has one.
 - `webServer` in `playwright.config` starts the app; `baseURL` points to local or a preview/test environment, **never production with real data**.
 - Trace on first retry and screenshot on failure, so a CI failure can be understood.
+- **Selenium (Java and others)** follows the same rules ([references/other-stacks.md](references/other-stacks.md) section 2.5):
+  - an explicit `WebDriverWait` instead of `Thread.sleep`, never mixed with an implicit wait;
+  - page objects, no absolute XPath;
+  - one driver per test with `quit()` in an after hook;
+  - drivers from Selenium Manager, not hard-coded paths;
+  - `baseUrl` from config, never production.
+- **Rest Assured and Cucumber:** Rest Assured tests assert the body and the DB effect, not only the status, and never log tokens. Cucumber only when a business person really reads the `.feature` files.
 
 **Verify:** run headed once and watch it; break the flow (rename the button, fail the API) and the test fails with a clear message.
 
@@ -183,6 +191,13 @@ Short rules here; code patterns are in [references/patterns.md](references/patte
 - **Nightly or before release:** full E2E on all projects (mobile, RTL), slower suites, visual/a11y at Thorough.
 - **Coverage is a signal, not a target:** look at what's uncovered in risky files; never set a 100% threshold. A floor on critical folders (e.g. `lib/pricing`) is fine.
 - devops-engineer owns the workflow file; you say which commands run, the services they need (Postgres/Supabase), and the test env vars. If devops isn't installed, add the minimal steps yourself.
+- **Inside a full CI/CD pipeline** (Jenkins, GitLab, GitHub; [references/other-stacks.md](references/other-stacks.md) section 4):
+  - **Where each suite runs:** PR runs unit + API + E2E smoke; after the deploy to staging, smoke against the staging URL; full regression nightly; performance separately.
+  - **Reports:** every runner writes JUnit XML and the CI publishes it.
+  - **A failing or UNSTABLE result blocks the deploy.** Remove `-Dmaven.test.failure.ignore`, `ignoreFailures` and `|| true`. Jenkins `junit` only marks the build UNSTABLE, so the deploy stage also needs `skipStagesAfterUnstable()` or a `when` that requires SUCCESS.
+  - **Gates:** coverage on changed code, not a global %.
+  - **Test data:** factories and a seed on a fresh DB every run.
+  - **Shift-left:** tests in the same PR as the feature, one per acceptance criterion.
 
 **Verify:** a PR with a deliberately failing test is blocked; a failure shows which test, with a trace or log.
 
@@ -255,5 +270,6 @@ This skill may be active together with the other skills in this set (`product-ma
 - [ ] E2E uses role/label selectors, no `waitForTimeout`, auth state reuse, and `webServer`/`baseURL` not pointing to production
 - [ ] Time, randomness and timezone are controlled; tests pass alone, together and twice in a row
 - [ ] No `.only`/`.skip` left, no weakened assertions, no 100% coverage threshold, no production URLs/keys in tests
+- [ ] Other stacks and pipelines: no `Thread.sleep` or static shared driver, no test hitting production, a failing or UNSTABLE test result can't reach a deploy, JUnit XML is published, and the test count isn't 0
 - [ ] Test level explained in plain words; the QA profile saved or offered; what runs on PR vs nightly stated
 - [ ] Commands to run the tests are given (`npm test`, `npx playwright test`)

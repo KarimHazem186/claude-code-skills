@@ -1,6 +1,6 @@
 ---
 name: code-quality
-description: Keeps an AI-built codebase easy to change months later, like a careful senior reviewer, sized to the project. ALWAYS use it, even for a quick question, when the user says the code is messy, hard to change, "spaghetti", or every change breaks something else, asks to clean up or refactor the project, remove dead code or unused packages, or set coding conventions. Covers structure, duplicated logic, type safety (any, strict TypeScript), error handling, naming, dead code and dependencies, lint and format rules, and safe step-by-step refactoring. Also use to split a huge file or component, or write conventions into CLAUDE.md for future AI sessions. Not needed for reviewing a single diff or pull request for bugs (use /code-review) or tidying just-changed code (use /simplify). Triggers include "messy code", "spaghetti", "hard to change", "refactor the project", "clean up the project", "dead code", "unused packages", "coding conventions", "الكود مكركب", "نضّف الكود", "رتّب المشروع", "كل ما أغير حاجة حاجة تانية تبوظ".
+description: Keeps an AI-built codebase easy to change months later, sized to the project. ALWAYS use it, even for a quick question, when the user says the code is messy, hard to change, "spaghetti", or every change breaks something else, asks to clean up or refactor the project, remove dead code or unused packages, set coding conventions, or asks about GitFlow, protecting main or adding SonarQube. Covers structure, duplicated logic, type safety (any, strict TypeScript), error handling, naming, dead code and dependencies, lint rules, team git workflow, quality gates and safe step-by-step refactoring. Also use to split a huge file or write conventions into CLAUDE.md. Not needed for reviewing a single diff or pull request for bugs (use /code-review) or tidying just-changed code (use /simplify). Triggers include "messy code", "branching strategy", "dead code", "unused packages", "coding conventions", "GitFlow", "SonarQube", "الكود مكركب", "نضّف الكود", "رتّب المشروع", "كل ما أغير حاجة حاجة تانية تبوظ".
 ---
 
 # Code Quality: a codebase you can still change in six months
@@ -22,7 +22,7 @@ Four principles drive every decision:
 |---|---|---|
 | **Review** | "The code is messy / راجع الكود كله / what's wrong with this project's code?" (whole project or a folder) | **Read-only.** Report with evidence, then ask which fix to start with |
 | **Refactor** | "Split this 600-line component / clean up `lib/orders.ts` / رتّب الصفحة دي" | Small safe steps on the named file or area, behavior unchanged, verified after each step |
-| **Conventions** | "Set coding rules / make it consistent / عايز الـ AI يمشي على نظام واحد" | Lint, format and `tsconfig` strictness by level, plus a `## Code conventions` section in `CLAUDE.md` |
+| **Conventions** | "Set coding rules / make it consistent / عايز الـ AI يمشي على نظام واحد / GitFlow or not? SonarQube?" | Lint, format and `tsconfig` strictness by level, plus a `## Code conventions` section in `CLAUDE.md`; branching, `main` protection, PR and commit rules, quality gate ([team-workflow.md](references/team-workflow.md)) |
 | **Cleanup** | "Remove dead code / unused packages / نضّف المشروع" | Find unused files, exports and dependencies, **prove** each is unused, list them, delete after the OK |
 
 For a small request (one helper, one rename), keep it light: no questionnaire, no report. A single diff or PR checked for bugs is `/code-review`'s job; tidying only the code just changed is `/simplify`'s. Say so in one line if the user asks for that here.
@@ -35,6 +35,7 @@ A few tool calls, in parallel. **Detect before you ask.**
 
 - **Stack and size:** `package.json` (framework + version, scripts, dependencies), number of source files and lines, monorepo layout, Next.js app or pages router, separate backend (Express/NestJS).
 - **Guard rails already there:** `tsconfig.json` (`strict`, `noUncheckedIndexedAccess`), ESLint config (`eslint.config.*`, `.eslintrc*`), Prettier/Biome, `lint`/`typecheck`/`test` scripts, CI running them, tests and how many.
+- **Team workflow:** `git branch -a` (a long-lived `develop` beside `main` means GitFlow; only `main` and short task branches means GitHub flow; a `release/x.y` alone can be either), `.github/CODEOWNERS` (or root/`docs/`), `.github/pull_request_template.md`, `commitlint.config.*` or semantic-release/release-please config, `sonar-project.properties` or a Sonar step in CI, CodeQL/Semgrep workflows. Number of committers: `git shortlog -sn --since=6.months HEAD`.
 - **Structure:** where data access lives (Prisma/Supabase calls inside components?), where business rules live, `lib/`/`utils/`/`helpers/` dumping grounds, `"use client"` on files that don't need it, feature folders vs type folders.
 - **Patterns in use:** how data is fetched (fetch, axios, SWR, React Query, server actions), how input is validated (zod, yup, none), how errors are handled, how styles are written, default vs named exports. Note where there's more than one way.
 - **Hot spots:** `git log --format= --name-only | sort | uniq -c | sort -rn | head -20` (files changed most often). A messy file nobody touches is low priority; a messy file changed every week is high.
@@ -92,7 +93,7 @@ Never jump a level because it's "best practice". Name the trigger that moves the
 
 ## The 8 areas — rules, how to apply them, how to verify
 
-Short rules here. Refactoring recipes are in [references/refactoring.md](references/refactoring.md), lint/tsconfig/conventions templates in [references/conventions.md](references/conventions.md), proving code unused in [references/cleanup.md](references/cleanup.md), git, reviewing a diff, upgrades, licenses and handover in [references/process.md](references/process.md). **Read the matching reference before changing code in that area.**
+Short rules here. Refactoring recipes are in [references/refactoring.md](references/refactoring.md), lint/tsconfig/conventions templates in [references/conventions.md](references/conventions.md), proving code unused in [references/cleanup.md](references/cleanup.md), git, reviewing a diff, upgrades, licenses and handover in [references/process.md](references/process.md), branching, protecting `main`, PRs, commit messages and SonarQube in [references/team-workflow.md](references/team-workflow.md). **Read the matching reference before changing code in that area.**
 
 ### 1. Structure and boundaries
 
@@ -180,6 +181,7 @@ Short rules here. Refactoring recipes are in [references/refactoring.md](referen
 - Lint and format config committed and run in CI at Standard (`devops-engineer` owns the CI file; this skill picks the rules).
 - **Write the decisions into a short `## Code conventions` section in `CLAUDE.md`** (10–20 lines, concrete: "Data access only in `src/server/`", "zod schemas in `*/schema.ts`", "no default exports except Next.js pages"). Future AI sessions read it first.
 - Migrate old code to the convention when you touch it, not in one giant PR.
+- **Team workflow, from the second developer on** ([references/team-workflow.md](references/team-workflow.md)): GitHub flow with short branches by default (trunk-based with flags for many deploys a day; GitFlow only for scheduled versioned releases or several supported versions); `main` protected with required CI checks, one review, no force push; small one-purpose PRs that say why and how they were tested; imperative commit subjects (Conventional Commits only when release tooling reads them). SonarQube or similar: the gate applies to new code, fails the pipeline, token is a CI secret, never suppress rules to pass; security scanners (CodeQL, Semgrep) go to `security-engineer`.
 
 **Verify:** `npm run lint` and `tsc --noEmit` pass; the conventions section matches what the code actually does.
 
@@ -251,7 +253,7 @@ This skill may be active together with the other skills in this set (`product-ma
 - **Never weaken checks to make something pass:** no `@ts-ignore`, `@ts-nocheck`, `as any`, `eslint-disable`, skipped or deleted tests, removed security checks (auth, RLS, validation) or `--no-verify` to get green, and no switches in config (`ignoreBuildErrors`, `ignoreDuringBuilds`, `strict: false`, files dropped from `tsconfig`) or installs with `--legacy-peer-deps`/`--force`. Fix the cause or pin compatible versions; flag existing ones in a Review.
 - **Git is the safety net.** Before a multi-file change, check `git status`: no repo or no private remote → offer one; uncommitted work → offer a checkpoint commit; risky work on a branch. **Never run `reset --hard`, `checkout -- .`, `restore .`, `clean -fd`, `stash drop`, `branch -D`, `push --force` or a history rewrite without the user's yes**: they delete work for good.
 - **Before a commit or push, show `git diff --stat` and a line per file**, naming risky files (migrations, RLS, auth/middleware, env and config, `package.json`/lockfile, payments, deleted files or tests) and anything beyond the task ([references/process.md](references/process.md) section 2).
-- **Ask before** adding a dependency or tool (ESLint plugins, knip, Biome), a paid service (e.g. SonarCloud, Code Climate), moving many files, or turning on `strict` across the project.
+- **Ask before** adding a dependency or tool (ESLint plugins, knip, Biome), a paid service (e.g. SonarQube Cloud, Code Climate), moving many files, or turning on `strict` across the project.
 - **Stay inside the request.** Change what was asked, plus only what that part can't be safe without (a check run after a refactor). Other problems you notice go in a short "next steps" list, not into the diff.
 - Explain each step in one line a non-expert understands. Talk in the user's language; code, commands and technical terms stay in English.
 
@@ -266,6 +268,7 @@ This skill may be active together with the other skills in this set (`product-ma
 - [ ] No new `any`, `as`, `@ts-ignore`, empty `catch` or `eslint-disable`; no check weakened (in code, config or install flags)
 - [ ] Checkpoint commit or branch before a big change; no destructive git command without a yes; the diff was summarized with risky files named
 - [ ] Nothing deleted without proof and the user's OK; the deletion list was shown first
+- [ ] Team workflow sized to the team and release style (no GitFlow for one live version); `main` protection listed for the owner to set; any quality gate is on new code, required (or informational with a date to require it), token in CI secrets
 - [ ] No new dependency, tool or abstraction without a reason and the user's OK
 - [ ] Conventions written down (or offered) in `CLAUDE.md` and they match the code
 - [ ] Maintenance level explained in plain words; profile saved or offered; other problems in "next steps"

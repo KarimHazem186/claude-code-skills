@@ -41,12 +41,12 @@ The chapters describe tools, workflow and controls (CI, staging, reviews, linter
 | Key | Has it when you can point to | Typical evidence |
 |---|---|---|
 | `git`, `branching`, `codeReview` | A repository; a branch / pull-request flow; required reviews | `.git`, branch protection, PR history |
-| `ci`, `cd` | A pipeline that runs on push; an automatic deploy | `.github/workflows/*.yml`, `.gitlab-ci.yml` |
+| `ci`, `cd` | A pipeline that runs on push; an automatic deploy | `.github/workflows/*.yml`, `.gitlab-ci.yml`, `Jenkinsfile`, `bitbucket-pipelines.yml`; a deploy stage or job (for `cd`, say whether production needs an approval) |
 | `staging` | A separate pre-production environment | A second deploy target, `.env.staging` |
-| `lint`, `format` | A linter / formatter configured | `eslint.config.js`, `.prettierrc` |
-| `autoTests`, `e2e`, `coverage` | Tests run by one command; end-to-end tests; coverage measured | `npm test`, `playwright.config`, coverage config |
-| `envExample`, `secretsStore`, `docker` | `.env.example`; a secrets manager; container files | The files themselves |
-| `monitoring`, `structuredLogs`, `backups`, `https` | Uptime/error monitoring; JSON logs; automated backups; TLS | Sentry init, logger config, backup script or cron, proxy config |
+| `lint`, `format` | A linter / formatter configured | `eslint.config.js`, `.prettierrc`, Checkstyle/SpotBugs, `ruff`, `sonar-project.properties` (a quality gate) |
+| `autoTests`, `e2e`, `coverage` | Tests run by one command; end-to-end tests; coverage measured | `npm test`, `./mvnw verify`, `pytest`; `playwright.config`, Selenium/Cypress suites; coverage config (JaCoCo, c8, coverage.py) |
+| `envExample`, `secretsStore`, `docker` | `.env.example`; a secrets manager; container files | The files themselves; Kubernetes manifests or a Helm chart also count as `docker` (name the orchestrator in the evidence) |
+| `monitoring`, `structuredLogs`, `backups`, `https` | Uptime/error monitoring; JSON logs; automated backups; TLS | Sentry init, Prometheus/Grafana or Alertmanager config, logger config (JSON with a request id), backup script or cron, proxy or Ingress TLS config |
 | `passwordHashing`, `inputValidation`, `ownershipChecks`, `rateLimit`, `csrf`, `transactions`, `auditLog` | The control in the code | bcrypt/argon2, zod/Joi, `where userId =` checks, rate-limit middleware, CSRF tokens, `$transaction`, an audit table |
 | `privacyPolicy`, `accountEdit`, `dataExport`, `accountDeletion`, `marketingConsent` | The page or feature exists | Legal page, profile edit, export or delete endpoint, consent field |
 

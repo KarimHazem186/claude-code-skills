@@ -1,0 +1,53 @@
+pipeline {
+    agent { label 'master' }
+
+    triggers {
+        pollSCM('* * * * *')
+    }
+
+    parameters {
+        password(name: 'DB_PASSWORD', defaultValue: '', description: 'Production DB password')
+    }
+
+    environment {
+        REGISTRY = 'registry.example.com'
+        IMAGE = 'registry.example.com/myapp:latest'
+    }
+
+    stages {
+        stage('Build') {
+            steps {
+                sh 'mvn clean install -DskipTests'
+            }
+        }
+
+        stage('Test') {
+            steps {
+                sh 'mvn test -Dmaven.test.failure.ignore=true'
+            }
+        }
+
+        stage('Docker') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'registry-creds', usernameVariable: 'REG_USER', passwordVariable: 'REG_PASS')]) {
+                    sh "echo Logging in as ${REG_USER} with ${REG_PASS}"
+                    sh "docker login ${REGISTRY} -u ${REG_USER} -p ${REG_PASS}"
+                    sh "docker build -t ${IMAGE} ."
+                    sh "docker push ${IMAGE}"
+                }
+            }
+        }
+
+        stage('Deploy to production') {
+            steps {
+                sh "kubectl --kubeconfig /var/lib/jenkins/admin.conf apply -f k8s/"
+            }
+        }
+    }
+
+    post {
+        always {
+            junit 'target/surefire-reports/*.xml'
+        }
+    }
+}

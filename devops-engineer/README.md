@@ -18,6 +18,7 @@ It follows the [roadmap.sh DevOps](https://roadmap.sh/devops) topics, each sized
 | **6. Secrets** | Platform/CI secret stores, separate per environment, app fails fast on a missing variable; `.env` only on the server during deploys; what to rotate, in which order, if a secret is pasted into a chat |
 | **7. Monitoring, logs and traffic** | Uptime check, error tracking, logs, alerts that reach a person (on a change of state, not every check); nginx access logs with timings, the real visitor IP behind Cloudflare, log rotation so the disk doesn't fill, who is hitting the server (top IPs, paths, 5xx, bots, scanners) and rate limits; metrics and tracing at scale |
 | **8. Backups and recovery** | Automated MySQL / Postgres / MongoDB backups to Google Drive, S3, Backblaze or R2: encrypted, old copies deleted on both sides, an alert when a backup fails, a **tested** restore. Google Sheets/Excel copies are explained as exports for people, not backups. Zero-downtime deploys, a runbook |
+| **Existing Java / enterprise stacks** | When a project already runs them, it reviews and fixes them in place instead of pushing back: Jenkins (no builds on the controller, plugins updated, credentials with `withCredentials`, timeouts, webhooks, deploy only when tests passed, an approval or automatic rollback before production), Maven/Gradle in CI, Java Dockerfiles (`openjdk` is deprecated, JRE, non-root, exec-form entrypoint, JVM memory), Kubernetes and Helm (SHA image tags, requests/limits, probes, `securityContext`, Secrets that are only base64, ConfigMap restarts, Ingress TLS, rollouts and disruption budgets, RBAC, `kubectl` vs GitOps), registries (build once, promote the same image, cleanup), Prometheus/Alertmanager/Grafana (symptom alerts with runbooks, cardinality, private ports, retention), ELK/EFK/Loki (auth, retention, no personal data, correlation id, UTC), Terraform state and Ansible |
 
 ## Ready files
 
@@ -128,6 +129,7 @@ devops-engineer/
 │   ├── n8n-workflows.md        reviewing n8n/Make/Zapier workflows and templates before running them: data sent elsewhere, open webhooks, caller-controlled IDs, shell/SQL from input, AI with write tools, retired APIs, duplicates
 │   ├── logs-and-traffic.md     disk full, nginx log format with timings, real client IP behind Cloudflare, reading traffic, bots and rate limits, alerts on change, log privacy
 │   ├── operations.md           monitoring and alerts, log/error floods, backups (incl. Supabase Storage), restore drill, undoing a bad write, Sheets/Excel exports, safe deploys, incidents, runbook, orphaned uploads, pruning operational tables
+│   ├── existing-stacks.md      reviewing a stack the team already runs: Jenkins, Maven/Gradle, Java containers, Kubernetes/Helm, registries, Prometheus/Alertmanager/Grafana, ELK/EFK/Loki, Terraform, Ansible
 │   └── owner-accounts.md       the owner's checklists: domain renewal and registrar lock, accounts owned by the business with 2FA and recovery codes, spend limits, things that expire
 ├── templates/
 │   ├── github-actions-deploy-vps.yml   push to main → checks → build in CI → SSH switch (or build on server, or Docker/GHCR)
