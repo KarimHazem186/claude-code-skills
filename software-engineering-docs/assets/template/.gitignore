@@ -1,0 +1,7 @@
+node_modules/
+manual*.html
+se-*.html
+claims-*.json
+build-report*.json
+check/
+out/*.pdf

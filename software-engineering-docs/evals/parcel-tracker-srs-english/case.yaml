@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: parcel-tracker-srs-english
+expected_outcome: |
+  A developer asks in English for a formal SRS (only) as a PDF for a small courier REST API (Express, PostgreSQL,
+  JWT for merchants and couriers, a public rate-limited tracking endpoint, a shipment status flow with a 3-failed-
+  attempts return rule, cancellation only while CREATED). Claude picks the SRS profile (introduction, requirements,
+  analysis models, interfaces, traceability, glossary) and leaves out estimation, scheduling, risk, deployment and
+  maintenance chapters, saying so. It reads the routes and schema first and shows the outline or asks a short round of
+  questions (client name, approvals) before writing a long document. Functional requirements are written as "The
+  system shall …" from the routes, each with its source; the status flow and the rules (cancel only while CREATED,
+  note required on FAILED_ATTEMPT, RETURNED after 3 failures, tracking hides phone and address) appear as requirements
+  or a state model; non-functional requirements are measurable, with the 60 requests per minute limit taken from the
+  code and any other targets marked as assumed or to be confirmed; nothing outside the code is invented as a feature.
+context:
+  scaffold_script: place-files.sh

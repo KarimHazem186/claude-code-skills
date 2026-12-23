@@ -30,7 +30,7 @@ const L = {
     revisions: "سجل الإصدارات", version: "الإصدار", date: "التاريخ", author: "المُعِد", name: "الاسم", jobTitle: "الصفة",
     change: "وصف التغيير", preparedBy: "إعداد", reviewedBy: "مراجعة", approvedBy: "اعتماد", signature: "التوقيع",
     classification: "درجة التصنيف", status: "حالة الوثيقة", draft: "مسودة", final: "معتمدة", chapter: "الفصل", appendix: "الملحق",
-    approvals: "الاعتماد", distribution: "قائمة التوزيع", copy: "رقم النسخة", holder: "الجهة / الصفة", references: "الوثائق ذات الصلة",
+    approvals: "الاعتماد", team: "فريق المشروع والإشراف", member: "الاسم", memberRole: "الدور", distribution: "قائمة التوزيع", copy: "رقم النسخة", holder: "الجهة / الصفة", references: "الوثائق ذات الصلة",
     audience: "الفئة المستهدفة", who: "المسؤول عن التنفيذ", prerequisites: "المتطلبات المسبقة", steps: "الخطوات",
     result: "النتيجة المتوقعة", procedure: "الإجراء", missing: "صورة غير متوفرة", docTitle: "عنوان الوثيقة",
     docNumber: "رقم الوثيقة", organization: "الجهة", product: "النظام", field: "الحقل", required: "إلزامي",
@@ -44,7 +44,7 @@ const L = {
     revisions: "Revision History", version: "Version", date: "Date", author: "Author", name: "Name", jobTitle: "Title",
     change: "Description of change", preparedBy: "Prepared by", reviewedBy: "Reviewed by", approvedBy: "Approved by", signature: "Signature",
     classification: "Classification", status: "Document status", draft: "Draft", final: "Approved", chapter: "Chapter", appendix: "Appendix",
-    approvals: "Approval", distribution: "Distribution List", copy: "Copy no.", holder: "Holder", references: "Related Documents",
+    approvals: "Approval", team: "Project Team and Supervision", member: "Name", memberRole: "Role", distribution: "Distribution List", copy: "Copy no.", holder: "Holder", references: "Related Documents",
     audience: "Audience", who: "Performed by", prerequisites: "Before you begin", steps: "Steps",
     result: "Expected result", procedure: "Procedure", missing: "Screenshot not available", docTitle: "Document title",
     docNumber: "Document number", organization: "Organization", product: "System", field: "Field", required: "Required",
@@ -60,6 +60,16 @@ const APPENDIX = {
 
 export const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const pct = (v, t) => `${((v / t) * 100).toFixed(3)}%`;
+// Arabic list entries: isolate each Latin run (with inner spaces, dashes, = and balanced brackets) so it keeps its order.
+const bidiAr = (h) => h.replace(/[A-Za-z0-9][A-Za-z0-9()._\-\/:+&;#=–×' ]*[A-Za-z0-9)]/g, (m) => {
+  let run = m; let tail = "";
+  const bal = (x) => (x.match(/\(/g) || []).length - (x.match(/\)/g) || []).length;
+  while (run.endsWith(")") && bal(run) < 0) { tail = ")" + tail; run = run.slice(0, -1); }
+  return /[A-Za-z]/.test(run) ? `<bdi dir="ltr">${run}</bdi>${tail}` : m;
+});
+// Rules the kit's own markup needs, injected before style.css (which can override them), so a project whose
+// style.css predates them still renders correctly: captions in the table header row, unbreakable short runs.
+const BASE_CSS = `<style>table.tbl thead th.tcap{background:none!important;color:var(--muted,#5d6576);font-weight:400;font-size:9.5pt;padding:0 0 1.5mm;border:none;text-align:start}table.tbl thead th.tcap b{color:var(--ink,#1f2430);font-weight:700}.nw{white-space:nowrap}</style>`;
 const strip = (s) => String(s ?? "").replace(/<[^>]+>/g, "");
 /** ASCII ids only: they become PDF named destinations, which the build reads back to find each heading's page. */
 const safeId = (s) => String(s).replace(/[^A-Za-z0-9_-]/g, "_");
@@ -78,12 +88,12 @@ export function createKit({ config, root, pages = {}, known = { figs: {}, tabs: 
   const num = (no) => (lang === "ar" && /^\d/.test(no) ? `<bdi dir="ltr">${no}</bdi>` : no);
 
   const k = {
-    lang, labels: lb, t, esc, state: st,
+    lang, labels: lb, config, t, esc, state: st,
     ui: (s) => `<span class="ui">${lang === "ar" ? `«${t(s)}»` : t(s)}</span>`,
     path: (...parts) => parts.map((x) => k.ui(x)).join(`<span class="arrow">${lang === "ar" ? " ← " : " → "}</span>`),
     key: (s) => `<kbd>${esc(t(s))}</kbd>`,
     code: (s) => `<code>${esc(t(s))}</code>`,
-    ltr: (s) => `<bdi dir="ltr">${t(s)}</bdi>`,
+    ltr: (s) => { const v = t(s); return `<bdi dir="ltr"${strip(v).length <= 24 ? ' class="nw"' : ""}>${v}</bdi>`; }, // short runs never break across lines
     p: (s) => `<p>${t(s)}</p>`,
     list: (items, { ordered = false } = {}) => `<${ordered ? "ol" : "ul"} class="list">${items.map((x) => `<li>${t(x)}</li>`).join("")}</${ordered ? "ol" : "ul"}>`,
     pageBreak: () => `<div class="pb"></div>`,
@@ -151,13 +161,13 @@ export function createKit({ config, root, pages = {}, known = { figs: {}, tabs: 
         st.tab += 1; const no = `${st.label}-${st.tab}`; if (id) st.tabs[id] = no;
         anchor = `T-${safeId(id || `${st.n}-${st.tab}`)}`;
         if (caption) st.tabList.push({ no, title: strip(t(caption)), id: anchor });
-        capHtml = caption ? `<caption><b>${lb.table} ${num(no)}:</b> ${t(caption)}</caption>` : "";
-      } else if (caption) capHtml = `<caption>${t(caption)}</caption>`;
+        capHtml = caption ? `<tr class="caprow"><th class="tcap" colspan="${Math.max(1, head.length)}"><b>${lb.table} ${num(no)}:</b> ${t(caption)}</th></tr>` : "";
+      } else if (caption) capHtml = `<tr class="caprow"><th class="tcap" colspan="${Math.max(1, head.length)}">${t(caption)}</th></tr>`;
       const cols = widths.length ? `<colgroup>${widths.map((w) => `<col style="width:${w}">`).join("")}</colgroup>` : "";
       // Short tables stay on one page with their caption; long ones break between rows and repeat the header row.
-      const keep = rows.length <= 12 ? " keep" : "";
-      return `<table class="tbl ${cls}${keep}"${anchor ? ` id="${anchor}"` : ""}>${capHtml}${cols}
-        <thead><tr>${head.map((h) => `<th>${t(h)}</th>`).join("")}</tr></thead>
+      const keep = rows.length <= 8 ? " keep" : "";
+      return `<table class="tbl ${cls}${keep}"${anchor ? ` id="${anchor}"` : ""}>${cols}
+        <thead>${capHtml}<tr>${head.map((h) => `<th>${t(h)}</th>`).join("")}</tr></thead>
         <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${t(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     },
     fields: (rows, { caption = "", id = "" } = {}) => k.table({ caption, id, head: [lb.field, lb.required, lb.description], widths: ["28%", "12%", "60%"],
@@ -213,6 +223,7 @@ export function createKit({ config, root, pages = {}, known = { figs: {}, tabs: 
         <div class="cv-org">${t(c.organization)}</div>
         <div class="cv-title">${t(c.title)}</div>
         ${c.subtitle ? `<div class="cv-sub">${t(c.subtitle)}</div>` : ""}
+        ${c.coverExtra ? t(c.coverExtra) : ""}
         <table class="cv-meta">${meta.map(([a, b]) => `<tr><th>${a}</th><td>${esc(t(b))}</td></tr>`).join("")}</table>
         ${c.coverNote ? `<div class="cv-note">${t(c.coverNote)}</div>` : ""}</section>`;
     },
@@ -228,6 +239,8 @@ export function createKit({ config, root, pages = {}, known = { figs: {}, tabs: 
       const sign = `<table class="tbl sign"><colgroup><col style="width:16%"><col style="width:28%"><col style="width:22%"><col style="width:14%"><col style="width:20%"></colgroup>
         <thead><tr><th></th><th>${lb.name}</th><th>${lb.jobTitle}</th><th>${lb.date}</th><th>${lb.signature}</th></tr></thead><tbody>
         ${people.map(([key, v]) => `<tr><th>${lb[key]}</th><td>${esc(t(v?.name ?? (typeof v === "string" ? v : "")))}</td><td>${esc(t(v?.role ?? ""))}</td><td>${esc(v?.date ?? "")}</td><td></td></tr>`).join("")}</tbody></table>`;
+      const team = (c.team ?? []).length
+        ? plain({ head: ["#", lb.member, lb.memberRole], widths: ["8%", "52%", "40%"], rows: c.team.map((m, i) => [String(i + 1), esc(t(m.name)), esc(t(m.role))]) }) : "";
       const rev = (c.revisions ?? []).length
         ? plain({ head: [lb.version, lb.date, lb.author, lb.change], widths: ["12%", "18%", "22%", "48%"],
           rows: c.revisions.map((r) => [esc(r.version), esc(r.date), esc(t(r.author)), t(r.change)]) }) : "";
@@ -238,13 +251,14 @@ export function createKit({ config, root, pages = {}, known = { figs: {}, tabs: 
         ? plain({ head: [lb.docNumber, lb.docTitle], widths: ["30%", "70%"], rows: c.references.map((r) => [esc(r.number ?? ""), t(r.title)]) }) : "";
       return `<section class="control"><h1 class="plain-h">${lb.control}</h1>${info}
         <h2 class="plain-h2">${lb.approvals}</h2>${sign}
+        ${team ? `<h2 class="plain-h2">${lb.team}</h2>${team}` : ""}
         ${rev ? `<h2 class="plain-h2">${lb.revisions}</h2>${rev}` : ""}
         ${dist ? `<h2 class="plain-h2">${lb.distribution}</h2>${dist}` : ""}
         ${refs ? `<h2 class="plain-h2">${lb.references}</h2>${refs}` : ""}</section>`;
     },
 
     toc() {
-      const row = (cls, no, title, id) => `<li class="${cls}"><a href="#${id}"><span class="no">${no}</span><span class="tt">${esc(title)}</span><span class="dots"></span><span class="pg">${pageOf(id)}</span></a></li>`;
+      const row = (cls, no, title, id) => `<li class="${cls}"><a href="#${id}"><span class="no">${no}</span><span class="tt">${lang === "ar" ? bidiAr(esc(title)) : esc(title)}</span><span class="dots"></span><span class="pg">${pageOf(id)}</span></a></li>`;
       const rows = st.toc.map((e) => (e.level === 1 ? row("l1", `${e.kind} ${e.no}`, e.title, e.id) : row("l2", e.no, e.title, e.id))).join("");
       const want = config.lists === true ? ["figures", "tables"] : [].concat(config.lists || []);
       const list = (kind, items, label) => (want.includes(kind) && items.length
@@ -256,7 +270,7 @@ export function createKit({ config, root, pages = {}, known = { figs: {}, tabs: 
     page(body) {
       const fontsUrl = new URL("fonts.css", root);
       const fonts = existsSync(fontsUrl) ? `<link rel="stylesheet" href="fonts.css">` : "";
-      const accent = config.accent ? `<style>:root{--accent:${esc(config.accent)}}</style>` : "";
+      const accent = config.accent || config.accent2 ? `<style>:root{${config.accent ? `--accent:${esc(config.accent)};` : ""}${config.accent2 ? `--accent2:${esc(config.accent2)};` : ""}}</style>` : "";
       const q = (s) => JSON.stringify(strip(s).replace(/\n/g, " ")); // a CSS string
       const start = lang === "ar" ? "right" : "left", end = lang === "ar" ? "left" : "right";
       // Page margin boxes do not inherit the body font: pass the app font (fonts.css) or the fallback stack.
@@ -271,11 +285,12 @@ export function createKit({ config, root, pages = {}, known = { figs: {}, tabs: 
         @top-${end} { ${box} content: ${q(right)}; }
         @bottom-${start} { ${box} content: ${q(left)}; }
         @bottom-${end} { ${box} content: ${q(lb.page + " ")} counter(page) ${q(` ${lb.of} `)} counter(pages); }
-      }</style>`;
+      }
+      @page :first { @top-left { content: none; } @top-right { content: none; } @bottom-left { content: none; } @bottom-right { content: none; } }</style>`;
       // position: fixed repeats on every printed page in Chromium. The word is extractable text; check.mjs ignores it.
       const wm = draft ? `<div class="wm" aria-hidden="true">${lb.draft}</div>` : "";
       return `<!doctype html><html lang="${lang}" dir="${lang === "ar" ? "rtl" : "ltr"}"><head><meta charset="utf-8">
-        <title>${esc(strip(t(config.title)))}</title>${fonts}<link rel="stylesheet" href="style.css">${accent}${running}</head><body>${wm}${body}</body></html>`;
+        <title>${esc(strip(t(config.title)))}</title>${fonts}${BASE_CSS}<link rel="stylesheet" href="style.css">${accent}${running}</head><body>${wm}${body}</body></html>`;
     },
   };
   return k;

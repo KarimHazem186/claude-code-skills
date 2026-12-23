@@ -1,0 +1,91 @@
+datasource db { provider = "postgresql"  url = env("DATABASE_URL") }
+generator client { provider = "prisma-client-js" }
+
+enum Role { OWNER RECEPTION TRAINER MEMBER }
+enum SubStatus { ACTIVE FROZEN EXPIRED CANCELLED }
+
+model User {
+  id        Int      @id @default(autoincrement())
+  name      String
+  phone     String   @unique
+  email     String?  @unique
+  password  String
+  role      Role     @default(MEMBER)
+  createdAt DateTime @default(now())
+  member    Member?
+  trainer   Trainer?
+}
+
+model Member {
+  id            Int            @id @default(autoincrement())
+  userId        Int            @unique
+  user          User           @relation(fields: [userId], references: [id])
+  birthDate     DateTime?
+  gender        String?
+  qrToken       String         @unique
+  subscriptions Subscription[]
+  checkIns      CheckIn[]
+  bookings      Booking[]
+}
+
+model Plan {
+  id            Int            @id @default(autoincrement())
+  name          String
+  months        Int
+  priceCents    Int
+  maxFreezeDays Int            @default(0)
+  active        Boolean        @default(true)
+  subs          Subscription[]
+}
+
+model Subscription {
+  id         Int       @id @default(autoincrement())
+  memberId   Int
+  member     Member    @relation(fields: [memberId], references: [id])
+  planId     Int
+  plan       Plan      @relation(fields: [planId], references: [id])
+  startsAt   DateTime
+  endsAt     DateTime
+  status     SubStatus @default(ACTIVE)
+  paidCents  Int
+  method     String    // "cash" | "card_at_desk"
+  frozenDays Int       @default(0)
+}
+
+model CheckIn {
+  id       Int      @id @default(autoincrement())
+  memberId Int
+  member   Member   @relation(fields: [memberId], references: [id])
+  at       DateTime @default(now())
+  byUserId Int
+}
+
+model Trainer {
+  id      Int     @id @default(autoincrement())
+  userId  Int     @unique
+  user    User    @relation(fields: [userId], references: [id])
+  bio     String?
+  classes Class[]
+}
+
+model Class {
+  id        Int       @id @default(autoincrement())
+  title     String
+  trainerId Int
+  trainer   Trainer   @relation(fields: [trainerId], references: [id])
+  startsAt  DateTime
+  minutes   Int
+  capacity  Int
+  bookings  Booking[]
+}
+
+model Booking {
+  id        Int      @id @default(autoincrement())
+  classId   Int
+  class     Class    @relation(fields: [classId], references: [id])
+  memberId  Int
+  member    Member   @relation(fields: [memberId], references: [id])
+  attended  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  @@unique([classId, memberId])
+}

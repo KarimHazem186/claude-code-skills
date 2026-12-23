@@ -125,3 +125,7 @@ table.tbl.keep { break-inside: avoid; }
 table.tbl tbody tr:first-child, table.tbl tbody tr:nth-child(2) { break-before: avoid; } /* no caption + header alone at a page end */
 table.tbl tbody tr:nth-child(even) td { background: #fafbfd; }
 .cell-c { display: block; text-align: center; }
+/* Table captions live in the repeating header row, so a caption never sits alone at a page end. */
+table.tbl thead th.tcap, table.tbl thead tr.caprow th { background: none !important; color: var(--muted); font-weight: 400; font-size: 9.5pt; padding: 0 0 1.5mm; border: none; text-align: start; }
+table.tbl thead th.tcap b { color: var(--ink, #1f2430); font-weight: 700; }
+.nw { white-space: nowrap; }

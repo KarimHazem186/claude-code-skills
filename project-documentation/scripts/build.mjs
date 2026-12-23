@@ -14,7 +14,7 @@ const arg = (name, d) => { const i = args.indexOf(name); return i >= 0 ? args[i 
 const config = (await import(`${new URL("doc.config.mjs", root).href}?${Date.now()}`)).default;
 const out = arg("--out", config.output ?? "manual.pdf");
 const outPath = isAbsolute(out) ? out : fileURLToPath(new URL(out, root));
-const htmlUrl = new URL("manual.html", root);
+const htmlUrl = new URL(process.env.DOC_HTML ?? "manual.html", root);
 const lang = config.lang === "en" ? "en" : "ar";
 const T = (v) => String(v && typeof v === "object" ? v[lang] ?? "" : v ?? "").replace(/<[^>]+>/g, "");
 

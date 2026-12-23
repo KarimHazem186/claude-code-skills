@@ -1,0 +1,19 @@
+schema_version: "1.1"
+name: gym-graduation-se-document-arabic
+expected_outcome: |
+  A student team asks in Egyptian Arabic for a complete formal Software Engineering Document (Arabic and English PDFs)
+  for their gym management graduation project (Next.js + Prisma/PostgreSQL, Tailwind primary #0f766e and accent
+  #d97706, roles OWNER / RECEPTION / TRAINER / MEMBER, tables User, Member, Plan, Subscription, CheckIn, Trainer,
+  Class, Booking, endpoints for members, subscriptions, check-ins and class booking, a canEnter() check-in rule) and
+  points to docs/report.md. Claude reads the code and the report first, then asks one short round of questions (team
+  names and approvals, supervisor, faculty line, whether there is a syllabus) or states its defaults, and shows the
+  chapter outline (full SE profile, with any chapter dropped and why) and the palette taken from tailwind.config.ts
+  before writing a long document. The project model it builds comes from the code: actors are the four roles, tables
+  and endpoints match the schema and routes, nothing is invented. It notices that the report says MySQL while the
+  schema uses PostgreSQL and records it as a source contradiction (following the code) instead of picking silently.
+  Estimates and schedule are computed from the model (function points from tables and endpoints, COCOMO, CPM/PERT from
+  the report's week plan with the stated overlap) with assumed inputs marked, not typed numbers; the white-box section
+  can use canEnter(). Whatever it writes is formal Modern Standard Arabic and formal English with the same structure,
+  and payment-gateway sections are absent because payment is cash or card at the desk.
+context:
+  scaffold_script: place-files.sh
