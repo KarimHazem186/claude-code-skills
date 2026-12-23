@@ -229,6 +229,7 @@ Make sure an index matches the order (`(created_at desc, id desc)`, or with the 
 - Always set `width` and `height` (or aspect-ratio) so the layout doesn't jump.
 - `loading="lazy"` for images below the fold. **Do not lazy-load the main above-the-fold image** (the LCP image) — mark it high priority instead (Next.js 15 and older: `priority`; Next.js 16+: `preload` or `loading="eager"`, since `priority` is deprecated there; plain HTML: `fetchpriority="high"`).
 - Validate uploads: allowed types (jpg/png/webp/…), max upload size (e.g. 10 MB).
+- **Images in S3 / R2 / other object storage:** serve them through a CDN in front of a private bucket (CloudFront with Origin Access Control on AWS), not from the bucket's own URL: closer to the user, cheaper egress, HTTPS. Write each version under a key that changes when the image changes (`<id>/<hash>-800.webp`) and upload it with `Cache-Control: public, max-age=31536000, immutable`; private files use short-lived signed URLs and `Cache-Control: private`. Access rules are `security-engineer`'s, bucket setup and cost `devops-engineer`'s.
 
 **Don't:** generate five sizes for an app with three avatars (tier S with "barely any images"), or add an image CDN when the framework's built-in optimizer is enough.
 

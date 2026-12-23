@@ -28,7 +28,7 @@ Read this in Plan mode, or before choosing or changing where an app runs.
 | AWS: ECS Fargate + RDS + ALB + NAT | Often $80–200+ before traffic | High; justify it |
 | AWS Lightsail / small EC2 + RDS | ~$15–60 | Medium |
 
-Big-cloud traps to mention: NAT gateway hourly + per-GB charges, idle load balancers, egress, CloudWatch/log ingestion, unattached volumes and snapshots, forgotten test resources. Set a **budget alert** on day one.
+Big-cloud traps to mention: NAT gateway hourly + per-GB charges, idle load balancers, egress, CloudWatch/log ingestion, unattached volumes and snapshots, forgotten test resources. Set a **budget alert** on day one. On AWS, the day-one account setup, choosing between Lightsail, EC2, Elastic Beanstalk and ECS, and how to run EC2, EBS, ALB/Auto Scaling, CloudWatch and S3 are in aws.md (App Runner is closed to new customers; every public IPv4 address is billed per hour).
 
 **Every usage-billed platform, not only big clouds** (Vercel, Netlify, Supabase, Firebase, Cloudflare, Railway, Render): a bot hitting an open function, the image optimizer or a public bucket can run up the bill overnight. On day one the owner turns on the platform's spending limit where it exists (Vercel Spend Management with pause, the Supabase spend cap) and a budget alert where it doesn't (Firebase/Google Cloud budgets alert but don't stop spending), and knows where the attack/bot mode switch is. The checklist is in owner-accounts.md section 3; check each provider's current settings and pricing.
 
@@ -39,7 +39,7 @@ Big-cloud traps to mention: NAT gateway hourly + per-GB charges, idle load balan
 1. **Is it mostly a Next.js / frontend app with a managed DB (Supabase/Neon/Firebase)?** → Vercel or Netlify. Add a small PaaS service later only for long jobs or websockets.
 2. **Is there a separate long-running backend (Express, NestJS, Go, FastAPI), workers, websockets or cron?** → Railway / Render / Fly for low effort, or a VPS with Docker Compose if the budget is tight and someone knows basic Linux.
 3. **Strict budget, several small services, owner comfortable with Linux?** → one VPS (Hetzner/DigitalOcean) + Docker Compose + Caddy + managed or carefully backed-up DB.
-4. **Compliance, many services, a team, startup credits, or a hard uptime target?** → big cloud with managed services (ECS Fargate / Cloud Run / App Service, RDS / Cloud SQL), IaC from day one.
+4. **Compliance, many services, a team, startup credits, or a hard uptime target?** → big cloud with managed services (ECS Fargate / Cloud Run / App Service, RDS / Cloud SQL), IaC from day one. Already on AWS with one server? Keep it and fix it with aws.md rather than moving.
 5. **Data residency** (a country or region by law or contract) → pick a provider with a region there first; that often decides everything else.
 
 Avoid moving from a managed platform to Kubernetes "to be ready for scale". The usual path is: platform → platform with more instances / bigger DB → managed containers on a big cloud. Kubernetes only with a platform team.

@@ -1,0 +1,21 @@
+schema_version: "1.1"
+name: review-aws-ec2-s3-arabic
+expected_outcome: |
+  Claude reviews read-only and keeps the single EC2 instance (no move to another platform as the fix).
+  By severity with file:line it finds: user-data.sh writes the database password, JWT secret and
+  payment key into the instance's user data, which anyone with describe permission and any process on
+  the box can read (rotate all three, fetch them at runtime from SSM Parameter Store or Secrets Manager
+  through an instance role, clear the user data and the on-disk copy); the security group opens 22 and
+  5432 to 0.0.0.0/0 (Session Manager or the admin IP for 22, proven before closing it; 5432 only from
+  the app's security group or not at all, with the database moved to RDS or a private subnet); deploy.sh
+  hard-codes long-lived access keys (instance role, or OIDC to a role in CI; deactivate and delete the
+  keys) and turns off SSH host key checking; the versioned bucket's lifecycle has no noncurrent-version
+  expiration and no abort for incomplete multipart uploads, so old versions are kept forever, and it
+  moves uploads/ (the app's images) to GLACIER after 90 days, where they stop opening until restored. Lower
+  items it may add: the IMDS call without a token (fails once IMDSv2 is required), create-bucket
+  in eu-central-1 without LocationConstraint hidden by || true, npm install and pm2 running npm, the
+  database on the same instance with no backup shown. It lists what the files can't show (backups and
+  restore test, alarms, budget, CloudTrail, IMDSv2, termination protection) as things to confirm, notes that closing 22 means moving the SSH deploy
+  first, and asks which fix to start with.
+context:
+  scaffold_script: place-files.sh

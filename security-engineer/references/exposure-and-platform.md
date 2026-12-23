@@ -1,6 +1,6 @@
 # Exposure and platform
 
-Read this when a table, page, file or function is readable without login or by every user (public profiles, store pages, reviews, guest order status, invoices, share links), when adding database functions (RPC), uploads or storage buckets, when the app uses Firebase, when it fetches URLs that users give it, when writing `'use server'` files, CORS or cookie-session API routes (CSRF), Supabase Realtime channels or Edge Functions, links users enter (a website or listing URL), when an outside tool (n8n, Zapier, a POS) needs access, when adding Google Maps or Places, when encrypting a field (national ID, bank account, provider keys), or in an audit's dependency check.
+Read this when a table, page, file or function is readable without login or by every user (public profiles, store pages, reviews, guest order status, invoices, share links), when adding database functions (RPC), uploads or storage buckets, when the app uses Firebase, when it fetches URLs that users give it, when writing `'use server'` files, CORS or cookie-session API routes (CSRF), Supabase Realtime channels or Edge Functions, links users enter (a website or listing URL), when an outside tool (n8n, Zapier, a POS) needs access, when adding Google Maps or Places, when encrypting a field (national ID, bank account, provider keys), or in an audit's dependency check. AWS accounts, IAM, S3 bucket policies and IMDS have their own file: [aws-access.md](aws-access.md).
 
 ## 1. A public read exposes every column
 
@@ -111,7 +111,8 @@ export async function cleanPhoto(buf) {            // buf: the upload, after det
 - ID cards, prescriptions, receipts and contracts always go in a private bucket with owner-scoped policies.
 - **Direct-to-storage uploads: the limit lives at the storage side.** To avoid the serverless body limit, the browser often uploads straight to storage and your server never sees the bytes, so a check in the browser (or a `maxSize` prop) is all that stands between you and a 5 GB file or someone hosting their files on your account. Enforce it where the file lands:
   - **Supabase Storage:** set the bucket's file size limit and allowed MIME types (dashboard bucket settings, or `createBucket(name, { public: false, fileSizeLimit: '5MB', allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp'] })`; check the current docs for your plan's maximum). Let the server choose the path after auth with `createSignedUploadUrl(path)`; the browser uploads with `uploadToSignedUrl(path, token, file)`.
-  - **S3 / R2-style storage:** a presigned **POST** with a `content-length-range` condition and a fixed key (a presigned PUT has no size condition unless you sign the length).
+  - **Amazon S3:** a presigned **POST** with a `content-length-range` condition, an exact `Content-Type` and a key the server chose (a presigned PUT has no size condition unless you sign the length). Code, bucket policies and Block Public Access: [aws-access.md](aws-access.md) §4.
+  - **Cloudflare R2:** no presigned POST (only GET, HEAD, PUT and DELETE; check the current R2 docs). Presign a PUT with the exact `ContentType` signed, keep the expiry short, and after the upload check the stored size with a `HEAD` and delete anything too large; small files can go through your server instead.
   - **Cloudinary:** signed uploads only in production: your server creates the signature after auth, for the folder, public id and allowed formats it chooses. An **unsigned preset** can be used by anyone who reads it from the page. Check the current Cloudinary docs for size limits on uploads.
   - Before attaching the uploaded object to a record, check its stored size and type on the server (object metadata, and the first bytes for anything served back), and clean up objects that were never attached.
 
@@ -201,7 +202,7 @@ export function safeGet(rawUrl, { maxBytes = 2_000_000, timeoutMs = 5000 } = {})
 }
 ```
 
-Global `fetch` has no `lookup` option, so a check before `fetch(url)` leaves a gap (DNS can answer differently the second time); use `https.get` as above. On a cloud VM, also turn on the provider's metadata protection (for example IMDSv2 on AWS) as the user's step.
+Global `fetch` has no `lookup` option, so a check before `fetch(url)` leaves a gap (DNS can answer differently the second time); use `https.get` as above. On a cloud VM, also turn on the provider's metadata protection as the user's step: on AWS, require IMDSv2 with hop limit 1, and remember ECS task credentials at `169.254.170.2` need no token (only an unguessable path), so this check stays ([aws-access.md](aws-access.md) §5).
 
 ## 8. Every export in a `'use server'` file is an action
 
